@@ -323,6 +323,38 @@ describe("TUI open lifecycle", () => {
     app.unmount();
   });
 
+  test("keeps the pending row's position when Git reports the new checkout earlier", async () => {
+    const main = makeWorktree(repoPath, "main");
+    const existing = makeWorktree(repoPath, "feature/existing");
+    const discovered = makeWorktree(repoPath, "feature/new");
+    worktreeFixtures.byRepoPath.set(repoPath, [main, existing]);
+
+    const { App } = await import("../../src/tui/App");
+    const app = await renderApp(<App />);
+    const checkoutOrder = () =>
+      app
+        .lines()
+        .flatMap((line) => line.match(/feature\/(?:existing|new)/g) ?? []);
+    try {
+      await waitForText(app, "feature/existing");
+      await openBranchFromModal(app.stdin, discovered.branch);
+      await waitForText(app, "Preparing Workspace…");
+      expect(checkoutOrder()).toEqual([existing.branch, discovered.branch]);
+
+      const call = await waitForWorkspaceCall("open");
+      worktreeFixtures.byRepoPath.set(repoPath, [main, discovered, existing]);
+      await triggerRefresh();
+      await app.instance.waitUntilRenderFlush();
+      expect(checkoutOrder()).toEqual([existing.branch, discovered.branch]);
+
+      call.reject(new Error("setup command failed"));
+      await waitForText(app, "setup command failed");
+      expect(checkoutOrder()).toEqual([existing.branch, discovered.branch]);
+    } finally {
+      app.unmount();
+    }
+  });
+
   test("replaces the Pending Workspace with the discovered Workspace when a later phase failed", async () => {
     const { App } = await import("../../src/tui/App");
     const app = await renderApp(<App />);

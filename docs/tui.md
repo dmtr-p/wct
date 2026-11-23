@@ -27,6 +27,8 @@ fails. Existing worktree actions show progress under the checkout path they
 target, including when several worktrees have detached HEADs. Active lifecycles
 temporarily force expansion without changing the user's stored preference.
 Pending opens show progress for the requested branch until its checkout appears.
+Repository refreshes retain the order of known checkouts and append newly
+discovered checkouts to their project's worktree list.
 Each detached checkout has its own expansion preference.
 
 Workspace rows show agent counts, including for collapsed Workspaces and

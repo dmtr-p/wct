@@ -220,7 +220,7 @@ function renderRow(row: TreeRow, ctx: RenderRowContext): React.ReactNode {
         <LifecycleProgressRow
           key={
             row.worktreePath === undefined
-              ? `lifecycle-pending-${repo.id}-${row.branch}`
+              ? `lifecycle-open-${repo.id}-${row.branch}`
               : `lifecycle-worktree-${repo.id}-${row.worktreePath}`
           }
           phase={row.phase}

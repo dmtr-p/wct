@@ -28,6 +28,7 @@ import {
   setTallWorktrees,
   sgrWheel,
   tick,
+  triggerRefresh,
   worktreeFixtures,
 } from "./app-harness";
 
@@ -499,12 +500,17 @@ describe("TUI lifecycle viewport reveal", () => {
     expect(visibleFeatureIndices(app.lines())).toEqual(afterWheel);
     expect(firstTreeLine(app.lines())).toBe(topAfterWheel);
 
-    // Validation discovers the worktree and the lifecycle UI comes down,
-    // all without undoing the user's scroll.
+    // A refresh can discover the worktree while setup still runs.
     worktreeFixtures.byRepoPath.set(repoPath, [
       ...(worktreeFixtures.byRepoPath.get(repoPath) ?? []),
       makeWorktree(repoPath, "feature/new"),
     ]);
+    await triggerRefresh();
+    await tick(6);
+    expect(firstTreeLine(app.lines())).toBe(topAfterWheel);
+    expect(visibleFeatureIndices(app.lines())).toEqual(afterWheel);
+
+    // Finishing validation removes progress without undoing the user's scroll.
     call.resolve({
       operation: "open",
       worktreePath: join(repoPath, "feature-new"),

@@ -743,6 +743,23 @@ describe("lifecycle rows", () => {
     };
   }
 
+  test("Open progress keeps its branch identity when the checkout is discovered", () => {
+    const branch = "feature/x";
+    const lifecycle = openLifecycle(repoPath, "alpha", branch, {
+      _tag: "RunningSetup",
+      name: "install",
+    });
+    const pending = rowsFor(repoWithWorktree("main"), lifecycle).rows.find(
+      (row) => row.kind === "lifecycle-progress",
+    );
+    const discovered = rowsFor(repoWithWorktree(branch), lifecycle).rows.find(
+      (row) => row.kind === "lifecycle-progress",
+    );
+
+    expect(pending).toBeDefined();
+    expect(discovered).toStrictEqual(pending);
+  });
+
   test("each phase replaces the single progress row with its canonical label", () => {
     const branch = "feature/x";
     const repos = repoWithWorktree(branch);

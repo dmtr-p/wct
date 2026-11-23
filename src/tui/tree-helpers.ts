@@ -160,6 +160,7 @@ export type TreeRow =
       kind: "lifecycle-progress";
       repoIndex: number;
       branch: string;
+      /** Keep the operation's original target when an Open discovers its checkout. */
       worktreePath?: string;
       phase: LifecyclePhase;
     }
@@ -561,6 +562,7 @@ export function buildTreeRows({
       kind: "lifecycle-progress",
       repoIndex,
       branch: entry.branch,
+      worktreePath: entry.worktreePath,
       phase: entry.phase,
     });
   };
@@ -635,7 +637,7 @@ export function buildTreeRows({
         kind: "lifecycle-progress",
         repoIndex: item.repoIndex,
         branch: wt.branch,
-        worktreePath: wt.path,
+        worktreePath: lifecycleEntry.worktreePath,
         phase: lifecycleEntry.phase,
       });
     } else {

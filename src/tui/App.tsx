@@ -1456,7 +1456,7 @@ export function App({
                     item.id,
                     item.paneId,
                     item.observation.generation,
-                    `${toSingleLine(item.branch)}${item.title ? ` · ${item.title}` : ""}`,
+                    `${toSingleLine(worktreeLabel(item.branch, item.worktreePath))}${item.title ? ` · ${item.title}` : ""}`,
                   ),
                 );
               }}

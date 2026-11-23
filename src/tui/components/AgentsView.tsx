@@ -16,6 +16,7 @@ import {
   lifecyclePhaseLabel,
   type LifecycleState,
 } from "../lifecycle";
+import { worktreeLabel } from "../tree-helpers";
 import { toSingleLine, truncateBranch } from "../utils/truncate";
 import {
   ConfirmModal,
@@ -163,7 +164,7 @@ export function AgentsView({
       wrap="truncate"
     >
       {truncateBranch(
-        `${toSingleLine(entry.branch)}: ${lifecyclePhaseLabel(entry.phase)}${entry === cancellationTarget ? " (Esc cancels)" : ""}`,
+        `${toSingleLine(worktreeLabel(entry.branch, entry.worktreePath))}: ${lifecyclePhaseLabel(entry.phase)}${entry === cancellationTarget ? " (Esc cancels)" : ""}`,
         maxWidth,
       )}
     </Text>
@@ -218,7 +219,7 @@ export function AgentsView({
             : ` (${observation.freshness})`;
         const content = truncateBranch(
           row.part === "name"
-            ? `  ${STATE_MARKERS[state]} ${toSingleLine(item.branch)}${item.title ? ` · ${item.title}` : ""}`
+            ? `  ${STATE_MARKERS[state]} ${toSingleLine(worktreeLabel(item.branch, item.worktreePath))}${item.title ? ` · ${item.title}` : ""}`
             : `    ${state} · ${observation.agent}${freshness}`,
           maxWidth,
         );

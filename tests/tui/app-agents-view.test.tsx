@@ -170,6 +170,54 @@ describe("App agents view", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  test("shows the checkout folder for each detached agent", async () => {
+    const { AgentsView } = await import("../../src/tui/components/AgentsView");
+    const repoPath = join(root, "alpha");
+    const repos: RepoInfo[] = [
+      {
+        id: RegistrationId("alpha"),
+        project: "alpha",
+        repoPath,
+        profileNames: [],
+        worktrees: ["alpha-branch", "beta-branch"].map((directory) => ({
+          ...makeWorktree(repoPath, directory),
+          branch: "(detached)",
+          isMainWorktree: false,
+          changedFiles: 0,
+          sync: null,
+        })),
+      },
+    ];
+    const app = await renderApp(
+      <AgentsView
+        repos={repos}
+        agents={{
+          ...fixtures.snapshot,
+          memberships: projectFixtureSessions(
+            repos,
+            fixtures.snapshot.memberships,
+          ),
+        }}
+        panes={projectFixtureSessions(repos, tmuxFixtures.panes)}
+        viewportRows={8}
+        maxWidth={80}
+        isActive={false}
+        onJump={() => {}}
+        onClose={() => {}}
+        onKill={() => {}}
+      />,
+    );
+    try {
+      await vi.waitFor(() => {
+        const frame = app.lines().join("\n");
+        expect(frame).toContain("alpha-branch (detached) · Fix navigation");
+        expect(frame).toContain("beta-branch (detached) · Review changes");
+      });
+    } finally {
+      app.unmount();
+    }
+  });
+
   test("waits filling the Agents viewport block hidden-agent actions but retain Escape cancellation", async () => {
     const { AgentsView } = await import("../../src/tui/components/AgentsView");
     const repoPath = join(root, "alpha");

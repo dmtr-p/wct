@@ -586,11 +586,17 @@ function createWctEnv(
 
 function resolveWorkspaceProfile(
   config: ResolvedConfig,
-  branch: string,
+  branch: string | null,
   profile?: string,
 ) {
   return Effect.try({
-    try: () => resolveProfile(config, branch, profile),
+    // An empty profile selection skips automatic matching for detached HEAD.
+    try: () =>
+      resolveProfile(
+        config,
+        branch ?? "",
+        profile ?? (branch === null ? "" : undefined),
+      ),
     catch: (error) =>
       commandError(
         "config_error",
@@ -986,7 +992,7 @@ function upImpl(
       worktreePath,
     });
 
-    const [mainRepoPath, branch] = yield* Effect.all([
+    const [mainRepoPath, currentBranch] = yield* Effect.all([
       WorktreeService.use((service) => service.getMainRepoPath(worktreePath)),
       WorktreeService.use((service) => service.getCurrentBranch(worktreePath)),
     ]);
@@ -997,22 +1003,16 @@ function upImpl(
         "Could not determine repository root",
       );
     }
-    if (!branch) {
-      return yield* commandError(
-        "detached_head",
-        "Could not determine current branch (detached HEAD is not supported)",
-      );
-    }
-
     const config = yield* Effect.mapError(loadConfig(mainRepoPath), (error) =>
       commandError("config_error", error.message, error),
     );
     const { config: resolved, profileName } = yield* resolveWorkspaceProfile(
       config,
-      branch,
+      currentBranch,
       profile,
     );
 
+    const branch = currentBranch ?? "";
     const sessionName = workspaceSessionName(
       yield* canonicalSessionTarget({ mainRepoPath, branch, worktreePath }),
     );
@@ -1069,12 +1069,7 @@ function prepareShutdown(worktreePath: string, profile?: string) {
     const config = yield* Effect.mapError(loadConfig(mainRepoPath), (error) =>
       commandError("config_error", error.message, error),
     );
-    // Detached HEAD cannot select a branch-matched profile.
-    const resolved = yield* resolveWorkspaceProfile(
-      config,
-      branch ?? "",
-      profile ?? (branch ? undefined : ""),
-    );
+    const resolved = yield* resolveWorkspaceProfile(config, branch, profile);
     return {
       config: resolved.config,
       env: createWctEnv(

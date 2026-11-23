@@ -168,6 +168,8 @@ optional in the warning and command result. JSON callers can inspect
 New sessions use `<sanitized-checkout-basename>-<identity-hash>`. The suffix is
 the first ten lowercase hexadecimal characters of SHA-256 over the Workspace
 Identity Key: canonical Main Repository path, NUL, and the exact branch name.
+For detached HEAD, the identity instead uses the canonical repository and
+checkout paths, so two detached checkouts in one repository can both run.
 Canonical paths resolve symlinks, including existing ancestors of deleted
 checkouts. Session names remain readable and distinguish repositories or
 branches whose readable prefixes collide.
@@ -178,7 +180,8 @@ Stop, Close, switching, and CLI/TUI discovery share ownership resolution.
 Pane and agent discovery attributes only verified sessions to Workspaces.
 Recorded repository and checkout paths identify an existing session across
 branch switches, including detached HEAD. Its full identity must agree with its
-recorded branch; the session name and environment retain their creation values.
+recorded branch or detached checkout; the session name and environment retain
+their creation values.
 Without complete checkout metadata, recorded fields must agree with the target
 even when the full identity matches. Failed ownership inspection blocks
 lifecycle actions; observation can show the session without attributing it to
@@ -226,8 +229,8 @@ Shutdown reads the main repository's current configuration and automatically
 selects the first profile matching the current branch. Use
 `wct down --profile <name>` or `wct close <branch> --profile <name>` (`-P`) to
 override it. The TUI uses automatic matching. The profile selected at startup
-is not remembered. Detached HEAD uses the base configuration unless a profile
-is specified, with an empty `WCT_BRANCH`.
+is not remembered. Start and shutdown in detached HEAD use the base
+configuration unless a profile is specified, with an empty `WCT_BRANCH`.
 
 A project or profile `down` list replaces its inherited list; `down: []` disables
 inherited scripts. Scripts run again on separate down/close calls, so make

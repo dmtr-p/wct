@@ -91,6 +91,58 @@ describe("Workspace session identity", () => {
     );
   });
 
+  test("distinguishes detached sessions with the same repository and basename", () => {
+    const first = { ...target, branch: "" };
+    const second = { ...first, worktreePath: "/work/b/api" };
+    const firstSession = {
+      ...owned(first),
+      ownership: { ...first, identity: sessionIdentity(first) },
+    };
+    const secondSession = {
+      ...owned(second),
+      id: "$2",
+      ownership: { ...second, identity: sessionIdentity(second) },
+    };
+
+    expect(firstSession.name).not.toBe(secondSession.name);
+    expect(firstSession.ownership.identity).not.toBe(
+      secondSession.ownership.identity,
+    );
+    expect(selectWorkspaceSession([firstSession], second)).toEqual({
+      type: "absent",
+    });
+    expect(
+      selectWorkspaceSession([firstSession, secondSession], second),
+    ).toEqual({
+      type: "owned",
+      session: secondSession,
+    });
+  });
+
+  test("recognizes an older detached identity only with matching checkout metadata", () => {
+    const detached = { ...target, branch: "" };
+    const identity = Buffer.from(`${target.mainRepoPath}\0`).toString("base64");
+    const legacy = {
+      ...owned(detached),
+      name: "api",
+      ownership: { ...detached, identity },
+    };
+    expect(selectWorkspaceSession([legacy], detached)).toEqual({
+      type: "owned",
+      session: legacy,
+    });
+    expect(
+      selectWorkspaceSession([legacy], {
+        ...detached,
+        worktreePath: "/work/other/api",
+      }),
+    ).toEqual({ type: "absent" });
+    expect(
+      selectWorkspaceSession([{ ...legacy, ownership: { identity } }], detached)
+        .type,
+    ).toBe("conflict");
+  });
+
   test("canonicalizes symlinks, including deleted checkout descendants", async ({
     tempDir: root,
   }) => {

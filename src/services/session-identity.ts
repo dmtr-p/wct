@@ -1,7 +1,7 @@
 import { basename, dirname, join, resolve } from "node:path";
 import { Effect, FileSystem, type PlatformError } from "effect";
 import { commandError } from "../errors";
-import { workspaceIdentityKey } from "./identities";
+import { workspaceIdentityKey, worktreeIdentityKey } from "./identities";
 
 export interface WorkspaceSessionTarget {
   mainRepoPath: string;
@@ -27,15 +27,19 @@ export function formatSessionName(dirName: string): string {
   return dirName.replace(/[^a-zA-Z0-9_-]/g, "-");
 }
 
+function sessionIdentityKey(target: WorkspaceSessionTarget) {
+  return target.branch === ""
+    ? worktreeIdentityKey(target.mainRepoPath, target.worktreePath)
+    : workspaceIdentityKey(target.mainRepoPath, target.branch);
+}
+
 export function sessionIdentity(target: WorkspaceSessionTarget): string {
-  return Buffer.from(
-    workspaceIdentityKey(target.mainRepoPath, target.branch),
-  ).toString("base64");
+  return Buffer.from(sessionIdentityKey(target)).toString("base64");
 }
 
 export function workspaceSessionName(target: WorkspaceSessionTarget): string {
   const hash = new Bun.CryptoHasher("sha256")
-    .update(workspaceIdentityKey(target.mainRepoPath, target.branch))
+    .update(sessionIdentityKey(target))
     .digest("hex")
     .slice(0, 10);
   return `${formatSessionName(basename(target.worktreePath))}-${hash}`;
@@ -99,9 +103,19 @@ export function ownsWorkspaceSession(
     owner.worktreePath === target.worktreePath &&
     owner.branch !== undefined
   ) {
-    return (
+    if (
       owner.identity === undefined ||
       owner.identity === sessionIdentity({ ...target, branch: owner.branch })
+    )
+      return true;
+    // Older detached sessions used the same identity across this repository.
+    // Accept it only with verified repository and checkout paths.
+    return (
+      owner.branch === "" &&
+      owner.identity ===
+        Buffer.from(workspaceIdentityKey(target.mainRepoPath, "")).toString(
+          "base64",
+        )
     );
   }
   if (target.branch === "") return false;

@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { Effect } from "effect";
 import { JsonFlag } from "../cli/json-flag";
 import type { WctServices } from "../effect/services";
@@ -47,6 +48,8 @@ export function upCommand(
       yield* maybeAttachSession(result.sessionName, noAttach, result.env);
     }
 
-    yield* logger.success(`Environment ready for '${result.branch}'`);
+    const label =
+      result.branch || `${basename(result.worktreePath)} (detached)`;
+    yield* logger.success(`Environment ready for '${label}'`);
   });
 }

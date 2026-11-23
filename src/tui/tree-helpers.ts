@@ -26,6 +26,27 @@ import { Mode, type PaneInfo, type TreeItem } from "./types";
 import { terminalSingleLine } from "./utils/truncate";
 
 const NO_LIFECYCLE: LifecycleState = new Map();
+const worktreeCollator = new Intl.Collator("en", { numeric: true });
+
+type WorktreeOrder = Pick<WorktreeInfo, "branch"> &
+  Partial<Pick<WorktreeInfo, "isMainWorktree" | "path">>;
+
+export function compareWorktreeOrder(
+  a: WorktreeOrder,
+  b: WorktreeOrder,
+): number {
+  const mainOrder =
+    Number(b.isMainWorktree ?? false) - Number(a.isMainWorktree ?? false);
+  if (mainOrder !== 0) return mainOrder;
+  if (a.branch !== b.branch) return compareWorktreeNames(a.branch, b.branch);
+  return compareWorktreeNames(a.path ?? "", b.path ?? "");
+}
+
+function compareWorktreeNames(a: string, b: string): number {
+  if (a === b) return 0;
+  // Collation can equate distinct names, such as "01" and "1".
+  return worktreeCollator.compare(a, b) || (a < b ? -1 : 1);
+}
 
 export function worktreeLabel(
   branch: string,
@@ -557,6 +578,8 @@ function pendingWorkspacesByRepoIndex(
       existing.push(entry);
       pending.set(ri, existing);
     }
+    // Pop the next pending entry while walking the repo's sorted checkouts.
+    pending.get(ri)?.sort((a, b) => compareWorktreeOrder(b, a));
   }
   return pending;
 }
@@ -592,18 +615,18 @@ export function buildTreeRows({
     });
   };
 
-  const emitPendingIfRepoBlockEnds = (idx: number, repoIndex: number) => {
-    const nextItem = items[idx + 1];
-    const isLastItemForRepo =
-      !nextItem || nextItem.type === "repo" || nextItem.repoIndex !== repoIndex;
-    if (!isLastItemForRepo) return;
+  const emitPending = (repoIndex: number, before?: WorktreeInfo) => {
     const repoPending = pendingWorkspaces.get(repoIndex);
     if (!repoPending) return;
-    for (const entry of repoPending) {
+    let entry = repoPending.at(-1);
+    while (entry && (!before || compareWorktreeOrder(entry, before) < 0)) {
+      repoPending.pop();
       pushPendingWorkspace(repoIndex, entry);
+      entry = repoPending.at(-1);
     }
   };
 
+  let currentRepoIndex = -1;
   for (let idx = 0; idx < items.length; idx++) {
     const item = items[idx];
     if (!item) continue;
@@ -612,8 +635,13 @@ export function buildTreeRows({
     if (!repo) continue;
 
     if (item.type === "repo") {
+      emitPending(currentRepoIndex);
+      currentRepoIndex = item.repoIndex;
       rows.push({ itemIndex: idx, kind: "repo" });
-      if (repo.worktrees.length === 0) {
+      if (
+        repo.worktrees.length === 0 &&
+        !pendingWorkspaces.has(item.repoIndex)
+      ) {
         rows.push({
           itemIndex: null,
           kind: "repo-empty",
@@ -639,7 +667,6 @@ export function buildTreeRows({
       } else {
         rows.push({ itemIndex: idx, kind: "detail" });
       }
-      emitPendingIfRepoBlockEnds(idx, item.repoIndex);
       continue;
     }
 
@@ -647,6 +674,7 @@ export function buildTreeRows({
     const wt = repo.worktrees[worktreeIndex];
     if (!wt) continue;
 
+    emitPending(item.repoIndex, wt);
     rows.push({ itemIndex: idx, kind: "worktree" });
 
     const lifecycleEntry = lifecycleEntryFor(
@@ -684,22 +712,9 @@ export function buildTreeRows({
         });
       }
     }
-
-    emitPendingIfRepoBlockEnds(idx, item.repoIndex);
   }
 
-  // Repos with no worktrees get their Pending Workspace rows at the
-  // very bottom of the whole tree.
-  for (let ri = 0; ri < repos.length; ri++) {
-    const repo = repos[ri];
-    if (!repo) continue;
-    if (repo.worktrees.length > 0) continue;
-    const repoPending = pendingWorkspaces.get(ri);
-    if (!repoPending) continue;
-    for (const entry of repoPending) {
-      pushPendingWorkspace(ri, entry);
-    }
-  }
+  emitPending(currentRepoIndex);
 
   return rows;
 }

@@ -18,6 +18,7 @@ import {
   sendKeys,
   tmuxFixtures,
   triggerRefresh,
+  workspaceCalls,
   worktreeFixtures,
 } from "./app-harness";
 
@@ -323,10 +324,11 @@ describe("TUI open lifecycle", () => {
     app.unmount();
   });
 
-  test("keeps the pending row's position when Git reports the new checkout earlier", async () => {
+  test("sorts pending and existing checkouts together as Git discovers them out of order", async () => {
     const main = makeWorktree(repoPath, "main");
     const existing = makeWorktree(repoPath, "feature/existing");
-    const discovered = makeWorktree(repoPath, "feature/new");
+    const earlier = makeWorktree(repoPath, "feature/alpha");
+    const later = makeWorktree(repoPath, "feature/zulu");
     worktreeFixtures.byRepoPath.set(repoPath, [main, existing]);
 
     const { App } = await import("../../src/tui/App");
@@ -334,22 +336,37 @@ describe("TUI open lifecycle", () => {
     const checkoutOrder = () =>
       app
         .lines()
-        .flatMap((line) => line.match(/feature\/(?:existing|new)/g) ?? []);
+        .flatMap(
+          (line) => line.match(/feature\/(?:alpha|existing|zulu)/g) ?? [],
+        );
+    const expectedOrder = [earlier.branch, existing.branch, later.branch];
     try {
       await waitForText(app, "feature/existing");
-      await openBranchFromModal(app.stdin, discovered.branch);
-      await waitForText(app, "Preparing Workspace…");
-      expect(checkoutOrder()).toEqual([existing.branch, discovered.branch]);
+      await openBranchFromModal(app.stdin, earlier.branch);
+      const earlierCall = await waitForWorkspaceCall("open");
+      await openBranchFromModal(app.stdin, later.branch);
+      await vi.waitFor(() => expect(workspaceCalls("open")).toHaveLength(2));
+      const laterCall = lastWorkspaceCall("open");
+      await waitForFrame(app, () =>
+        expect(checkoutOrder()).toEqual(expectedOrder),
+      );
 
-      const call = await waitForWorkspaceCall("open");
-      worktreeFixtures.byRepoPath.set(repoPath, [main, discovered, existing]);
+      worktreeFixtures.byRepoPath.set(repoPath, [main, later, existing]);
       await triggerRefresh();
       await app.instance.waitUntilRenderFlush();
-      expect(checkoutOrder()).toEqual([existing.branch, discovered.branch]);
+      expect(checkoutOrder()).toEqual(expectedOrder);
 
-      call.reject(new Error("setup command failed"));
-      await waitForText(app, "setup command failed");
-      expect(checkoutOrder()).toEqual([existing.branch, discovered.branch]);
+      worktreeFixtures.byRepoPath.set(repoPath, [
+        main,
+        later,
+        existing,
+        earlier,
+      ]);
+      earlierCall.reject(new Error("earlier setup failed"));
+      await waitForText(app, "earlier setup failed");
+      laterCall.reject(new Error("later setup failed"));
+      await waitForText(app, "later setup failed");
+      expect(checkoutOrder()).toEqual(expectedOrder);
     } finally {
       app.unmount();
     }

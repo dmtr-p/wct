@@ -207,7 +207,7 @@ describe("buildTreeRows", () => {
         ],
       }),
     ];
-    const lifecycle = openLifecycle("/tmp/repo-1", "alpha", "feature/new");
+    const lifecycle = openLifecycle("/tmp/repo-1", "alpha", "feature/z");
     const items = buildTreeItems({
       repos,
       expandedWorkspaceKeys: new Set<WorkspaceIdentityKey>(),
@@ -267,7 +267,7 @@ describe("buildTreeRows", () => {
         }),
       ],
     ]);
-    const lifecycle = openLifecycle("/tmp/repo-1", "alpha", "feature/new");
+    const lifecycle = openLifecycle("/tmp/repo-1", "alpha", "feature/z");
     const items = buildTreeItems({
       repos,
       expandedWorkspaceKeys: new Set([expandedWorkspaceKey]),
@@ -295,7 +295,7 @@ describe("buildTreeRows", () => {
     );
   });
 
-  test("pending-workspace rows follow the LAST worktree when an earlier worktree is expanded with detail rows", () => {
+  test("pending-workspace rows sort between checkouts without splitting the preceding checkout's details", () => {
     const branch = "feature/pr";
     const repos = [
       repo({
@@ -310,9 +310,9 @@ describe("buildTreeRows", () => {
             sync: { ahead: 0, behind: 0 },
           },
           {
-            branch: "main",
-            path: "/tmp/alpha-main",
-            isMainWorktree: true,
+            branch: "feature/zz",
+            path: "/tmp/alpha-zz",
+            isMainWorktree: false,
             changedFiles: 0,
             sync: { ahead: 0, behind: 0 },
           },
@@ -332,7 +332,7 @@ describe("buildTreeRows", () => {
         }),
       ],
     ]);
-    const lifecycle = openLifecycle("/tmp/repo-1", "alpha", "feature/new");
+    const lifecycle = openLifecycle("/tmp/repo-1", "alpha", "feature/y");
     const items = buildTreeItems({
       repos,
       expandedWorkspaceKeys: new Set([expandedWorkspaceKey]),
@@ -347,20 +347,19 @@ describe("buildTreeRows", () => {
       lifecycle,
     });
 
-    // Detail rows mid-block must not trigger pending emission; it still trails the final worktree.
     expect(rows.map((r) => ({ itemIndex: r.itemIndex, kind: r.kind }))).toEqual(
       [
         { itemIndex: 0, kind: "repo" },
         { itemIndex: 1, kind: "worktree" },
         { itemIndex: 2, kind: "detail" },
-        { itemIndex: 3, kind: "worktree" },
         { itemIndex: null, kind: "pending-workspace" },
         { itemIndex: null, kind: "lifecycle-progress" },
+        { itemIndex: 3, kind: "worktree" },
       ],
     );
   });
 
-  test("pending-workspace rows for an empty repo are appended at the bottom of the whole tree", () => {
+  test("pending-workspace rows for an empty repo stay under their own repo", () => {
     const repos = [
       repo({
         id: RegistrationId("repo-1"),
@@ -376,6 +375,7 @@ describe("buildTreeRows", () => {
         ],
       }),
       repo({ id: RegistrationId("repo-2"), project: "empty", worktrees: [] }),
+      repo({ id: RegistrationId("repo-3"), project: "other", worktrees: [] }),
     ];
     const lifecycle = openLifecycle("/tmp/repo-2", "empty", "feature/seed");
     const items = buildTreeItems({
@@ -390,15 +390,15 @@ describe("buildTreeRows", () => {
       lifecycle,
     });
 
-    // The empty repo's pending rows aren't placed under repo-2; appended last.
     expect(rows.map((r) => ({ itemIndex: r.itemIndex, kind: r.kind }))).toEqual(
       [
         { itemIndex: 0, kind: "repo" },
         { itemIndex: 1, kind: "worktree" },
         { itemIndex: 2, kind: "repo" },
-        { itemIndex: null, kind: "repo-empty" },
         { itemIndex: null, kind: "pending-workspace" },
         { itemIndex: null, kind: "lifecycle-progress" },
+        { itemIndex: 3, kind: "repo" },
+        { itemIndex: null, kind: "repo-empty" },
       ],
     );
   });

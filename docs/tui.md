@@ -27,8 +27,9 @@ fails. Existing worktree actions show progress under the checkout path they
 target, including when several worktrees have detached HEADs. Active lifecycles
 temporarily force expansion without changing the user's stored preference.
 Pending opens show progress for the requested branch until its checkout appears.
-Repository refreshes retain the order of known checkouts and append newly
-discovered checkouts to their project's worktree list.
+Each project shows the main checkout first, then sorts existing and pending
+checkouts together by branch, using the checkout path to break ties. Numeric
+parts sort in numeric order, so `feature/2` comes before `feature/10`.
 Each detached checkout has its own expansion preference.
 The Worktrees and Agents views label detached checkouts by folder name and
 show the full path when two detached checkouts in a project share a folder

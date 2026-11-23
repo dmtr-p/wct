@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 import { classifyAgent, reconcileAgent } from "../../src/services/agent-model";
-import { RegistrationId } from "../../src/services/identities";
+import {
+  RegistrationId,
+  worktreeIdentityKey,
+} from "../../src/services/identities";
 import {
   sessionIdentity,
   workspaceSessionName,
@@ -11,7 +14,6 @@ import {
   workspaceAgentSummaries,
 } from "../../src/tui/hooks/useAgents";
 import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
-import { workspaceIdentityKey } from "../../src/tui/lifecycle";
 import { workspacePaneMap } from "../../src/tui/session-utils";
 import { legacySession } from "../helpers/session-projections";
 
@@ -79,7 +81,7 @@ describe("Workspace session discovery", () => {
       ]);
       expect(
         workspaceAgentSummaries([repo], agents).get(
-          workspaceIdentityKey(repo.repoPath, target.branch),
+          worktreeIdentityKey(repo.repoPath, target.worktreePath),
         ),
       ).toBe("1 working");
     },

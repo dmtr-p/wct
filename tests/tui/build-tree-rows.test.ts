@@ -616,7 +616,7 @@ describe("anchored confirmation rows", () => {
       "feature/x",
       "/tmp/alpha-x",
       workspaceIdentityKey("/tmp/repo-1", "feature/x"),
-      "/tmp/alpha",
+      "/tmp/repo-1",
       "alpha",
       0,
     );
@@ -634,6 +634,45 @@ describe("anchored confirmation rows", () => {
       "confirmation",
     ]);
     expect(confirmationRowRange(rows)).toEqual({ start: 2, end: 6 });
+  });
+
+  test("anchors a detached confirmation by path and dismisses it after a branch change", () => {
+    const repoPath = "/tmp/repo-1";
+    const branch = "(detached)";
+    const worktreePath = "/tmp/second";
+    const worktrees = ["/tmp/first", worktreePath].map((path) => ({
+      branch,
+      path,
+      isMainWorktree: false,
+      changedFiles: 0,
+      sync: null,
+    }));
+    const detachedRepo = repo({ id: RegistrationId("repo-1"), worktrees });
+    const detachedItems = buildTreeItems({
+      repos: [detachedRepo],
+      ...emptyOpts,
+    });
+    const mode = Mode.ConfirmDown({
+      sessionName: "second",
+      repoPath,
+      branch,
+      worktreePath,
+      project: "repo-1",
+      workspaceKey: workspaceIdentityKey(repoPath, branch),
+    });
+    expect(
+      resolveConfirmationAnchorItemIndex(mode, detachedItems, [detachedRepo]),
+    ).toBe(2);
+
+    const changedRepo = {
+      ...detachedRepo,
+      worktrees: worktrees.map((wt) =>
+        wt.path === worktreePath ? { ...wt, branch: "feature" } : wt,
+      ),
+    };
+    expect(
+      resolveConfirmationAnchorItemIndex(mode, detachedItems, [changedRepo]),
+    ).toBeNull();
   });
 
   test("anchors project removal immediately below its project row", () => {

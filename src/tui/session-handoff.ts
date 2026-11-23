@@ -9,6 +9,7 @@ export interface SessionHandoffDeps {
   waitForLifecyclePresentationCleanup: (
     repoPath: string,
     branch: string,
+    worktreePath?: string,
   ) => Promise<void | boolean>;
   discoverClient: () => Promise<TmuxClientDiscovery>;
   switchSession: (
@@ -44,8 +45,11 @@ export function createSessionHandoff(deps: SessionHandoffDeps) {
     if (!autoSwitch || !tmux.attempted || !tmux.ok) return undefined;
 
     if (
-      (await deps.waitForLifecyclePresentationCleanup(repoPath, branch)) ===
-      false
+      (await deps.waitForLifecyclePresentationCleanup(
+        repoPath,
+        branch,
+        wording.action === "start" ? target?.worktreePath : undefined,
+      )) === false
     )
       return undefined;
     const liveClient = await deps.discoverClient();

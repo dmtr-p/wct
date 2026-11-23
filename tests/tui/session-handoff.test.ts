@@ -91,6 +91,7 @@ describe.each([
     expect(deps.waitForLifecyclePresentationCleanup).toHaveBeenCalledWith(
       "/repo",
       "feat",
+      undefined,
     );
     expect(deps.discoverClient).not.toHaveBeenCalled();
     expect(deps.switchSession).not.toHaveBeenCalled();

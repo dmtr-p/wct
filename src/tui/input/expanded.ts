@@ -1,11 +1,12 @@
 import type { Key } from "ink";
 import type { WorkspaceIdentityKey } from "../../services/identities";
 import type { TmuxSessionInfo } from "../hooks/useTmux";
-import { isLifecycleActive, workspaceIdentityKey } from "../lifecycle";
+import { isLifecycleActive } from "../lifecycle";
 import {
   findOwningWorktreeIndex,
   resolveExpandedRightArrowAction,
   resolveSelectedPane,
+  worktreeExpansionKey,
 } from "../tree-helpers";
 import { Mode, type PaneInfo } from "../types";
 import { handleCommonNavigationInput } from "./common-navigation";
@@ -36,11 +37,20 @@ export function handleExpandedInput(
     const repo = ctx.filteredRepos[item.repoIndex];
     const worktree = repo?.worktrees[item.worktreeIndex];
     if (!repo || !worktree) return;
-    if (isLifecycleActive(ctx.lifecycle, repo.repoPath, worktree.branch))
+    if (
+      isLifecycleActive(
+        ctx.lifecycle,
+        repo.repoPath,
+        worktree.branch,
+        worktree.path,
+      )
+    )
       return;
 
     ctx.selectTreeItem(worktreeIndex);
-    ctx.collapseWorktree(workspaceIdentityKey(repo.repoPath, worktree.branch));
+    ctx.collapseWorktree(
+      worktreeExpansionKey(repo.repoPath, worktree.branch, worktree.path),
+    );
     return;
   }
 
@@ -67,7 +77,14 @@ export function handleExpandedInput(
       const repo = ctx.filteredRepos[item.repoIndex];
       const worktree = repo?.worktrees[item.worktreeIndex];
       if (!repo || !worktree) return;
-      if (isLifecycleActive(ctx.lifecycle, repo.repoPath, worktree.branch)) {
+      if (
+        isLifecycleActive(
+          ctx.lifecycle,
+          repo.repoPath,
+          worktree.branch,
+          worktree.path,
+        )
+      ) {
         return;
       }
       ctx.selectTreeItem(action.nextSelectedIndex);

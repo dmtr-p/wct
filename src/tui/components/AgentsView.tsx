@@ -11,9 +11,10 @@ import {
 import { useAgentNavigation } from "../hooks/useAgentNavigation";
 import type { RepoInfo } from "../hooks/useRegistry";
 import {
+  lifecycleEntryFor,
+  lifecycleIdentityKey,
   lifecyclePhaseLabel,
   type LifecycleState,
-  workspaceIdentityKey,
 } from "../lifecycle";
 import { toSingleLine, truncateBranch } from "../utils/truncate";
 import {
@@ -30,7 +31,11 @@ import {
 interface Props {
   repos: readonly RepoInfo[];
   lifecycle?: LifecycleState;
-  onCancelWait?: (repoPath: string, branch: string) => void;
+  onCancelWait?: (
+    repoPath: string,
+    branch: string,
+    worktreePath?: string,
+  ) => void;
   agents: AgentSnapshot;
   panes: ReadonlyMap<string, readonly TmuxPaneInfo[]>;
   maxWidth: number;
@@ -120,25 +125,40 @@ export function AgentsView({
     onKill,
     onClose,
     (item) => {
-      const entry = item
-        ? lifecycle?.get(workspaceIdentityKey(item.repoPath, item.branch))
-        : undefined;
+      const entry =
+        item && lifecycle
+          ? lifecycleEntryFor(
+              lifecycle,
+              item.repoPath,
+              item.branch,
+              item.worktreePath,
+            )
+          : undefined;
       const target = entry?.phase._tag === "Waiting" ? entry : waiting[0];
-      if (target) onCancelWait?.(target.repoPath, target.branch);
+      if (target)
+        onCancelWait?.(target.repoPath, target.branch, target.worktreePath);
     },
   );
 
   const selectedAgent = items[selectedIndex];
-  const selectedWait = selectedAgent
-    ? lifecycle?.get(
-        workspaceIdentityKey(selectedAgent.repoPath, selectedAgent.branch),
-      )
-    : undefined;
+  const selectedWait =
+    selectedAgent && lifecycle
+      ? lifecycleEntryFor(
+          lifecycle,
+          selectedAgent.repoPath,
+          selectedAgent.branch,
+          selectedAgent.worktreePath,
+        )
+      : undefined;
   const cancellationTarget =
     selectedWait?.phase._tag === "Waiting" ? selectedWait : waiting[0];
   const waitRows = shownWaiting.map((entry) => (
     <Text
-      key={workspaceIdentityKey(entry.repoPath, entry.branch)}
+      key={lifecycleIdentityKey(
+        entry.repoPath,
+        entry.branch,
+        entry.worktreePath,
+      )}
       color="yellow"
       wrap="truncate"
     >

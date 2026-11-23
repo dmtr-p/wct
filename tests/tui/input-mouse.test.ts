@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   RegistrationId,
   type WorkspaceIdentityKey,
+  worktreeIdentityKey,
 } from "../../src/services/identities";
 import { workspaceSessionName } from "../../src/services/session-identity";
 import { ADD_PROJECT_BUTTON_LABEL } from "../../src/tui/header";
@@ -292,6 +293,34 @@ describe("double-click actions", () => {
     } as const;
     expect(resolveTreeDoubleClickAction(pr, [repo], new Set())).toEqual({
       type: "noop",
+    });
+  });
+
+  test("toggles only the targeted detached checkout", () => {
+    const repo: RepoInfo = {
+      id: RegistrationId("repo-1"),
+      repoPath: "/tmp/alpha",
+      project: "alpha",
+      worktrees: ["/tmp/a", "/tmp/b"].map((path) => ({
+        branch: "(detached)",
+        path,
+        isMainWorktree: false,
+        changedFiles: 0,
+        sync: null,
+      })),
+      profileNames: [],
+    };
+    const first = { type: "worktree", repoIndex: 0, worktreeIndex: 0 } as const;
+    const second = { ...first, worktreeIndex: 1 };
+    const firstKey = worktreeIdentityKey(repo.repoPath, "/tmp/a");
+    const expanded = new Set([firstKey]);
+    expect(resolveTreeDoubleClickAction(first, [repo], expanded)).toEqual({
+      type: "collapse-worktree",
+      workspaceKey: firstKey,
+    });
+    expect(resolveTreeDoubleClickAction(second, [repo], expanded)).toEqual({
+      type: "expand-worktree",
+      workspaceKey: worktreeIdentityKey(repo.repoPath, "/tmp/b"),
     });
   });
 });

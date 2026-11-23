@@ -458,7 +458,7 @@ describe("tree navigation sequences", () => {
       },
     );
     expect(state.selectedIndex).toBe(5);
-    expect(state.previousLayout.selectionId).toBe("wt:two/feature");
+    expect(state.previousLayout.selectionId).toBe("wt:two/%2Ftwo%2Ffeature");
   });
 
   test("selection identity survives an insertion before the first reconciliation", () => {
@@ -472,7 +472,7 @@ describe("tree navigation sequences", () => {
 
     expect(state.selectedIndex).toBe(5);
     expect(state.scrollOffset).toBe(4);
-    expect(state.previousLayout.selectionId).toBe("wt:two/feature");
+    expect(state.previousLayout.selectionId).toBe("wt:two/%2Ftwo%2Ffeature");
     expect(step(state, refreshed, { type: "reconcile" })).toBe(state);
   });
 
@@ -592,7 +592,7 @@ describe("tree navigation sequences", () => {
     state = step(state, before, { type: "capture", slot: "up" });
     state = step(state, before, { type: "restore", slot: "up" });
     expect(state.restorePending).toBe(true);
-    expect(state.previousLayout.selectionParentId).toBe("wt:one/main");
+    expect(state.previousLayout.selectionParentId).toBe("wt:one/%2Fone%2Fmain");
 
     const phase = { _tag: "Preparing" } as const;
     const key = workspaceIdentityKey("/one", "main");
@@ -625,7 +625,7 @@ describe("tree navigation sequences", () => {
     });
     state = step(state, duringUp, { type: "reconcile" });
     expect(state.selectedIndex).toBe(1);
-    expect(state.previousLayout.selectionId).toBe("wt:one/main");
+    expect(state.previousLayout.selectionId).toBe("wt:one/%2Fone%2Fmain");
     expect(state.revealedLifecycles.has(key)).toBe(true);
     expect(step(state, duringUp, { type: "reconcile" })).toBe(state);
   });

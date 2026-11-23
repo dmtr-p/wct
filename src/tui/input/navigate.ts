@@ -1,10 +1,7 @@
 import type { Key } from "ink";
 import type { WorkspaceIdentityKey } from "../../services/identities";
-import {
-  isLifecycleActive,
-  type LifecycleState,
-  workspaceIdentityKey,
-} from "../lifecycle";
+import { isLifecycleActive, type LifecycleState } from "../lifecycle";
+import { worktreeExpansionKey } from "../tree-helpers";
 import {
   type CommonNavigationContext,
   handleCommonNavigationInput,
@@ -52,12 +49,17 @@ export function handleNavigateInput(
           ctx.lifecycle,
           currentRepo.repoPath,
           currentWorktree.branch,
+          currentWorktree.path,
         )
       ) {
         return;
       }
       ctx.expandWorktree(
-        workspaceIdentityKey(currentRepo.repoPath, currentWorktree.branch),
+        worktreeExpansionKey(
+          currentRepo.repoPath,
+          currentWorktree.branch,
+          currentWorktree.path,
+        ),
       );
       return;
     }

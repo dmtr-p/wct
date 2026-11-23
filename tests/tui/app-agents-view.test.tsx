@@ -240,7 +240,11 @@ describe("App agents view", () => {
       expect(onClose).not.toHaveBeenCalled();
       await sendKeys(app.stdin, "\x1b");
       await vi.waitFor(() =>
-        expect(onCancelWait).toHaveBeenCalledWith(repoPath, "waiting-0"),
+        expect(onCancelWait).toHaveBeenCalledWith(
+          repoPath,
+          "waiting-0",
+          undefined,
+        ),
       );
 
       app.instance.rerender(<AgentsView {...props} />);

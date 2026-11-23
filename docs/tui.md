@@ -23,12 +23,14 @@ Pane rows support jumping to a pane, toggling its zoom, and killing it with
 confirmation.
 
 Open validation expands discovered Workspaces, including after a later phase
-fails. Active lifecycles temporarily force expansion without changing the user's
-stored preference. Renaming a Project Display Name leaves expansion and action
-targets intact because they use Workspace Identity Keys.
+fails. Existing worktree actions show progress under the checkout path they
+target, including when several worktrees have detached HEADs. Active lifecycles
+temporarily force expansion without changing the user's stored preference.
+Pending opens show progress for the requested branch until its checkout appears.
+Each detached checkout has its own expansion preference.
 
 Workspace rows show agent counts, including for collapsed Workspaces and
-detached sessions. Counts use Workspace Identity and appear in blocked,
+detached sessions. Counts belong to the checkout and appear in blocked,
 working, idle, unknown order; retained counts explicitly say stale. Each
 linked pane counts once per Workspace. Rows use width-aware truncation to
 remain on one terminal line.

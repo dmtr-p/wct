@@ -15,7 +15,6 @@ import {
   type LifecycleState,
   rejectIfLifecycleActive,
   runLifecycleOperation,
-  workspaceIdentityKey,
 } from "../lifecycle";
 import type { TuiLifetime } from "../lifetime";
 import { runTuiSilentPromise, tuiRuntime } from "../runtime";
@@ -26,6 +25,7 @@ import {
 import {
   resolveSelectedWorktreeTarget,
   resolveTreeReturnMode,
+  worktreeExpansionKey,
 } from "../tree-helpers";
 import type { ReturnSlot } from "../tree-navigation";
 import { Mode, type TreeItem } from "../types";
@@ -41,9 +41,9 @@ function discoveredWorkspaceIdentityKey(
   if (!repoPath) return undefined;
   for (const repo of snapshot) {
     if (repo.repoPath !== repoPath) continue;
-    const hasWorktree = repo.worktrees.some((wt) => wt.branch === branch);
-    if (!hasWorktree) continue;
-    return workspaceIdentityKey(repo.repoPath, branch);
+    const worktree = repo.worktrees.find((wt) => wt.branch === branch);
+    if (!worktree) continue;
+    return worktreeExpansionKey(repo.repoPath, worktree.branch, worktree.path);
   }
   return undefined;
 }
@@ -190,13 +190,18 @@ export function createPrepareUpModal(deps: ModalActionDeps) {
         lifecycle: deps.lifecycle,
         mainRepoPath: repo.repoPath,
         branch: wt.branch,
+        worktreePath: wt.path,
         showActionError: deps.showActionError,
       })
     ) {
       return;
     }
 
-    const workspaceKey = workspaceIdentityKey(repo.repoPath, wt.branch);
+    const workspaceKey = worktreeExpansionKey(
+      repo.repoPath,
+      wt.branch,
+      wt.path,
+    );
     deps.captureTreeReturnPosition("up");
     deps.upModalReturnModeRef.current =
       deps.mode.type === "Expanded"

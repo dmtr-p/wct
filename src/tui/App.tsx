@@ -60,6 +60,7 @@ import {
   closeRetentionMessage,
   createLifecycleClaims,
   isLifecycleActive,
+  lifecycleIdentityKey,
   workspaceIdentityKey,
   worktreeWaitCancellationTarget,
 } from "./lifecycle";
@@ -83,6 +84,8 @@ import {
   resolveStatusBarProps,
   resolveTreeReturnMode,
   treeItemId,
+  worktreeExpansionKey,
+  worktreeLabel,
 } from "./tree-helpers";
 import type {
   ReturnDestination,
@@ -248,9 +251,13 @@ export function App({
     Map<WorkspaceIdentityKey, Set<() => void>>
   >(new Map());
   const waitForLifecyclePresentationCleanup = useCallback(
-    async (repoPath: string, branch: string): Promise<boolean> => {
+    async (
+      repoPath: string,
+      branch: string,
+      worktreePath?: string,
+    ): Promise<boolean> => {
       if (!presentationMounted.current) return false;
-      const key = workspaceIdentityKey(repoPath, branch);
+      const key = lifecycleIdentityKey(repoPath, branch, worktreePath);
       if (lifecycleRef.current.has(key)) {
         await new Promise<void>((resolve) => {
           const waiters = lifecycleCleanupWaitersRef.current.get(key);
@@ -279,7 +286,14 @@ export function App({
     )
       return;
     // A submitted force retry owns its own outcome; an idle dialog has none.
-    if (lifecycleClaims.active(current.repoPath, current.branch)) return;
+    if (
+      lifecycleClaims.active(
+        current.repoPath,
+        current.branch,
+        current.worktreePath,
+      )
+    )
+      return;
     reportedForceClose.current = current;
     lifetime.report(closeRetentionMessage(current.branch));
   }, [lifetime, lifecycleClaims]);
@@ -381,7 +395,7 @@ export function App({
         ...repo,
         worktrees: repo.worktrees.filter(
           (wt) =>
-            wt.branch.toLowerCase().includes(q) ||
+            worktreeLabel(wt.branch, wt.path).toLowerCase().includes(q) ||
             repo.project.toLowerCase().includes(q),
         ),
       }))
@@ -485,12 +499,14 @@ export function App({
       lifecycle,
       selectedWorktreeRepo.repoPath,
       selectedWorktreeData.branch,
+      selectedWorktreeData.path,
     ) &&
     isWorktreeEffectivelyExpanded({
       expandedWorkspaceKeys,
       lifecycle,
       repoPath: selectedWorktreeRepo.repoPath,
       branch: selectedWorktreeData.branch,
+      worktreePath: selectedWorktreeData.path,
     }),
   );
 
@@ -888,7 +904,11 @@ export function App({
             entry.repoPath === mode.repoPath && entry.phase._tag === "Waiting",
         );
         if (waiting)
-          lifecycleClaims.cancelWait?.(waiting.repoPath, waiting.branch);
+          lifecycleClaims.cancelWait?.(
+            waiting.repoPath,
+            waiting.branch,
+            waiting.worktreePath,
+          );
       }
       return;
     }
@@ -1210,7 +1230,7 @@ export function App({
               ) {
                 selectTreeItem(owner);
                 collapseWorktree(
-                  workspaceIdentityKey(repo.repoPath, wt.branch),
+                  worktreeExpansionKey(repo.repoPath, wt.branch, wt.path),
                 );
               }
             }
@@ -1231,11 +1251,20 @@ export function App({
             ? repo.worktrees[item.worktreeIndex]
             : undefined;
         const target = repo
-          ? worktreeWaitCancellationTarget(lifecycle, repo, wt?.branch)
+          ? worktreeWaitCancellationTarget(
+              lifecycle,
+              repo,
+              wt?.branch,
+              wt?.path,
+            )
           : undefined;
         if (
           target &&
-          lifecycleClaims.cancelWait?.(target.repoPath, target.branch)
+          lifecycleClaims.cancelWait?.(
+            target.repoPath,
+            target.branch,
+            target.worktreePath,
+          )
         )
           return;
       }
@@ -1387,8 +1416,8 @@ export function App({
             <AgentsView
               repos={repos}
               lifecycle={lifecycle}
-              onCancelWait={(repoPath, branch) =>
-                lifecycleClaims.cancelWait?.(repoPath, branch)
+              onCancelWait={(repoPath, branch, worktreePath) =>
+                lifecycleClaims.cancelWait?.(repoPath, branch, worktreePath)
               }
               agents={agents}
               panes={panes}

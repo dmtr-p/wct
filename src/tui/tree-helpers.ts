@@ -1,5 +1,9 @@
+import { basename } from "node:path";
 import type { AgentObservation } from "../services/agent-model";
-import type { WorkspaceIdentityKey } from "../services/identities";
+import {
+  type WorkspaceIdentityKey,
+  worktreeIdentityKey,
+} from "../services/identities";
 import type { WorkspacePrEntry } from "../services/pr-cache-service";
 import { type PrFacts, prIdentity } from "../services/pr-model";
 import {
@@ -19,8 +23,17 @@ import {
 import { wrapPrTitle } from "./pr-layout";
 import { candidatePrLabel, derivePrPresentation } from "./pr-status";
 import { Mode, type PaneInfo, type TreeItem } from "./types";
+import { toSingleLine } from "./utils/truncate";
 
 const NO_LIFECYCLE: LifecycleState = new Map();
+
+export function worktreeLabel(branch: string, worktreePath?: string): string {
+  const directory =
+    branch === "(detached)" && worktreePath
+      ? toSingleLine(basename(worktreePath))
+      : "";
+  return directory ? `${directory} ${branch}` : branch;
+}
 
 export function openPrInBrowser(
   repoPath: string,
@@ -39,6 +52,16 @@ export function prExpansionKey(
   return `${workspaceKey}\0${prIdentity(pr)}`;
 }
 
+export function worktreeExpansionKey(
+  repoPath: string,
+  branch: string,
+  worktreePath?: string,
+): WorkspaceIdentityKey {
+  return branch === "(detached)" && worktreePath !== undefined
+    ? worktreeIdentityKey(repoPath, worktreePath)
+    : workspaceIdentityKey(repoPath, branch);
+}
+
 /**
  * Lifecycle expansion must not change the user's stored expansion preference.
  */
@@ -47,15 +70,21 @@ export function isWorktreeEffectivelyExpanded({
   lifecycle = NO_LIFECYCLE,
   repoPath,
   branch,
+  worktreePath,
 }: {
   expandedWorkspaceKeys?: Set<WorkspaceIdentityKey>;
   lifecycle?: LifecycleState;
   repoPath: string;
   branch: string;
+  worktreePath?: string;
 }): boolean {
-  if (expandedWorkspaceKeys?.has(workspaceIdentityKey(repoPath, branch)))
+  if (
+    expandedWorkspaceKeys?.has(
+      worktreeExpansionKey(repoPath, branch, worktreePath),
+    )
+  )
     return true;
-  return lifecycleEntryFor(lifecycle, repoPath, branch) !== undefined;
+  return isLifecycleActive(lifecycle, repoPath, branch, worktreePath);
 }
 
 /**
@@ -70,7 +99,12 @@ export function isWorktreeLifecycleActive(
   const repo = repos[item.repoIndex];
   const worktree = repo?.worktrees[item.worktreeIndex];
   if (!repo || !worktree) return false;
-  return isLifecycleActive(lifecycle, repo.repoPath, worktree.branch);
+  return isLifecycleActive(
+    lifecycle,
+    repo.repoPath,
+    worktree.branch,
+    worktree.path,
+  );
 }
 
 interface BuildTreeOptions {
@@ -126,6 +160,7 @@ export type TreeRow =
       kind: "lifecycle-progress";
       repoIndex: number;
       branch: string;
+      worktreePath?: string;
       phase: LifecyclePhase;
     }
   | { itemIndex: null; kind: "confirmation"; partIndex: number };
@@ -248,7 +283,7 @@ export function resolveConfirmationAnchorItemIndex(
       return (
         repo !== undefined &&
         worktree !== undefined &&
-        workspaceIdentityKey(repo.repoPath, worktree.branch) ===
+        worktreeExpansionKey(repo.repoPath, worktree.branch, worktree.path) ===
           mode.workspaceKey
       );
     });
@@ -270,7 +305,9 @@ export function resolveConfirmationAnchorItemIndex(
     return (
       repo !== undefined &&
       worktree !== undefined &&
-      workspaceIdentityKey(repo.repoPath, worktree.branch) === mode.workspaceKey
+      repo.repoPath === mode.repoPath &&
+      worktree.path === mode.worktreePath &&
+      worktree.branch === mode.branch
     );
   });
   return worktreeIndex === -1 ? null : worktreeIndex;
@@ -301,13 +338,16 @@ export function reconcileExpandedWorkspaceKeys(
   const available = new Set<WorkspaceIdentityKey>(
     repos.flatMap((repo) =>
       repo.worktrees.map((worktree) =>
-        workspaceIdentityKey(repo.repoPath, worktree.branch),
+        worktreeExpansionKey(repo.repoPath, worktree.branch, worktree.path),
       ),
     ),
   );
   const uncertainRepoPrefixes = repos
     .filter((repo) => repo.error !== undefined)
-    .map((repo) => workspaceIdentityKey(repo.repoPath, ""));
+    .flatMap((repo) => [
+      workspaceIdentityKey(repo.repoPath, ""),
+      worktreeIdentityKey(repo.repoPath, ""),
+    ]);
   const next = new Set(
     [...previous].filter(
       (key) =>
@@ -344,12 +384,14 @@ export function buildTreeItems({
       if (!wt) continue;
       // Suppress PR/pane detail items under an active lifecycle, so a phase
       // change can never reshuffle detail rows under the user's cursor.
-      if (lifecycleEntryFor(lifecycle, repo.repoPath, wt.branch)) continue;
+      if (lifecycleEntryFor(lifecycle, repo.repoPath, wt.branch, wt.path))
+        continue;
       const isExpanded = isWorktreeEffectivelyExpanded({
         expandedWorkspaceKeys,
         lifecycle,
         repoPath: repo.repoPath,
         branch: wt.branch,
+        worktreePath: wt.path,
       });
       if (!isExpanded) continue;
 
@@ -584,14 +626,16 @@ export function buildTreeRows({
       lifecycle,
       repo.repoPath,
       wt.branch,
+      wt.path,
     );
     if (lifecycleEntry) {
-      // Takes the stats row's place — one progress row per Workspace.
+      // Takes the stats row's place for the checkout running the operation.
       rows.push({
         itemIndex: null,
         kind: "lifecycle-progress",
         repoIndex: item.repoIndex,
         branch: wt.branch,
+        worktreePath: wt.path,
         phase: lifecycleEntry.phase,
       });
     } else {
@@ -600,6 +644,7 @@ export function buildTreeRows({
         lifecycle,
         repoPath: repo.repoPath,
         branch: wt.branch,
+        worktreePath: wt.path,
       });
       const sync = formatSync(wt.sync);
       const hasStats = (sync !== "" && sync !== "✓") || wt.changedFiles > 0;
@@ -676,11 +721,17 @@ export function lifecycleProgressRowIndex(
   repos: RepoInfo[],
   mainRepoPath: string,
   branch: string,
+  worktreePath?: string,
 ): number | null {
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     if (row?.kind !== "lifecycle-progress") continue;
-    if (row.branch !== branch) continue;
+    if (
+      worktreePath === undefined
+        ? row.branch !== branch
+        : row.worktreePath !== worktreePath
+    )
+      continue;
     if (repos[row.repoIndex]?.repoPath !== mainRepoPath) continue;
     return i;
   }
@@ -688,7 +739,7 @@ export function lifecycleProgressRowIndex(
 }
 
 export interface LifecycleReveal {
-  /** The `workspaceIdentityKey` to mark revealed, so this happens exactly once. */
+  /** The operation key to mark revealed, so this happens exactly once. */
   key: WorkspaceIdentityKey;
   scrollOffset: number;
 }
@@ -719,6 +770,7 @@ export function resolveLifecycleReveal({
       repos,
       entry.repoPath,
       entry.branch,
+      entry.worktreePath,
     );
     if (rowIndex === null) continue;
     return {
@@ -744,8 +796,12 @@ export function isInertTreeItem(item: TreeItem | undefined): boolean {
   return item?.type === "detail" && item.detailKind === "pane-header";
 }
 
-function prTreeItemId(repoId: string, branch: string, prKey: string): string {
-  return `detail:${repoId}/${branch}/pr/${prKey}`;
+function prTreeItemId(
+  repoId: string,
+  worktreeId: string,
+  prKey: string,
+): string {
+  return `detail:${repoId}/${worktreeId}/pr/${prKey}`;
 }
 
 export function treeItemId(item: TreeItem, repos: RepoInfo[]): string | null {
@@ -754,10 +810,11 @@ export function treeItemId(item: TreeItem, repos: RepoInfo[]): string | null {
   if (item.type === "repo") return `repo:${repo.id}`;
   const wt = repo.worktrees[item.worktreeIndex];
   if (!wt) return null;
-  if (item.type === "worktree") return `wt:${repo.id}/${wt.branch}`;
-  const base = `detail:${repo.id}/${wt.branch}/${item.detailKind}`;
+  const worktreeId = encodeURIComponent(wt.path);
+  if (item.type === "worktree") return `wt:${repo.id}/${worktreeId}`;
+  const base = `detail:${repo.id}/${worktreeId}/${item.detailKind}`;
   if (item.detailKind === "pr")
-    return prTreeItemId(repo.id, wt.branch, item.meta.prKey);
+    return prTreeItemId(repo.id, worktreeId, item.meta.prKey);
   if (item.detailKind === "pr-title" || item.detailKind === "pr-fact")
     return `${base}/${item.meta.prKey}${item.detailKind === "pr-fact" ? `/${item.meta.factKey}` : ""}`;
   if (item.detailKind === "candidate-group")
@@ -783,7 +840,7 @@ export function treeItemParentId(
     const repo = repos[item.repoIndex];
     const wt = repo?.worktrees[item.worktreeIndex];
     return repo && wt
-      ? prTreeItemId(repo.id, wt.branch, item.meta.prKey)
+      ? prTreeItemId(repo.id, encodeURIComponent(wt.path), item.meta.prKey)
       : null;
   }
   if (item.detailKind === "candidate") {
@@ -889,11 +946,16 @@ export function resolveRecoveredSelectionIndex({
         continue;
       }
       const repo = repos[candidate.repoIndex];
-      const branch = repo?.worktrees[candidate.worktreeIndex]?.branch;
+      const worktree = repo?.worktrees[candidate.worktreeIndex];
       if (
         repo &&
-        branch &&
-        isLifecycleActive(lifecycle, repo.repoPath, branch)
+        worktree &&
+        isLifecycleActive(
+          lifecycle,
+          repo.repoPath,
+          worktree.branch,
+          worktree.path,
+        )
       ) {
         return i;
       }
@@ -938,7 +1000,11 @@ export function resolveExpandedRightArrowAction({
 
   return {
     type: "expand-worktree",
-    workspaceKey: workspaceIdentityKey(repo.repoPath, worktree.branch),
+    workspaceKey: worktreeExpansionKey(
+      repo.repoPath,
+      worktree.branch,
+      worktree.path,
+    ),
     nextSelectedIndex: selectedIndex,
   };
 }
@@ -1027,7 +1093,11 @@ export function resolveSelectedPane({
   return {
     pane,
     label: selected.label,
-    workspaceKey: workspaceIdentityKey(repo.repoPath, worktree.branch),
+    workspaceKey: worktreeExpansionKey(
+      repo.repoPath,
+      worktree.branch,
+      worktree.path,
+    ),
   };
 }
 

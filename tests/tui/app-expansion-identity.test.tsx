@@ -53,6 +53,31 @@ describe("App Workspace Identity expansion", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  test("search finds detached checkouts by displayed directory name", async () => {
+    worktreeFixtures.byRepoPath.set(
+      a,
+      ["scratch-one", "scratch-two"].map((name) => ({
+        ...makeWorktree(a, name),
+        branch: "(detached)",
+      })),
+    );
+    const app = await renderApp(<App />);
+    try {
+      await vi.waitFor(() =>
+        expect(app.lines().join("\n")).toContain("scratch-one (detached)"),
+      );
+      await sendKeys(app.stdin, "/");
+      await sendKeys(app.stdin, "SCRATCH-TWO");
+      await vi.waitFor(() => {
+        const frame = app.lines().join("\n");
+        expect(frame).toContain("scratch-two (detached)");
+        expect(frame).not.toContain("scratch-one (detached)");
+      });
+    } finally {
+      app.unmount();
+    }
+  });
+
   test("keyboard and double-click expansion and collapse affect only the selected Workspace", async () => {
     const app = await renderApp(<App />);
     const expanded = () =>

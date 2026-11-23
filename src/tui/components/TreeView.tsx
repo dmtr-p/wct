@@ -1,6 +1,9 @@
 import { Box } from "ink";
 import { useMemo } from "react";
-import type { WorkspaceIdentityKey } from "../../services/identities";
+import {
+  type WorkspaceIdentityKey,
+  worktreeIdentityKey,
+} from "../../services/identities";
 import type { WorkspacePrEntry } from "../../services/pr-cache-service";
 import type { PrFacts } from "../../services/pr-model";
 import {
@@ -58,9 +61,10 @@ const EMPTY_LIFECYCLE: LifecycleState = new Map();
 
 export function getDetailRowKey(
   repoId: string,
+  worktreePath: string,
   item: Extract<TreeItem, { type: "detail" }>,
 ): string {
-  const base = `detail-${repoId}-${item.worktreeIndex}-${item.detailKind}`;
+  const base = `detail-${repoId}-${encodeURIComponent(worktreePath)}-${item.detailKind}`;
   if (item.detailKind === "pane") {
     return `${base}-${item.meta.paneId}`;
   }
@@ -95,7 +99,12 @@ export function TreeView({
             const target = workspaceSessionTarget(repo.repoPath, worktree);
             const session = findWorkspaceSession(sessions, target);
             return session
-              ? [[workspaceSessionName(target), session] as const]
+              ? [
+                  [
+                    worktreeIdentityKey(repo.repoPath, worktree.path),
+                    session,
+                  ] as const,
+                ]
               : [];
           }),
         ),
@@ -148,7 +157,7 @@ interface RenderRowContext {
   hoveredItemIndex: number | null;
   expandedWorkspaceKeys?: Set<WorkspaceIdentityKey>;
   lifecycle: LifecycleState;
-  sessionMap: Map<string, { name: string; attached: boolean }>;
+  sessionMap: Map<WorkspaceIdentityKey, { name: string; attached: boolean }>;
   prData: Map<WorkspaceIdentityKey, PrFacts>;
   associations?: Map<WorkspaceIdentityKey, WorkspacePrEntry>;
   panes: Map<string, PaneInfo[]>;
@@ -195,23 +204,31 @@ function renderRow(row: TreeRow, ctx: RenderRowContext): React.ReactNode {
       const selectedRepo = ctx.selectedItem
         ? ctx.repos[ctx.selectedItem.repoIndex]
         : undefined;
-      const selectedBranch =
+      const selectedWorktree =
         selectedRepo && ctx.selectedItem && ctx.selectedItem.type !== "repo"
-          ? selectedRepo.worktrees[ctx.selectedItem.worktreeIndex]?.branch
+          ? selectedRepo.worktrees[ctx.selectedItem.worktreeIndex]
           : undefined;
       const target = selectedRepo
         ? worktreeWaitCancellationTarget(
             ctx.lifecycle,
             selectedRepo,
-            selectedBranch,
+            selectedWorktree?.branch,
+            selectedWorktree?.path,
           )
         : undefined;
       return (
         <LifecycleProgressRow
-          key={`lifecycle-${repo.id}-${row.branch}`}
+          key={
+            row.worktreePath === undefined
+              ? `lifecycle-pending-${repo.id}-${row.branch}`
+              : `lifecycle-worktree-${repo.id}-${row.worktreePath}`
+          }
           phase={row.phase}
           canCancel={
-            target?.repoPath === repo.repoPath && target.branch === row.branch
+            target?.repoPath === repo.repoPath &&
+            (target.worktreePath === undefined
+              ? target.branch === row.branch
+              : target.worktreePath === row.worktreePath)
           }
           maxWidth={ctx.maxWidth}
         />
@@ -223,7 +240,7 @@ function renderRow(row: TreeRow, ctx: RenderRowContext): React.ReactNode {
       if (!repo || !wt) return null;
       return (
         <WorktreeStatsRow
-          key={`wt-stats-${repo.id}-${wt.branch}`}
+          key={`wt-stats-${repo.id}-${wt.path}`}
           sync={formatSync(wt.sync)}
           changedFiles={wt.changedFiles}
         />
@@ -281,7 +298,8 @@ function renderWorktreeRow(
   const sessionName = workspaceSessionName(
     workspaceSessionTarget(repo.repoPath, wt),
   );
-  const session = ctx.sessionMap.get(sessionName);
+  const worktreeKey = worktreeIdentityKey(repo.repoPath, wt.path);
+  const session = ctx.sessionMap.get(worktreeKey);
   const wtPr = ctx.prData.get(workspaceIdentityKey(repo.repoPath, wt.branch));
   const wtPanes = ctx.panes.get(sessionName);
   const hasExpandableData =
@@ -299,11 +317,10 @@ function renderWorktreeRow(
 
   return (
     <WorktreeItem
-      key={`wt-${repo.id}-${wt.branch}`}
+      key={`wt-${repo.id}-${wt.path}`}
       branch={wt.branch}
-      agentSummary={ctx.agents?.summaries.get(
-        workspaceIdentityKey(repo.repoPath, wt.branch),
-      )}
+      worktreePath={wt.path}
+      agentSummary={ctx.agents?.summaries.get(worktreeKey)}
       hasSession={!!session}
       isAttached={session?.attached ?? false}
       isSelected={idx === ctx.selectedIndex}
@@ -314,6 +331,7 @@ function renderWorktreeRow(
         lifecycle: ctx.lifecycle,
         repoPath: repo.repoPath,
         branch: wt.branch,
+        worktreePath: wt.path,
       })}
       hasExpandableData={!!hasExpandableData}
       maxWidth={ctx.maxWidth}
@@ -330,15 +348,13 @@ function renderDetailRow(
   const item = ctx.items[idx];
   if (item?.type !== "detail") return null;
   const repo = ctx.repos[item.repoIndex];
-  if (!repo) return null;
+  const wt = repo?.worktrees[item.worktreeIndex];
+  if (!repo || !wt) return null;
+  const key = getDetailRowKey(repo.id, wt.path, item);
 
   return (
     <DetailRow
-      key={
-        pieceIndex > 0
-          ? `${getDetailRowKey(repo.id, item)}-cont-${pieceIndex}`
-          : getDetailRowKey(repo.id, item)
-      }
+      key={pieceIndex > 0 ? `${key}-cont-${pieceIndex}` : key}
       item={item}
       isSelected={idx === ctx.selectedIndex}
       isHovered={idx === ctx.hoveredItemIndex}

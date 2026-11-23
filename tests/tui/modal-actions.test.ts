@@ -1318,6 +1318,7 @@ describe("open lifecycle reconciliation", () => {
       expect(waitForLifecyclePresentationCleanup).toHaveBeenCalledWith(
         "/repo",
         "feat",
+        undefined,
       );
     });
     expect(discoverClient).not.toHaveBeenCalled();

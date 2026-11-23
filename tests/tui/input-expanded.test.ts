@@ -14,9 +14,12 @@ import {
 } from "../../src/tui/tree-helpers";
 import { Mode } from "../../src/tui/types";
 
-vi.mock("../../src/tui/tree-helpers", () => ({
+vi.mock(import("../../src/tui/tree-helpers"), async (importOriginal) => ({
+  ...(await importOriginal()),
   findOwningWorktreeIndex: vi.fn(() => null),
-  resolveExpandedRightArrowAction: vi.fn(() => ({ type: "noop" })),
+  resolveExpandedRightArrowAction: vi.fn<
+    typeof resolveExpandedRightArrowAction
+  >(() => ({ type: "noop" })),
   resolveSelectedPane: vi.fn(() => null),
 }));
 

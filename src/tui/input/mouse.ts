@@ -1,8 +1,11 @@
 import type { WorkspaceIdentityKey } from "../../services/identities";
 import { getHeaderLayout } from "../header";
 import type { RepoInfo } from "../hooks/useRegistry";
-import { workspaceIdentityKey } from "../lifecycle";
-import { isInertTreeItem, type TreeRow } from "../tree-helpers";
+import {
+  isInertTreeItem,
+  type TreeRow,
+  worktreeExpansionKey,
+} from "../tree-helpers";
 import type { Mode, TreeItem } from "../types";
 
 /**
@@ -133,7 +136,11 @@ export function resolveTreeDoubleClickAction(
     const repo = repos[item.repoIndex];
     const worktree = repo?.worktrees[item.worktreeIndex];
     if (!repo || !worktree) return { type: "noop" };
-    const workspaceKey = workspaceIdentityKey(repo.repoPath, worktree.branch);
+    const workspaceKey = worktreeExpansionKey(
+      repo.repoPath,
+      worktree.branch,
+      worktree.path,
+    );
     return expandedWorkspaceKeys.has(workspaceKey)
       ? {
           type: "collapse-worktree",

@@ -129,6 +129,7 @@ export function createExecuteRemoveProject(deps: ProjectActionDeps) {
                       repoPath,
                       project,
                       branch: worktree.branch,
+                      worktreePath: worktree.path,
                       phase: { _tag: "Preparing" },
                     },
                     showActionError: deps.showActionError,

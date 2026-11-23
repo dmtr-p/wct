@@ -6,7 +6,7 @@ import {
 } from "../services/session-identity";
 import type { TmuxPaneInfo } from "../services/tmux";
 import type { RepoInfo } from "./hooks/useRegistry";
-import { toSingleLine } from "./utils/truncate";
+import { terminalSingleLine } from "./utils/truncate";
 
 export interface AgentListItem {
   id: string;
@@ -48,13 +48,6 @@ export function insertAgentConfirmationRows(
   ];
 }
 
-// Pane titles are set by programs inside the pane. Control bytes would reach
-// the terminal as escape sequences, including inside OSC 8 hyperlink text.
-function sanitizePaneTitle(title: string): string {
-  // eslint-disable-next-line no-control-regex -- C0, DEL, and C1 must be matched
-  return toSingleLine(title).replace(/[\u0000-\u001f\u007f-\u009f]/g, "\uFFFD");
-}
-
 export function buildAgentList(
   repos: readonly RepoInfo[],
   snapshot: AgentSnapshot,
@@ -82,7 +75,7 @@ export function buildAgentList(
           repoPath: repo.repoPath,
           worktreePath: worktree.path,
           branch: worktree.branch,
-          title: sanitizePaneTitle(sessionPanes.get(paneId)?.title ?? ""),
+          title: terminalSingleLine(sessionPanes.get(paneId)?.title ?? ""),
           observation,
         });
       }

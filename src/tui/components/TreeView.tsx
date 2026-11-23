@@ -20,7 +20,11 @@ import {
   workspaceIdentityKey,
   worktreeWaitCancellationTarget,
 } from "../lifecycle";
-import { isWorktreeEffectivelyExpanded, type TreeRow } from "../tree-helpers";
+import {
+  detachedPathsWithSharedNames,
+  isWorktreeEffectivelyExpanded,
+  type TreeRow,
+} from "../tree-helpers";
 import type { PaneInfo, TreeItem } from "../types";
 import { ConfirmModal, type ConfirmMode } from "./ConfirmModal";
 import { DetailRow } from "./DetailRow";
@@ -38,6 +42,7 @@ interface Props {
   items: TreeItem[];
   /** Share App's row model so rendering and mouse hit-testing agree. */
   rows: TreeRow[];
+  detachedPaths?: ReadonlySet<string>;
   hoveredItemIndex?: number | null;
   lifecycle?: LifecycleState;
   prData: Map<WorkspaceIdentityKey, PrFacts>;
@@ -77,6 +82,7 @@ export function TreeView({
   selectedIndex,
   items,
   rows,
+  detachedPaths,
   hoveredItemIndex = null,
   lifecycle = EMPTY_LIFECYCLE,
   prData,
@@ -113,6 +119,10 @@ export function TreeView({
   );
 
   const selectedItem = items[selectedIndex];
+  const pathsToShow = useMemo(
+    () => detachedPaths ?? detachedPathsWithSharedNames(repos),
+    [detachedPaths, repos],
+  );
 
   const visibleRows =
     viewportRows === undefined
@@ -126,6 +136,7 @@ export function TreeView({
     if (!row) continue;
     const element = renderRow(row, {
       repos,
+      pathsToShow,
       items,
       selectedIndex,
       selectedItem,
@@ -151,6 +162,7 @@ export function TreeView({
 interface RenderRowContext {
   agents?: WorkspaceAgentSnapshot;
   repos: RepoInfo[];
+  pathsToShow: ReadonlySet<string>;
   items: TreeItem[];
   selectedIndex: number;
   selectedItem: TreeItem | undefined;
@@ -320,6 +332,7 @@ function renderWorktreeRow(
       key={`wt-${repo.id}-${wt.path}`}
       branch={wt.branch}
       worktreePath={wt.path}
+      showWorktreePath={ctx.pathsToShow.has(wt.path)}
       agentSummary={ctx.agents?.summaries.get(worktreeKey)}
       hasSession={!!session}
       isAttached={session?.attached ?? false}

@@ -1,4 +1,5 @@
 import { Box, Text } from "ink";
+import { worktreeLabel } from "../tree-helpers";
 import type { Mode } from "../types";
 import { toSingleLine, truncateBranch } from "../utils/truncate";
 import { wrapText } from "../utils/wrap-text";
@@ -53,19 +54,19 @@ export function copyFor(mode: ConfirmMode): {
     case "ConfirmDown":
       return {
         title: "Stop Session",
-        question: `Stop session for ${mode.branch}?`,
+        question: `Stop session for ${worktreeLabel(mode.branch, mode.worktreePath, true)}?`,
         confirmLabel: "enter:confirm",
       };
     case "ConfirmClose":
       return {
         title: "Close Worktree",
-        question: `Close worktree ${mode.branch}?`,
+        question: `Close worktree ${worktreeLabel(mode.branch, mode.worktreePath, true)}?`,
         confirmLabel: "enter:confirm",
       };
     case "ConfirmCloseForce":
       return {
         title: "Force Close Worktree",
-        question: `${mode.branch} has uncommitted changes`,
+        question: `${worktreeLabel(mode.branch, mode.worktreePath, true)} has uncommitted changes`,
         confirmLabel: "enter:force close",
       };
     case "ConfirmRemoveProject":

@@ -30,6 +30,10 @@ Pending opens show progress for the requested branch until its checkout appears.
 Repository refreshes retain the order of known checkouts and append newly
 discovered checkouts to their project's worktree list.
 Each detached checkout has its own expansion preference.
+The Worktrees and Agents views label detached checkouts by folder name and
+show the full path when two detached checkouts in a project share a folder
+name. Worktrees search also matches detached checkout paths. Stop, Close, and
+Force Close confirmations show the full path for detached checkouts.
 
 Workspace rows show agent counts, including for collapsed Workspaces and
 detached sessions. Counts belong to the checkout and appear in blocked,
@@ -67,7 +71,7 @@ occurrence.
 Long confirmation questions are truncated with an ellipsis to keep the action
 controls visible within the agent viewport.
 
-The confirmation names the branch and pane title, keeps its target fixed
+The confirmation names the checkout and pane title, keeps its target fixed
 across refreshes, and closes if that foreground agent exits or is replaced
 before submission. A pending kill keeps the confirmation until it settles;
 failed kills can be retried.

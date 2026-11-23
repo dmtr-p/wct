@@ -16,7 +16,7 @@ import {
   lifecyclePhaseLabel,
   type LifecycleState,
 } from "../lifecycle";
-import { worktreeLabel } from "../tree-helpers";
+import { detachedPathsWithSharedNames, worktreeLabel } from "../tree-helpers";
 import { toSingleLine, truncateBranch } from "../utils/truncate";
 import {
   ConfirmModal,
@@ -81,6 +81,10 @@ export function AgentsView({
   onClose,
   confirmation,
 }: Props) {
+  const detachedPaths = useMemo(
+    () => detachedPathsWithSharedNames(repos),
+    [repos],
+  );
   const waiting = [...(lifecycle?.values() ?? [])].filter(
     (entry) => entry.phase._tag === "Waiting",
   );
@@ -164,7 +168,7 @@ export function AgentsView({
       wrap="truncate"
     >
       {truncateBranch(
-        `${toSingleLine(worktreeLabel(entry.branch, entry.worktreePath))}: ${lifecyclePhaseLabel(entry.phase)}${entry === cancellationTarget ? " (Esc cancels)" : ""}`,
+        `${toSingleLine(worktreeLabel(entry.branch, entry.worktreePath, entry.worktreePath !== undefined && detachedPaths.has(entry.worktreePath)))}: ${lifecyclePhaseLabel(entry.phase)}${entry === cancellationTarget ? " (Esc cancels)" : ""}`,
         maxWidth,
       )}
     </Text>
@@ -219,7 +223,7 @@ export function AgentsView({
             : ` (${observation.freshness})`;
         const content = truncateBranch(
           row.part === "name"
-            ? `  ${STATE_MARKERS[state]} ${toSingleLine(worktreeLabel(item.branch, item.worktreePath))}${item.title ? ` · ${item.title}` : ""}`
+            ? `  ${STATE_MARKERS[state]} ${toSingleLine(worktreeLabel(item.branch, item.worktreePath, detachedPaths.has(item.worktreePath)))}${item.title ? ` · ${item.title}` : ""}`
             : `    ${state} · ${observation.agent}${freshness}`,
           maxWidth,
         );

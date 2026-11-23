@@ -23,16 +23,41 @@ import {
 import { wrapPrTitle } from "./pr-layout";
 import { candidatePrLabel, derivePrPresentation } from "./pr-status";
 import { Mode, type PaneInfo, type TreeItem } from "./types";
-import { toSingleLine } from "./utils/truncate";
+import { terminalSingleLine } from "./utils/truncate";
 
 const NO_LIFECYCLE: LifecycleState = new Map();
 
-export function worktreeLabel(branch: string, worktreePath?: string): string {
-  const directory =
-    branch === "(detached)" && worktreePath
-      ? toSingleLine(basename(worktreePath))
-      : "";
+export function worktreeLabel(
+  branch: string,
+  worktreePath?: string,
+  showPath = false,
+): string {
+  if (branch !== "(detached)" || !worktreePath) return branch;
+  const directory = terminalSingleLine(
+    showPath ? worktreePath : basename(worktreePath),
+  );
   return directory ? `${directory} ${branch}` : branch;
+}
+
+export function detachedPathsWithSharedNames(
+  repos: readonly RepoInfo[],
+): Set<string> {
+  const paths = new Set<string>();
+  for (const repo of repos) {
+    const firstPathByLabel = new Map<string, string>();
+    for (const worktree of repo.worktrees) {
+      if (worktree.branch !== "(detached)") continue;
+      const label = worktreeLabel(worktree.branch, worktree.path);
+      const firstPath = firstPathByLabel.get(label);
+      if (firstPath === undefined) {
+        firstPathByLabel.set(label, worktree.path);
+      } else if (firstPath !== worktree.path) {
+        paths.add(firstPath);
+        paths.add(worktree.path);
+      }
+    }
+  }
+  return paths;
 }
 
 export function openPrInBrowser(

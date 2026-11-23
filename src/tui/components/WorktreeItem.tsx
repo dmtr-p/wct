@@ -12,6 +12,7 @@ interface Props {
   agentSummary?: string;
   branch: string;
   worktreePath?: string;
+  showWorktreePath?: boolean;
   hasSession: boolean;
   isAttached: boolean;
   isSelected: boolean;
@@ -29,6 +30,7 @@ function branchBudget(maxWidth: number, overhead: number): number {
 export function WorktreeItem({
   branch,
   worktreePath,
+  showWorktreePath,
   hasSession,
   isAttached,
   isSelected,
@@ -53,7 +55,7 @@ export function WorktreeItem({
     : "";
 
   const displayLabel = truncateBranch(
-    worktreeLabel(branch, worktreePath),
+    worktreeLabel(branch, worktreePath, showWorktreePath),
     branchBudget(
       maxWidth,
       prefix.length +

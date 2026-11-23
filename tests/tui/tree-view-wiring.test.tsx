@@ -184,7 +184,10 @@ describe("TreeView windowing", () => {
           "main",
         ].map((branch, index) => ({
           branch,
-          path: `/tmp/repo/worktree-${index}`,
+          path:
+            index < 2
+              ? `/tmp/repo/parent-${index}/scratch`
+              : `/tmp/repo/worktree-${index}`,
           isMainWorktree: false,
           changedFiles: 0,
           sync: null,
@@ -228,11 +231,14 @@ describe("TreeView windowing", () => {
 
     const view = await renderWithInput(tree(1));
     try {
-      expect(view.lastFrame().match(/worktree-\d+ \(detached\)/g)).toEqual([
-        "worktree-0 (detached)",
-        "worktree-1 (detached)",
-        "worktree-2 (detached)",
-      ]);
+      expect(view.lastFrame()).toContain(
+        "/tmp/repo/parent-0/scratch (detached)",
+      );
+      expect(view.lastFrame()).toContain(
+        "/tmp/repo/parent-1/scratch (detached)",
+      );
+      expect(view.lastFrame()).toContain("worktree-2 (detached)");
+      expect(view.lastFrame().match(/\(detached\)/g)).toHaveLength(3);
       await view.rerender(tree(4));
       expect(view.lastFrame()).toContain("feature");
       expect(view.lastFrame().match(/worktree-\d+ \(detached\)/g)).toEqual([

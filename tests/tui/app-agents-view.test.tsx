@@ -8,6 +8,7 @@ import type {
 } from "../../src/services/agent-model";
 import type { AgentSnapshot } from "../../src/services/agent-service";
 import { RegistrationId } from "../../src/services/identities";
+import { workspaceSessionName } from "../../src/services/session-identity";
 import type { TmuxPaneInfo } from "../../src/services/tmux";
 import type { WorkspaceCloseResult } from "../../src/services/workspace-service";
 import { buildAgentList as buildProjectedAgentList } from "../../src/tui/agent-view";
@@ -170,17 +171,27 @@ describe("App agents view", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  test("shows the checkout folder for each detached agent", async () => {
+  test("shows checkout paths for detached agents with matching folder names", async () => {
     const { AgentsView } = await import("../../src/tui/components/AgentsView");
     const repoPath = join(root, "alpha");
+    const worktreePaths = ["/work/first/scratch", "/work/second/scratch"];
+    const sessionNames = worktreePaths.map((worktreePath) =>
+      workspaceSessionName({
+        mainRepoPath: repoPath,
+        worktreePath,
+        branch: "",
+      }),
+    );
+    const [firstSession, secondSession] = sessionNames;
+    if (!firstSession || !secondSession) throw new Error("Missing sessions");
     const repos: RepoInfo[] = [
       {
         id: RegistrationId("alpha"),
         project: "alpha",
         repoPath,
         profileNames: [],
-        worktrees: ["alpha-branch", "beta-branch"].map((directory) => ({
-          ...makeWorktree(repoPath, directory),
+        worktrees: worktreePaths.map((path) => ({
+          path,
           branch: "(detached)",
           isMainWorktree: false,
           changedFiles: 0,
@@ -193,12 +204,17 @@ describe("App agents view", () => {
         repos={repos}
         agents={{
           ...fixtures.snapshot,
-          memberships: projectFixtureSessions(
-            repos,
-            fixtures.snapshot.memberships,
-          ),
+          memberships: new Map([
+            [firstSession, new Set(["%2"])],
+            [secondSession, new Set(["%3"])],
+          ]),
         }}
-        panes={projectFixtureSessions(repos, tmuxFixtures.panes)}
+        panes={
+          new Map([
+            [firstSession, [pane("%2", "Fix navigation")]],
+            [secondSession, [pane("%3", "Review changes")]],
+          ])
+        }
         viewportRows={8}
         maxWidth={80}
         isActive={false}
@@ -210,8 +226,12 @@ describe("App agents view", () => {
     try {
       await vi.waitFor(() => {
         const frame = app.lines().join("\n");
-        expect(frame).toContain("alpha-branch (detached) · Fix navigation");
-        expect(frame).toContain("beta-branch (detached) · Review changes");
+        expect(frame).toContain(
+          "/work/first/scratch (detached) · Fix navigation",
+        );
+        expect(frame).toContain(
+          "/work/second/scratch (detached) · Review changes",
+        );
       });
     } finally {
       app.unmount();

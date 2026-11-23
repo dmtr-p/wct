@@ -75,6 +75,7 @@ import { workspacePaneMap } from "./session-utils";
 import {
   buildTreeItems,
   buildTreeRows,
+  detachedPathsWithSharedNames,
   findOwningWorktreeIndex,
   insertConfirmationRows,
   isWorktreeEffectivelyExpanded,
@@ -387,6 +388,10 @@ export function App({
     [confirmationReturnContext, restoreTreeReturnPosition],
   );
 
+  const detachedPaths = useMemo(
+    () => detachedPathsWithSharedNames(repos),
+    [repos],
+  );
   const filteredRepos = useMemo(() => {
     if (!searchQuery) return repos;
     const q = searchQuery.toLowerCase();
@@ -396,6 +401,7 @@ export function App({
         worktrees: repo.worktrees.filter(
           (wt) =>
             worktreeLabel(wt.branch, wt.path).toLowerCase().includes(q) ||
+            (wt.branch === "(detached)" && wt.path.toLowerCase().includes(q)) ||
             repo.project.toLowerCase().includes(q),
         ),
       }))
@@ -1456,7 +1462,7 @@ export function App({
                     item.id,
                     item.paneId,
                     item.observation.generation,
-                    `${toSingleLine(worktreeLabel(item.branch, item.worktreePath))}${item.title ? ` · ${item.title}` : ""}`,
+                    `${toSingleLine(worktreeLabel(item.branch, item.worktreePath, detachedPaths.has(item.worktreePath)))}${item.title ? ` · ${item.title}` : ""}`,
                   ),
                 );
               }}
@@ -1475,6 +1481,7 @@ export function App({
           ) : (
             <TreeView
               repos={filteredRepos}
+              detachedPaths={detachedPaths}
               sessions={sessions}
               selectedIndex={selectedIndex}
               items={treeItems}

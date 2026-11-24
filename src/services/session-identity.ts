@@ -28,21 +28,30 @@ export function formatSessionName(dirName: string): string {
 }
 
 function sessionIdentityKey(target: WorkspaceSessionTarget) {
-  return target.branch === ""
-    ? worktreeIdentityKey(target.mainRepoPath, target.worktreePath)
-    : workspaceIdentityKey(target.mainRepoPath, target.branch);
+  return worktreeIdentityKey(target.mainRepoPath, target.worktreePath);
+}
+
+function encodeIdentity(key: string): string {
+  return Buffer.from(key).toString("base64");
 }
 
 export function sessionIdentity(target: WorkspaceSessionTarget): string {
-  return Buffer.from(sessionIdentityKey(target)).toString("base64");
+  return encodeIdentity(sessionIdentityKey(target));
+}
+
+function sessionNameForKey(prefix: string, key: string): string {
+  const hash = new Bun.CryptoHasher("sha256")
+    .update(key)
+    .digest("hex")
+    .slice(0, 10);
+  return `${prefix}-${hash}`;
 }
 
 export function workspaceSessionName(target: WorkspaceSessionTarget): string {
-  const hash = new Bun.CryptoHasher("sha256")
-    .update(sessionIdentityKey(target))
-    .digest("hex")
-    .slice(0, 10);
-  return `${formatSessionName(basename(target.worktreePath))}-${hash}`;
+  return sessionNameForKey(
+    formatSessionName(basename(target.worktreePath)),
+    sessionIdentityKey(target),
+  );
 }
 
 // Deleted checkouts still have a Git registration. Resolve existing ancestors
@@ -105,42 +114,21 @@ export function ownsWorkspaceSession(
 ): boolean {
   const owner = session.ownership;
   if (!owner || !session.id || !session.server) return false;
-  // Checkout paths survive branch switches; validate the saved identity against
-  // its recorded branch rather than the checkout's current HEAD.
-  if (
-    owner.mainRepoPath === target.mainRepoPath &&
-    owner.worktreePath === target.worktreePath &&
-    owner.branch !== undefined
-  ) {
-    if (
-      owner.identity === undefined ||
-      owner.identity === sessionIdentity({ ...target, branch: owner.branch })
-    )
-      return true;
-    // Older detached sessions used the same identity across this repository.
-    // Accept it only with verified repository and checkout paths.
+  if (owner.identity === sessionIdentity(target))
     return (
-      owner.branch === "" &&
-      owner.identity ===
-        Buffer.from(workspaceIdentityKey(target.mainRepoPath, "")).toString(
-          "base64",
-        )
-    );
-  }
-  if (target.branch === "") return false;
-  if (owner.identity !== undefined)
-    return (
-      owner.identity === sessionIdentity(target) &&
       (owner.mainRepoPath === undefined ||
         owner.mainRepoPath === target.mainRepoPath) &&
-      (owner.branch === undefined || owner.branch === target.branch) &&
       (owner.worktreePath === undefined ||
         owner.worktreePath === target.worktreePath)
     );
+  // A branch-based tag cannot identify a checkout without both recorded paths.
   return (
     owner.mainRepoPath === target.mainRepoPath &&
-    owner.branch === target.branch &&
-    owner.worktreePath === target.worktreePath
+    owner.worktreePath === target.worktreePath &&
+    owner.branch !== undefined &&
+    (owner.identity === undefined ||
+      owner.identity ===
+        encodeIdentity(workspaceIdentityKey(target.mainRepoPath, owner.branch)))
   );
 }
 
@@ -154,6 +142,9 @@ export function selectWorkspaceSession<S extends WorkspaceSession>(
   const name = workspaceSessionName(target);
   const legacy = formatSessionName(basename(target.worktreePath));
   const identity = sessionIdentity(target);
+  const branchKey = workspaceIdentityKey(target.mainRepoPath, target.branch);
+  const branchName = sessionNameForKey(legacy, branchKey);
+  const branchIdentity = encodeIdentity(branchKey);
   // Partial or corrupt metadata cannot prove that a legacy name is unrelated.
   const verifiedForeignLegacy = (session: S) => {
     const owner = session.ownership;
@@ -170,13 +161,21 @@ export function selectWorkspaceSession<S extends WorkspaceSession>(
       })
     );
   };
+  const matchesCheckout = (session: S) =>
+    session.ownership?.mainRepoPath === target.mainRepoPath &&
+    session.ownership?.worktreePath === target.worktreePath;
+  const matchesPathIdentity = (session: S) =>
+    session.name === name ||
+    session.ownership?.identity === identity ||
+    matchesCheckout(session);
+  const matchesLegacyBranch = (session: S) =>
+    session.name === branchName ||
+    (target.branch !== "" && session.ownership?.identity === branchIdentity);
   const candidates = sessions.filter(
     (session) =>
-      session.name === name ||
-      (session.name === legacy && !verifiedForeignLegacy(session)) ||
-      session.ownership?.identity === identity ||
-      (session.ownership?.mainRepoPath === target.mainRepoPath &&
-        session.ownership?.worktreePath === target.worktreePath),
+      matchesPathIdentity(session) ||
+      ((matchesLegacyBranch(session) || session.name === legacy) &&
+        !verifiedForeignLegacy(session)),
   );
   const owned = candidates.filter((session) =>
     ownsWorkspaceSession(session, target),
@@ -187,10 +186,7 @@ export function selectWorkspaceSession<S extends WorkspaceSession>(
     owned.length === 1 &&
     !candidates.some(
       (session) =>
-        (session.name === name ||
-          session.ownership?.identity === identity ||
-          (session.ownership?.mainRepoPath === target.mainRepoPath &&
-            session.ownership?.worktreePath === target.worktreePath)) &&
+        (matchesPathIdentity(session) || matchesLegacyBranch(session)) &&
         !ownsWorkspaceSession(session, target),
     )
   ) {

@@ -436,10 +436,7 @@ function resolveSessionImpl(
         "-t",
         session.id,
         "WCT_WORKSPACE_ID",
-        sessionIdentity({
-          ...canonical,
-          branch: session.ownership?.branch ?? canonical.branch,
-        }),
+        sessionIdentity(canonical),
       ]);
     }
     return session;

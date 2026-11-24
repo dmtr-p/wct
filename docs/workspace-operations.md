@@ -166,31 +166,28 @@ optional in the warning and command result. JSON callers can inspect
 ## Tmux sessions
 
 New sessions use `<sanitized-checkout-basename>-<identity-hash>`. The suffix is
-the first ten lowercase hexadecimal characters of SHA-256 over the Workspace
-Identity Key: canonical Main Repository path, NUL, and the exact branch name.
-For detached HEAD, the identity instead uses the canonical repository and
-checkout paths, so two detached checkouts in one repository can both run.
+the first ten lowercase hexadecimal characters of SHA-256 over the worktree
+identity key, which contains the canonical Main Repository and checkout paths.
 Canonical paths resolve symlinks, including existing ancestors of deleted
-checkouts. Session names remain readable and distinguish repositories or
-branches whose readable prefixes collide.
+checkouts. The name and identity remain stable across branch switches and
+distinguish checkouts that share a basename or use the same branch at different
+times.
 
 The session-scoped `WCT_WORKSPACE_ID` environment entry stores the full identity
 in Base64. A name or hash alone never establishes ownership. Open, Start,
 Stop, Close, switching, and CLI/TUI discovery share ownership resolution.
 Pane and agent discovery attributes only verified sessions to Workspaces.
-Recorded repository and checkout paths identify an existing session across
-branch switches, including detached HEAD. Its full identity must agree with its
-recorded branch or detached checkout; the session name and environment retain
-their creation values.
-Without complete checkout metadata, recorded fields must agree with the target
-even when the full identity matches. Failed ownership inspection blocks
-lifecycle actions; observation can show the session without attributing it to
-a Workspace.
+Any recorded repository or checkout path must agree with the path-based
+identity. `WCT_BRANCH` records the branch at creation. Failed ownership
+inspection blocks lifecycle actions; observation can show the session without
+attributing it to a Workspace.
 
-Basename-only sessions can be reused in place when their session-scoped
-`WCT_MAIN_DIR`, `WCT_BRANCH`, and `WCT_WORKTREE_DIR` match the canonical target.
-Resolution tags these verified legacy sessions with the full identity. A pane's
-working directory or inherited global environment is insufficient evidence.
+Existing branch-keyed sessions remain reusable under their original names and
+IDs when `WCT_MAIN_DIR` and `WCT_WORKTREE_DIR` match the canonical target and
+the tag agrees with the recorded `WCT_BRANCH`. Basename-only sessions can be
+reused with the same path evidence and a recorded branch. Resolution tags
+untagged sessions with the path-based identity. A pane's working directory or
+inherited global environment is insufficient evidence.
 Missing or conflicting ownership and multiple owned sessions produce a conflict
 diagnostic. Inspect the sessions and stop or rename conflicting sessions manually
 before retrying. Stop and Close stop before down scripts or worktree removal on
@@ -203,9 +200,8 @@ targets the ID returned by successful creation. A failed acquisition never
 authorizes cleanup of an existing session. Shutdown carries the resolved
 Workspace identity and session ID/server generation to its detached worker and
 revalidates them before stopping the session. A replacement requires retrying
-the operation. After a branch switch or when HEAD is detached, shutdown identifies
-the session through its canonical repository and checkout paths and verifies its
-recorded branch identity.
+the operation. Shutdown uses the same checkout ownership rules across branch
+switches and detached HEAD.
 
 ## Shutdown
 

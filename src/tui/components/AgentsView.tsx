@@ -15,8 +15,9 @@ import {
   lifecycleIdentityKey,
   lifecyclePhaseLabel,
   type LifecycleState,
+  type LifecycleTarget,
 } from "../lifecycle";
-import { detachedPathsWithSharedNames, worktreeLabel } from "../tree-helpers";
+import { worktreeLabel } from "../tree-helpers";
 import { toSingleLine, truncateBranch } from "../utils/truncate";
 import {
   ConfirmModal,
@@ -31,12 +32,9 @@ import {
 
 interface Props {
   repos: readonly RepoInfo[];
+  detachedPaths: ReadonlySet<string>;
   lifecycle?: LifecycleState;
-  onCancelWait?: (
-    repoPath: string,
-    branch: string,
-    worktreePath?: string,
-  ) => void;
+  onCancelWait?: (target: LifecycleTarget) => void;
   agents: AgentSnapshot;
   panes: ReadonlyMap<string, readonly TmuxPaneInfo[]>;
   maxWidth: number;
@@ -69,6 +67,7 @@ const STATE_MARKERS: Record<AgentState, string> = {
 
 export function AgentsView({
   repos,
+  detachedPaths,
   lifecycle,
   onCancelWait,
   agents,
@@ -81,10 +80,6 @@ export function AgentsView({
   onClose,
   confirmation,
 }: Props) {
-  const detachedPaths = useMemo(
-    () => detachedPathsWithSharedNames(repos),
-    [repos],
-  );
   const waiting = [...(lifecycle?.values() ?? [])].filter(
     (entry) => entry.phase._tag === "Waiting",
   );
@@ -131,42 +126,21 @@ export function AgentsView({
     onClose,
     (item) => {
       const entry =
-        item && lifecycle
-          ? lifecycleEntryFor(
-              lifecycle,
-              item.repoPath,
-              item.branch,
-              item.worktreePath,
-            )
-          : undefined;
+        item && lifecycle ? lifecycleEntryFor(lifecycle, item) : undefined;
       const target = entry?.phase._tag === "Waiting" ? entry : waiting[0];
-      if (target)
-        onCancelWait?.(target.repoPath, target.branch, target.worktreePath);
+      if (target) onCancelWait?.(target);
     },
   );
 
   const selectedAgent = items[selectedIndex];
   const selectedWait =
     selectedAgent && lifecycle
-      ? lifecycleEntryFor(
-          lifecycle,
-          selectedAgent.repoPath,
-          selectedAgent.branch,
-          selectedAgent.worktreePath,
-        )
+      ? lifecycleEntryFor(lifecycle, selectedAgent)
       : undefined;
   const cancellationTarget =
     selectedWait?.phase._tag === "Waiting" ? selectedWait : waiting[0];
   const waitRows = shownWaiting.map((entry) => (
-    <Text
-      key={lifecycleIdentityKey(
-        entry.repoPath,
-        entry.branch,
-        entry.worktreePath,
-      )}
-      color="yellow"
-      wrap="truncate"
-    >
+    <Text key={lifecycleIdentityKey(entry)} color="yellow" wrap="truncate">
       {truncateBranch(
         `${toSingleLine(worktreeLabel(entry.branch, entry.worktreePath, entry.worktreePath !== undefined && detachedPaths.has(entry.worktreePath)))}: ${lifecyclePhaseLabel(entry.phase)}${entry === cancellationTarget ? " (Esc cancels)" : ""}`,
         maxWidth,

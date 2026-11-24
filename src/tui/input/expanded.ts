@@ -1,7 +1,7 @@
 import type { Key } from "ink";
 import type { WorkspaceIdentityKey } from "../../services/identities";
 import type { TmuxSessionInfo } from "../hooks/useTmux";
-import { isLifecycleActive } from "../lifecycle";
+import { isLifecycleActive, worktreeLifecycleTarget } from "../lifecycle";
 import {
   findOwningWorktreeIndex,
   resolveExpandedRightArrowAction,
@@ -40,9 +40,7 @@ export function handleExpandedInput(
     if (
       isLifecycleActive(
         ctx.lifecycle,
-        repo.repoPath,
-        worktree.branch,
-        worktree.path,
+        worktreeLifecycleTarget(repo.repoPath, worktree),
       )
     )
       return;
@@ -80,9 +78,7 @@ export function handleExpandedInput(
       if (
         isLifecycleActive(
           ctx.lifecycle,
-          repo.repoPath,
-          worktree.branch,
-          worktree.path,
+          worktreeLifecycleTarget(repo.repoPath, worktree),
         )
       ) {
         return;

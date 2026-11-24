@@ -24,10 +24,11 @@ const args = JSON.parse(process.argv[2] ?? "{}") as {
   previous?: WorkspaceCloseResult;
 };
 const claims = createLifecycleClaims();
+const target = { repoPath: args.repo, branch: args.branch };
 let state: LifecycleState = new Map();
 const events: EventEmitter = process;
 events.on("message", (message: unknown) => {
-  if (message === "cancel") claims.cancelWait?.(args.repo, args.branch);
+  if (message === "cancel") claims.cancelWait?.(target);
 });
 await runLifecycleOperation({
   claims,
@@ -38,9 +39,8 @@ await runLifecycleOperation({
         : args.operation === "close" || args.operation === "retry"
           ? "close"
           : "down",
-    repoPath: args.repo,
+    ...target,
     project: "fixture",
-    branch: args.branch,
     phase: { _tag: "Preparing" },
   },
   setLifecycle: (update) => {

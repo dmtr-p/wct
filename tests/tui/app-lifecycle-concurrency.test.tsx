@@ -144,7 +144,11 @@ describe("lifecycle identity", () => {
     const first = begin("/worktrees/one");
     expect(first).not.toBeNull();
     expect(
-      lifecycleEntryFor(tracker.state, repoPath, branch, "/worktrees/two"),
+      lifecycleEntryFor(tracker.state, {
+        repoPath,
+        branch,
+        worktreePath: "/worktrees/two",
+      }),
     ).toBeUndefined();
     const second = begin("/worktrees/two");
     expect(second).not.toBeNull();
@@ -157,7 +161,9 @@ describe("lifecycle identity", () => {
     } as const;
     first?.setPhase(waiting);
     second?.setPhase(waiting);
-    expect(claims.cancelWait?.(repoPath, branch, "/worktrees/two")).toBe(true);
+    expect(
+      claims.cancelWait?.({ repoPath, branch, worktreePath: "/worktrees/two" }),
+    ).toBe(true);
     expect(first?.reporter.waitSignal?.aborted).toBe(false);
     expect(second?.reporter.waitSignal?.aborted).toBe(true);
 
@@ -260,7 +266,9 @@ describe("lifecycle teardown is scoped to its own operation", () => {
     expect(tracker.phaseOf("/repos/one", "feature/x")).toEqual({
       _tag: "StoppingTmuxSession",
     });
-    expect(claims.active("/repos/one", "feature/x")?.operation).toBe("down");
+    expect(
+      claims.active({ repoPath: "/repos/one", branch: "feature/x" })?.operation,
+    ).toBe("down");
     expect(begin(entryFor("/repos/one", "alpha", "feature/x"))).toBeNull();
   });
 
@@ -298,7 +306,9 @@ describe("lifecycle teardown is scoped to its own operation", () => {
     expect(tracker.phaseOf("/repos/one", "feature/x")).toEqual({
       _tag: "RemovingWorktree",
     });
-    expect(claims.active("/repos/one", "feature/x")?.operation).toBe("close");
+    expect(
+      claims.active({ repoPath: "/repos/one", branch: "feature/x" })?.operation,
+    ).toBe("close");
   });
 
   test("reports a throwing hand-off instead of losing every collected message", async () => {

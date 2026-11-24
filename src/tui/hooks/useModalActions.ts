@@ -15,6 +15,7 @@ import {
   type LifecycleState,
   rejectIfLifecycleActive,
   runLifecycleOperation,
+  worktreeLifecycleTarget,
 } from "../lifecycle";
 import type { TuiLifetime } from "../lifetime";
 import { runTuiSilentPromise, tuiRuntime } from "../runtime";
@@ -120,6 +121,7 @@ export function createHandleOpen(deps: ModalActionDeps) {
     const requestedBranch = opts.pr ? undefined : opts.branch;
     const project = deps.openModalRepoProject || "unknown";
     const repoPath = deps.openModalRepoPath;
+    const lifecycleTarget = { repoPath, branch: opts.branch };
 
     // Create the entry before service.open so Pending Workspaces can render
     // before Git exposes their worktrees.
@@ -130,9 +132,8 @@ export function createHandleOpen(deps: ModalActionDeps) {
       showActionError: deps.showActionError,
       entry: {
         operation: "open",
-        repoPath,
+        ...lifecycleTarget,
         project,
-        branch: opts.branch,
         phase: { _tag: "Preparing" },
       },
       run: (reporter) =>
@@ -160,8 +161,7 @@ export function createHandleOpen(deps: ModalActionDeps) {
       },
       afterCleanup: (result) =>
         sessionHandoff({
-          repoPath,
-          branch: opts.branch,
+          lifecycleTarget,
           sessionName: result.sessionName,
           target: workspaceSessionTarget(result.mainRepoPath, {
             path: result.worktreePath,
@@ -188,9 +188,7 @@ export function createPrepareUpModal(deps: ModalActionDeps) {
     if (
       rejectIfLifecycleActive({
         lifecycle: deps.lifecycle,
-        mainRepoPath: repo.repoPath,
-        branch: wt.branch,
-        worktreePath: wt.path,
+        target: worktreeLifecycleTarget(repo.repoPath, wt),
         showActionError: deps.showActionError,
       })
     ) {

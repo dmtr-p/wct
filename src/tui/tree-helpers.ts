@@ -6,10 +6,7 @@ import {
 } from "../services/identities";
 import type { WorkspacePrEntry } from "../services/pr-cache-service";
 import { type PrFacts, prIdentity } from "../services/pr-model";
-import {
-  workspaceSessionName,
-  workspaceSessionTarget,
-} from "../services/session-identity";
+import { worktreeSessionName } from "../services/session-identity";
 import { formatSync } from "../services/worktree-service";
 import type { RepoInfo, WorktreeInfo } from "./hooks/useRegistry";
 import {
@@ -19,6 +16,7 @@ import {
   type LifecyclePhase,
   type LifecycleState,
   workspaceIdentityKey,
+  worktreeLifecycleTarget,
 } from "./lifecycle";
 import { wrapPrTitle } from "./pr-layout";
 import { candidatePrLabel, derivePrPresentation } from "./pr-status";
@@ -130,7 +128,7 @@ export function isWorktreeEffectivelyExpanded({
     )
   )
     return true;
-  return isLifecycleActive(lifecycle, repoPath, branch, worktreePath);
+  return isLifecycleActive(lifecycle, { repoPath, branch, worktreePath });
 }
 
 /**
@@ -147,9 +145,7 @@ export function isWorktreeLifecycleActive(
   if (!repo || !worktree) return false;
   return isLifecycleActive(
     lifecycle,
-    repo.repoPath,
-    worktree.branch,
-    worktree.path,
+    worktreeLifecycleTarget(repo.repoPath, worktree),
   );
 }
 
@@ -431,7 +427,9 @@ export function buildTreeItems({
       if (!wt) continue;
       // Suppress PR/pane detail items under an active lifecycle, so a phase
       // change can never reshuffle detail rows under the user's cursor.
-      if (lifecycleEntryFor(lifecycle, repo.repoPath, wt.branch, wt.path))
+      if (
+        lifecycleEntryFor(lifecycle, worktreeLifecycleTarget(repo.repoPath, wt))
+      )
         continue;
       const isExpanded = isWorktreeEffectivelyExpanded({
         expandedWorkspaceKeys,
@@ -442,9 +440,7 @@ export function buildTreeItems({
       });
       if (!isExpanded) continue;
 
-      const sessionName = workspaceSessionName(
-        workspaceSessionTarget(repo.repoPath, wt),
-      );
+      const sessionName = worktreeSessionName(repo.repoPath, wt);
 
       const workspaceKey = workspaceIdentityKey(repo.repoPath, wt.branch);
       const association = associations?.get(workspaceKey);
@@ -679,9 +675,7 @@ export function buildTreeRows({
 
     const lifecycleEntry = lifecycleEntryFor(
       lifecycle,
-      repo.repoPath,
-      wt.branch,
-      wt.path,
+      worktreeLifecycleTarget(repo.repoPath, wt),
     );
     if (lifecycleEntry) {
       // Takes the stats row's place for the checkout running the operation.
@@ -994,9 +988,7 @@ export function resolveRecoveredSelectionIndex({
         worktree &&
         isLifecycleActive(
           lifecycle,
-          repo.repoPath,
-          worktree.branch,
-          worktree.path,
+          worktreeLifecycleTarget(repo.repoPath, worktree),
         )
       ) {
         return i;
@@ -1113,9 +1105,7 @@ export function resolveSelectedPane({
     return null;
   }
 
-  const sessionName = workspaceSessionName(
-    workspaceSessionTarget(repo.repoPath, worktree),
-  );
+  const sessionName = worktreeSessionName(repo.repoPath, worktree);
   const sessionPanes = panes.get(sessionName);
   if (!sessionPanes) {
     return null;

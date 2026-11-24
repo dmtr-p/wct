@@ -8,8 +8,8 @@ import type { WorkspacePrEntry } from "../../services/pr-cache-service";
 import type { PrFacts } from "../../services/pr-model";
 import {
   findWorkspaceSession,
-  workspaceSessionName,
   workspaceSessionTarget,
+  worktreeSessionName,
 } from "../../services/session-identity";
 import { formatSync } from "../../services/worktree-service";
 import type { WorkspaceAgentSnapshot } from "../hooks/useAgents";
@@ -20,11 +20,7 @@ import {
   workspaceIdentityKey,
   worktreeWaitCancellationTarget,
 } from "../lifecycle";
-import {
-  detachedPathsWithSharedNames,
-  isWorktreeEffectivelyExpanded,
-  type TreeRow,
-} from "../tree-helpers";
+import { isWorktreeEffectivelyExpanded, type TreeRow } from "../tree-helpers";
 import type { PaneInfo, TreeItem } from "../types";
 import { ConfirmModal, type ConfirmMode } from "./ConfirmModal";
 import { DetailRow } from "./DetailRow";
@@ -42,7 +38,7 @@ interface Props {
   items: TreeItem[];
   /** Share App's row model so rendering and mouse hit-testing agree. */
   rows: TreeRow[];
-  detachedPaths?: ReadonlySet<string>;
+  detachedPaths: ReadonlySet<string>;
   hoveredItemIndex?: number | null;
   lifecycle?: LifecycleState;
   prData: Map<WorkspaceIdentityKey, PrFacts>;
@@ -119,10 +115,6 @@ export function TreeView({
   );
 
   const selectedItem = items[selectedIndex];
-  const pathsToShow = useMemo(
-    () => detachedPaths ?? detachedPathsWithSharedNames(repos),
-    [detachedPaths, repos],
-  );
 
   const visibleRows =
     viewportRows === undefined
@@ -136,7 +128,7 @@ export function TreeView({
     if (!row) continue;
     const element = renderRow(row, {
       repos,
-      pathsToShow,
+      detachedPaths,
       items,
       selectedIndex,
       selectedItem,
@@ -162,7 +154,7 @@ export function TreeView({
 interface RenderRowContext {
   agents?: WorkspaceAgentSnapshot;
   repos: RepoInfo[];
-  pathsToShow: ReadonlySet<string>;
+  detachedPaths: ReadonlySet<string>;
   items: TreeItem[];
   selectedIndex: number;
   selectedItem: TreeItem | undefined;
@@ -224,8 +216,7 @@ function renderRow(row: TreeRow, ctx: RenderRowContext): React.ReactNode {
         ? worktreeWaitCancellationTarget(
             ctx.lifecycle,
             selectedRepo,
-            selectedWorktree?.branch,
-            selectedWorktree?.path,
+            selectedWorktree,
           )
         : undefined;
       return (
@@ -307,9 +298,7 @@ function renderWorktreeRow(
   const wt = repo.worktrees[item.worktreeIndex];
   if (!wt) return null;
 
-  const sessionName = workspaceSessionName(
-    workspaceSessionTarget(repo.repoPath, wt),
-  );
+  const sessionName = worktreeSessionName(repo.repoPath, wt);
   const worktreeKey = worktreeIdentityKey(repo.repoPath, wt.path);
   const session = ctx.sessionMap.get(worktreeKey);
   const wtPr = ctx.prData.get(workspaceIdentityKey(repo.repoPath, wt.branch));
@@ -332,7 +321,7 @@ function renderWorktreeRow(
       key={`wt-${repo.id}-${wt.path}`}
       branch={wt.branch}
       worktreePath={wt.path}
-      showWorktreePath={ctx.pathsToShow.has(wt.path)}
+      showWorktreePath={ctx.detachedPaths.has(wt.path)}
       agentSummary={ctx.agents?.summaries.get(worktreeKey)}
       hasSession={!!session}
       isAttached={session?.attached ?? false}

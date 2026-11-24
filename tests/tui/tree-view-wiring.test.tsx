@@ -11,7 +11,11 @@ import {
   lifecycleIdentityKey,
   type LifecycleState,
 } from "../../src/tui/lifecycle";
-import { buildTreeItems, buildTreeRows } from "../../src/tui/tree-helpers";
+import {
+  buildTreeItems,
+  buildTreeRows,
+  detachedPathsWithSharedNames,
+} from "../../src/tui/tree-helpers";
 import { renderWithInput } from "./keypress-harness";
 
 type TestStdout = NodeJS.WriteStream & { columns: number; rows: number };
@@ -67,6 +71,7 @@ describe("TreeView maxWidth wiring", () => {
     const instance = render(
       React.createElement(TreeView, {
         repos,
+        detachedPaths: new Set<string>(),
         sessions: [],
         selectedIndex: 0,
         items,
@@ -127,6 +132,7 @@ describe("TreeView windowing", () => {
     const instance = render(
       React.createElement(TreeView, {
         repos,
+        detachedPaths: new Set<string>(),
         sessions: [],
         selectedIndex: 0,
         items,
@@ -217,6 +223,7 @@ describe("TreeView windowing", () => {
     ) => (
       <TreeView
         repos={repos}
+        detachedPaths={detachedPathsWithSharedNames(repos)}
         sessions={[]}
         selectedIndex={0}
         items={items}
@@ -250,7 +257,11 @@ describe("TreeView windowing", () => {
 
       const lifecycle: LifecycleState = new Map([
         [
-          lifecycleIdentityKey("/tmp/repo", detached, "/tmp/repo/worktree-3"),
+          lifecycleIdentityKey({
+            repoPath: "/tmp/repo",
+            branch: detached,
+            worktreePath: "/tmp/repo/worktree-3",
+          }),
           {
             operation: "down",
             repoPath: "/tmp/repo",

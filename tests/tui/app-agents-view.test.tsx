@@ -202,6 +202,7 @@ describe("App agents view", () => {
     const app = await renderApp(
       <AgentsView
         repos={repos}
+        detachedPaths={new Set(worktreePaths)}
         agents={{
           ...fixtures.snapshot,
           memberships: new Map([
@@ -277,6 +278,7 @@ describe("App agents view", () => {
     const onCancelWait = vi.fn();
     const props = {
       repos,
+      detachedPaths: new Set<string>(),
       agents: {
         ...fixtures.snapshot,
         memberships: projectFixtureSessions(
@@ -309,9 +311,7 @@ describe("App agents view", () => {
       await sendKeys(app.stdin, "\x1b");
       await vi.waitFor(() =>
         expect(onCancelWait).toHaveBeenCalledWith(
-          repoPath,
-          "waiting-0",
-          undefined,
+          expect.objectContaining({ repoPath, branch: "waiting-0" }),
         ),
       );
 
@@ -372,6 +372,7 @@ describe("App agents view", () => {
     const app = await renderApp(
       <AgentsView
         repos={repos}
+        detachedPaths={new Set()}
         agents={fixtures.snapshot}
         panes={tmuxFixtures.panes}
         lifecycle={lifecycle}

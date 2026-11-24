@@ -27,8 +27,11 @@ describe.each([
   { action: "start", completed: "Started" },
 ] as const)("$action session handoff", (wording) => {
   const options = {
-    repoPath: "/repo",
-    branch: "feat",
+    lifecycleTarget: {
+      repoPath: "/repo",
+      branch: "feat",
+      ...(wording.action === "start" ? { worktreePath: "/repo/feat" } : {}),
+    },
     sessionName: "wt-feat",
     tmux,
     autoSwitch: true,
@@ -89,9 +92,7 @@ describe.each([
     );
     const handedOff = createSessionHandoff(deps)(options);
     expect(deps.waitForLifecyclePresentationCleanup).toHaveBeenCalledWith(
-      "/repo",
-      "feat",
-      undefined,
+      options.lifecycleTarget,
     );
     expect(deps.discoverClient).not.toHaveBeenCalled();
     expect(deps.switchSession).not.toHaveBeenCalled();

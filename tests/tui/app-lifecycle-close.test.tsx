@@ -84,7 +84,13 @@ function trackLifecycle() {
       return tracker.state;
     },
     entry: (): LifecycleEntry | undefined =>
-      tracker.state.get(lifecycleIdentityKey(REPO_PATH, BRANCH, WORKTREE_PATH)),
+      tracker.state.get(
+        lifecycleIdentityKey({
+          repoPath: REPO_PATH,
+          branch: BRANCH,
+          worktreePath: WORKTREE_PATH,
+        }),
+      ),
     labels: () =>
       tracker.phases.map((phase) =>
         phase ? lifecyclePhaseLabel(phase) : null,

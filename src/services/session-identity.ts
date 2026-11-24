@@ -79,15 +79,24 @@ export function canonicalSessionTarget(target: WorkspaceSessionTarget) {
   );
 }
 
+type WorktreeSessionRef = { path: string; branch: string };
+
 export function workspaceSessionTarget(
   mainRepoPath: string,
-  worktree: { path: string; branch: string },
+  worktree: WorktreeSessionRef,
 ): WorkspaceSessionTarget {
   return {
     mainRepoPath,
     worktreePath: worktree.path,
     branch: worktree.branch === "(detached)" ? "" : worktree.branch,
   };
+}
+
+export function worktreeSessionName(
+  mainRepoPath: string,
+  worktree: WorktreeSessionRef,
+): string {
+  return workspaceSessionName(workspaceSessionTarget(mainRepoPath, worktree));
 }
 
 export function ownsWorkspaceSession(

@@ -1290,7 +1290,9 @@ describe("open lifecycle reconciliation", () => {
     let releasePresentation!: () => void;
     const waitForLifecyclePresentationCleanup = vi.fn(() => {
       expect(tracker.state.size).toBe(0);
-      expect(deps.lifecycleClaims.active("/repo", "feat")).toBeUndefined();
+      expect(
+        deps.lifecycleClaims.active({ repoPath: "/repo", branch: "feat" }),
+      ).toBeUndefined();
       return new Promise<void>((resolve) => {
         releasePresentation = resolve;
       });
@@ -1315,11 +1317,10 @@ describe("open lifecycle reconciliation", () => {
     });
 
     await vi.waitFor(() => {
-      expect(waitForLifecyclePresentationCleanup).toHaveBeenCalledWith(
-        "/repo",
-        "feat",
-        undefined,
-      );
+      expect(waitForLifecyclePresentationCleanup).toHaveBeenCalledWith({
+        repoPath: "/repo",
+        branch: "feat",
+      });
     });
     expect(discoverClient).not.toHaveBeenCalled();
     expect(switchSession).not.toHaveBeenCalled();

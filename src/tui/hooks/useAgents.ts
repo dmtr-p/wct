@@ -20,6 +20,7 @@ import {
   findWorkspaceSession,
   workspaceSessionName,
   workspaceSessionTarget,
+  worktreeSessionName,
 } from "../../services/session-identity";
 import { TmuxService } from "../../services/tmux";
 import { tuiRuntime } from "../runtime";
@@ -52,7 +53,7 @@ export function workspaceAgentSummaries(
   for (const repo of repos)
     for (const worktree of repo.worktrees) {
       const ids = snapshot.memberships.get(
-        workspaceSessionName(workspaceSessionTarget(repo.repoPath, worktree)),
+        worktreeSessionName(repo.repoPath, worktree),
       );
       const observations = [...(ids ?? [])].flatMap((id) => {
         const observation = snapshot.observations.get(id);

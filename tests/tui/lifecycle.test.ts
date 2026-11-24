@@ -51,9 +51,12 @@ test("pending waits have a deterministic operation-local Escape fallback", () =>
       operation: "open",
       phase: { _tag: "Waiting", mainRepoPath: repo.repoPath, branch },
     });
-  expect(worktreeWaitCancellationTarget(lifecycle, repo, "main")?.branch).toBe(
-    "main",
-  );
+  expect(
+    worktreeWaitCancellationTarget(lifecycle, repo, {
+      branch: "main",
+      path: "/repo",
+    })?.branch,
+  ).toBe("main");
   expect(worktreeWaitCancellationTarget(lifecycle, repo)?.branch).toBe("first");
   lifecycle.delete(workspaceIdentityKey(repo.repoPath, "first"));
   expect(worktreeWaitCancellationTarget(lifecycle, repo)?.branch).toBe(

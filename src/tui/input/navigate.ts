@@ -1,6 +1,10 @@
 import type { Key } from "ink";
 import type { WorkspaceIdentityKey } from "../../services/identities";
-import { isLifecycleActive, type LifecycleState } from "../lifecycle";
+import {
+  isLifecycleActive,
+  type LifecycleState,
+  worktreeLifecycleTarget,
+} from "../lifecycle";
 import { worktreeExpansionKey } from "../tree-helpers";
 import {
   type CommonNavigationContext,
@@ -47,9 +51,7 @@ export function handleNavigateInput(
       if (
         isLifecycleActive(
           ctx.lifecycle,
-          currentRepo.repoPath,
-          currentWorktree.branch,
-          currentWorktree.path,
+          worktreeLifecycleTarget(currentRepo.repoPath, currentWorktree),
         )
       ) {
         return;

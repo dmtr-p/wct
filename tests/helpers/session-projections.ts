@@ -1,13 +1,14 @@
 import { basename } from "node:path";
 import {
   formatSessionName,
+  sessionIdentity,
   workspaceSessionName,
   type WorkspaceSessionTarget,
   workspaceSessionTarget,
 } from "../../src/services/session-identity";
 import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
 
-/** Existing presentation fixtures model verified legacy sessions by basename. */
+/** Presentation fixtures use basename aliases for their verified sessions. */
 export function projectFixtureSessions<A>(
   repos: readonly RepoInfo[],
   entries: ReadonlyMap<string, A>,
@@ -25,12 +26,13 @@ export function projectFixtureSessions<A>(
   return projected;
 }
 
-export function legacySession(target: WorkspaceSessionTarget) {
+export function verifiedSession(target: WorkspaceSessionTarget) {
   return {
     name: formatSessionName(basename(target.worktreePath)),
     id: "$1",
     server: "test-server",
     ownership: {
+      identity: sessionIdentity(target),
       mainRepoPath: target.mainRepoPath,
       branch: target.branch,
       worktreePath: target.worktreePath,

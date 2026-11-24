@@ -38,9 +38,9 @@ import {
   type WorktreeServiceImplementation as WorktreeService,
 } from "../src/services/worktree-service";
 import {
-  legacySession,
   noopTmuxService,
   shutdownWorktreeService,
+  verifiedSession,
   withTestServices,
 } from "./helpers/services";
 
@@ -1098,7 +1098,7 @@ describe("WorkspaceService down", () => {
           tmux: {
             ...noopTmuxService,
             resolveSession: (target: WorkspaceSessionTarget) =>
-              Effect.succeed(legacySession(target)),
+              Effect.succeed(verifiedSession(target)),
             killSession: (name) =>
               Effect.sync(() => {
                 killCalls.push(name);
@@ -1182,7 +1182,7 @@ describe("WorkspaceService down", () => {
     const tmux: TmuxService = {
       ...noopTmuxService,
       resolveSession: (target: WorkspaceSessionTarget) =>
-        Effect.succeed(legacySession(target)),
+        Effect.succeed(verifiedSession(target)),
       killSession: () => Effect.fail(commandError("tmux_error", "kill boom")),
     };
 
@@ -1296,7 +1296,7 @@ describe("WorkspaceService close", () => {
           tmux: {
             ...noopTmuxService,
             resolveSession: (target: WorkspaceSessionTarget) =>
-              Effect.succeed(legacySession(target)),
+              Effect.succeed(verifiedSession(target)),
             killSession: (name) =>
               Effect.sync(() => {
                 calls.push(`kill:${name}`);
@@ -1427,7 +1427,7 @@ describe("WorkspaceService close", () => {
             tmux: {
               ...noopTmuxService,
               resolveSession: (target: WorkspaceSessionTarget) =>
-                Effect.succeed(legacySession(target)),
+                Effect.succeed(verifiedSession(target)),
               killSession: () =>
                 Effect.fail(commandError("tmux_error", "kill boom")),
             },
@@ -2224,7 +2224,7 @@ project_name: "myapp"
         tmux: {
           ...noopTmuxService,
           resolveSession: (target: WorkspaceSessionTarget) =>
-            Effect.succeed(sessionExists ? legacySession(target) : null),
+            Effect.succeed(sessionExists ? verifiedSession(target) : null),
           killSession: () =>
             Effect.sync(() => {
               trace.push("call:killSession");

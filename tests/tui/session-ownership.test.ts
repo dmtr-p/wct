@@ -15,7 +15,7 @@ import {
 } from "../../src/tui/hooks/useAgents";
 import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
 import { workspacePaneMap } from "../../src/tui/session-utils";
-import { legacySession } from "../helpers/session-projections";
+import { verifiedSession } from "../helpers/session-projections";
 
 const target = {
   mainRepoPath: "/repos/a",
@@ -55,14 +55,14 @@ const observation = reconcileAgent(
 );
 
 describe("Workspace session discovery", () => {
-  test.each(["legacy", "hashed"])(
+  test.each(["renamed", "hashed"])(
     "panes and agents agree for verified %s sessions",
     (kind) => {
       const session =
-        kind === "legacy"
-          ? legacySession(target)
+        kind === "renamed"
+          ? verifiedSession(target)
           : {
-              ...legacySession(target),
+              ...verifiedSession(target),
               name: workspaceSessionName(target),
               ownership: { identity: sessionIdentity(target) },
             };
@@ -91,7 +91,7 @@ describe("Workspace session discovery", () => {
     "does not attribute %s sessions even with matching names",
     (kind) => {
       const session = {
-        ...legacySession(target),
+        ...verifiedSession(target),
         name: workspaceSessionName(target),
         ownership:
           kind === "untagged"

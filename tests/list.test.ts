@@ -13,7 +13,11 @@ import {
   makeWorktreeService,
   WorktreeService,
 } from "../src/services/worktree-service";
-import { noopTmuxService, withTestServices } from "./helpers/services";
+import {
+  noopTmuxService,
+  verifiedSession,
+  withTestServices,
+} from "./helpers/services";
 
 async function runCommand(options?: { short?: boolean }) {
   await runBunPromise(withTestServices(listCommand(options)));
@@ -410,16 +414,12 @@ describe("listCommand integration", { concurrent: false }, () => {
               ...noopTmuxService,
               listSessions: Effect.succeed([
                 {
-                  name: sessionName,
-                  attached: true,
-                  windows: 1,
-                  id: "$1",
-                  server: "test-server",
-                  ownership: {
+                  ...verifiedSession({
                     mainRepoPath: repoDir,
                     branch: "feature-test",
                     worktreePath: join(worktreeDir, "feature-test"),
-                  },
+                  }),
+                  attached: true,
                 },
               ]),
             },

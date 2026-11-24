@@ -93,11 +93,7 @@ export function createExecuteRemoveProject(deps: ProjectActionDeps) {
 
       const resolved = yield* Effect.forEach(repo.worktrees, (worktree) =>
         TmuxService.use((service) =>
-          service.resolveSession(
-            workspaceSessionTarget(repoPath, worktree),
-            undefined,
-            { readOnly: true },
-          ),
+          service.resolveSession(workspaceSessionTarget(repoPath, worktree)),
         ),
       );
       const sessionNames = resolved.flatMap((session) =>

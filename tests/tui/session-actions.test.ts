@@ -45,7 +45,7 @@ import {
 } from "../../src/tui/tree-helpers";
 import { Mode, type TreeItem } from "../../src/tui/types";
 import { prFacts, prRowMeta } from "../helpers/pr";
-import { legacySession } from "../helpers/session-projections";
+import { verifiedSession } from "../helpers/session-projections";
 
 const workspaceUp = vi.hoisted(() => vi.fn(() => "mock-workspace-effect"));
 const workspaceDown = vi.hoisted(() => vi.fn(() => "mock-workspace-effect"));
@@ -388,7 +388,7 @@ describe("createHandleSpaceSwitch", () => {
           },
         ],
         sessions: [
-          legacySession({
+          verifiedSession({
             mainRepoPath: "/repo",
             worktreePath: "/repo/main",
             branch: "main",
@@ -460,7 +460,7 @@ describe("createHandleSpaceSwitch", () => {
       filteredRepos: repos,
       selectedIndex: 0,
       sessions: [
-        legacySession({
+        verifiedSession({
           mainRepoPath: "/repo",
           worktreePath: "/repo/main",
           branch: "main",
@@ -1357,7 +1357,7 @@ describe("createHandleDownSelectedWorktree", () => {
       filteredRepos: repos,
       selectedIndex: 0,
       sessions: [
-        legacySession({
+        verifiedSession({
           mainRepoPath: "/repo",
           worktreePath: "/repo/feat",
           branch: "feat",
@@ -1413,7 +1413,7 @@ describe("createHandleDownSelectedWorktree", () => {
       selectedIndex: 0,
       mode: Mode.Expanded(workspaceKey),
       sessions: [
-        legacySession({
+        verifiedSession({
           mainRepoPath: "/repo",
           worktreePath: "/repo/feat",
           branch: "feat",
@@ -1532,7 +1532,7 @@ describe("a Workspace under an active lifecycle", () => {
       filteredRepos: repoList,
       selectedIndex: 0,
       sessions: [
-        legacySession({
+        verifiedSession({
           mainRepoPath: "/repo",
           worktreePath: "/repo/main",
           branch: "main",
@@ -1559,7 +1559,7 @@ describe("a Workspace under an active lifecycle", () => {
       filteredRepos: repoList,
       selectedIndex: 0,
       sessions: [
-        legacySession({
+        verifiedSession({
           mainRepoPath: "/repo",
           worktreePath: "/repo/main",
           branch: "main",
@@ -1869,7 +1869,7 @@ describe("up and down lifecycle progress", () => {
       filteredRepos: repoList,
       selectedIndex: 0,
       sessions: [
-        legacySession({
+        verifiedSession({
           mainRepoPath: "/repo",
           worktreePath: "/repo/feat",
           branch: "feat",

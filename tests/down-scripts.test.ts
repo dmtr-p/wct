@@ -26,9 +26,9 @@ import {
   WorkspaceService,
 } from "../src/services/workspace-service";
 import {
-  legacySession,
   noopTmuxService,
   shutdownWorktreeService,
+  verifiedSession,
   withTestServices,
 } from "./helpers/services";
 
@@ -115,7 +115,7 @@ describe("down scripts", () => {
       tmux: {
         ...noopTmuxService,
         resolveSession: (target: WorkspaceSessionTarget) =>
-          Effect.succeed(sessionExists ? legacySession(target) : null),
+          Effect.succeed(sessionExists ? verifiedSession(target) : null),
         killSession: () =>
           record("kill").pipe(
             Effect.tap(() =>

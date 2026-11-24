@@ -20,9 +20,9 @@ import { formatSessionName, type TmuxService } from "../src/services/tmux";
 import type { WorkspaceService } from "../src/services/workspace-service";
 import type { WorktreeServiceImplementation as WorktreeService } from "../src/services/worktree-service";
 import {
-  legacySession,
   noopTmuxService,
   shutdownWorktreeService,
+  verifiedSession,
   withTestServices,
 } from "./helpers/services";
 
@@ -85,7 +85,7 @@ describe("downCommand behavior", () => {
     tmuxOverrides = {
       ...noopTmuxService,
       resolveSession: (target: WorkspaceSessionTarget) =>
-        Effect.succeed(legacySession(target)),
+        Effect.succeed(verifiedSession(target)),
       killSession: () => Effect.void,
     };
   });
@@ -131,7 +131,7 @@ describe("downCommand behavior", () => {
     const pathOverrides: TmuxService = {
       ...noopTmuxService,
       resolveSession: (target: WorkspaceSessionTarget) =>
-        Effect.succeed(legacySession(target)),
+        Effect.succeed(verifiedSession(target)),
       killSession: (name: string) =>
         Effect.sync(() => {
           killCalls.push(name);
@@ -164,7 +164,7 @@ describe("downCommand behavior", () => {
     const tmuxOverridesViaRoot: TmuxService = {
       ...noopTmuxService,
       resolveSession: (target: WorkspaceSessionTarget) =>
-        Effect.succeed(legacySession(target)),
+        Effect.succeed(verifiedSession(target)),
       killSession: (name: string) =>
         Effect.sync(() => {
           killCalls.push(name);
@@ -200,7 +200,7 @@ describe("downCommand behavior", () => {
     const tmuxOverridesByBranch: TmuxService = {
       ...noopTmuxService,
       resolveSession: (target: WorkspaceSessionTarget) =>
-        Effect.succeed(legacySession(target)),
+        Effect.succeed(verifiedSession(target)),
       killSession: (name: string) =>
         Effect.sync(() => {
           killCalls.push(name);

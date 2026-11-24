@@ -1,7 +1,7 @@
 import { basename, dirname, join, resolve } from "node:path";
 import { Effect, FileSystem, type PlatformError } from "effect";
 import { commandError } from "../errors";
-import { workspaceIdentityKey, worktreeIdentityKey } from "./identities";
+import { worktreeIdentityKey } from "./identities";
 
 export interface WorkspaceSessionTarget {
   mainRepoPath: string;
@@ -31,27 +31,16 @@ function sessionIdentityKey(target: WorkspaceSessionTarget) {
   return worktreeIdentityKey(target.mainRepoPath, target.worktreePath);
 }
 
-function encodeIdentity(key: string): string {
-  return Buffer.from(key).toString("base64");
-}
-
 export function sessionIdentity(target: WorkspaceSessionTarget): string {
-  return encodeIdentity(sessionIdentityKey(target));
-}
-
-function sessionNameForKey(prefix: string, key: string): string {
-  const hash = new Bun.CryptoHasher("sha256")
-    .update(key)
-    .digest("hex")
-    .slice(0, 10);
-  return `${prefix}-${hash}`;
+  return Buffer.from(sessionIdentityKey(target)).toString("base64");
 }
 
 export function workspaceSessionName(target: WorkspaceSessionTarget): string {
-  return sessionNameForKey(
-    formatSessionName(basename(target.worktreePath)),
-    sessionIdentityKey(target),
-  );
+  const hash = new Bun.CryptoHasher("sha256")
+    .update(sessionIdentityKey(target))
+    .digest("hex")
+    .slice(0, 10);
+  return `${formatSessionName(basename(target.worktreePath))}-${hash}`;
 }
 
 // Deleted checkouts still have a Git registration. Resolve existing ancestors
@@ -113,22 +102,13 @@ export function ownsWorkspaceSession(
   target: WorkspaceSessionTarget,
 ): boolean {
   const owner = session.ownership;
-  if (!owner || !session.id || !session.server) return false;
-  if (owner.identity === sessionIdentity(target))
-    return (
-      (owner.mainRepoPath === undefined ||
-        owner.mainRepoPath === target.mainRepoPath) &&
-      (owner.worktreePath === undefined ||
-        owner.worktreePath === target.worktreePath)
-    );
-  // A branch-based tag cannot identify a checkout without both recorded paths.
+  if (!owner?.identity || !session.id || !session.server) return false;
   return (
-    owner.mainRepoPath === target.mainRepoPath &&
-    owner.worktreePath === target.worktreePath &&
-    owner.branch !== undefined &&
-    (owner.identity === undefined ||
-      owner.identity ===
-        encodeIdentity(workspaceIdentityKey(target.mainRepoPath, owner.branch)))
+    owner.identity === sessionIdentity(target) &&
+    (owner.mainRepoPath === undefined ||
+      owner.mainRepoPath === target.mainRepoPath) &&
+    (owner.worktreePath === undefined ||
+      owner.worktreePath === target.worktreePath)
   );
 }
 
@@ -140,63 +120,22 @@ export function selectWorkspaceSession<S extends WorkspaceSession>(
   | { type: "absent" }
   | { type: "conflict"; message: string } {
   const name = workspaceSessionName(target);
-  const legacy = formatSessionName(basename(target.worktreePath));
   const identity = sessionIdentity(target);
-  const branchKey = workspaceIdentityKey(target.mainRepoPath, target.branch);
-  const branchName = sessionNameForKey(legacy, branchKey);
-  const branchIdentity = encodeIdentity(branchKey);
-  // Partial or corrupt metadata cannot prove that a legacy name is unrelated.
-  const verifiedForeignLegacy = (session: S) => {
-    const owner = session.ownership;
-    return (
-      owner?.mainRepoPath !== undefined &&
-      owner.worktreePath !== undefined &&
-      owner.branch !== undefined &&
-      (owner.mainRepoPath !== target.mainRepoPath ||
-        owner.worktreePath !== target.worktreePath) &&
-      ownsWorkspaceSession(session, {
-        mainRepoPath: owner.mainRepoPath,
-        worktreePath: owner.worktreePath,
-        branch: owner.branch,
-      })
-    );
-  };
-  const matchesCheckout = (session: S) =>
-    session.ownership?.mainRepoPath === target.mainRepoPath &&
-    session.ownership?.worktreePath === target.worktreePath;
-  const matchesPathIdentity = (session: S) =>
-    session.name === name ||
-    session.ownership?.identity === identity ||
-    matchesCheckout(session);
-  const matchesLegacyBranch = (session: S) =>
-    session.name === branchName ||
-    (target.branch !== "" && session.ownership?.identity === branchIdentity);
   const candidates = sessions.filter(
     (session) =>
-      matchesPathIdentity(session) ||
-      ((matchesLegacyBranch(session) || session.name === legacy) &&
-        !verifiedForeignLegacy(session)),
+      session.name === name || session.ownership?.identity === identity,
   );
-  const owned = candidates.filter((session) =>
-    ownsWorkspaceSession(session, target),
-  );
-  // A foreign legacy name is common across repositories. Once a verified new
-  // session exists, it does not interfere with that Workspace's operations.
+  const [session] = candidates;
   if (
-    owned.length === 1 &&
-    !candidates.some(
-      (session) =>
-        (matchesPathIdentity(session) || matchesLegacyBranch(session)) &&
-        !ownsWorkspaceSession(session, target),
-    )
-  ) {
-    const session = owned[0];
-    if (session) return { type: "owned", session };
-  }
+    candidates.length === 1 &&
+    session &&
+    ownsWorkspaceSession(session, target)
+  )
+    return { type: "owned", session };
   if (candidates.length)
     return {
       type: "conflict",
-      message: `Cannot establish unique Workspace ownership for tmux session '${name}' (legacy '${legacy}'). Inspect the conflicting sessions and stop or rename them manually before retrying.`,
+      message: `Cannot establish unique Workspace ownership for tmux session '${name}'. Inspect the conflicting sessions and stop or rename them manually before retrying.`,
     };
   return { type: "absent" };
 }

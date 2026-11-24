@@ -182,18 +182,12 @@ identity. `WCT_BRANCH` records the branch at creation. Failed ownership
 inspection blocks lifecycle actions; observation can show the session without
 attributing it to a Workspace.
 
-Existing branch-keyed sessions remain reusable under their original names and
-IDs when `WCT_MAIN_DIR` and `WCT_WORKTREE_DIR` match the canonical target and
-the tag agrees with the recorded `WCT_BRANCH`. Basename-only sessions can be
-reused with the same path evidence and a recorded branch. Resolution tags
-untagged sessions with the path-based identity. A pane's working directory or
-inherited global environment is insufficient evidence.
-Missing or conflicting ownership and multiple owned sessions produce a conflict
-diagnostic. Inspect the sessions and stop or rename conflicting sessions manually
+WCT treats branch-keyed and untagged sessions as unmanaged. A session occupying
+the generated name without valid ownership, contradictory path metadata on a
+matching identity, or multiple sessions claiming the same identity produce a
+conflict. Inspect the sessions and stop or rename conflicting sessions manually
 before retrying. Stop and Close stop before down scripts or worktree removal on
-an ownership conflict. A legacy session verified as belonging to another
-repository or checkout does not interfere. An ambiguous legacy name can coexist
-with an unambiguous, verified session with the new name.
+an ownership conflict.
 
 Session mutations use the verified tmux session ID. Construction rollback only
 targets the ID returned by successful creation. A failed acquisition never

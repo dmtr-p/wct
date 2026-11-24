@@ -181,7 +181,7 @@ export function inspectWorkspaceTarget(worktreePath: string, cwd?: string) {
       worktreePath: root,
     });
     const session = yield* TmuxService.use((service) =>
-      service.resolveSession(target, undefined, { readOnly: true }),
+      service.resolveSession(target),
     );
     // Detached HEAD uses the empty branch consistently, including after its session stops.
     const coordinationBranch = target.branch;

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { RegistrationId } from "../../src/services/identities";
 import { sessionIdentity } from "../../src/services/session-identity";
 import { createTuiLifetime, runTuiInvocation } from "../../src/tui/lifetime";
-import { legacySession } from "../helpers/session-projections";
+import { verifiedSession } from "../helpers/session-projections";
 import {
   emitWorkspacePhase,
   lastWorkspaceCall,
@@ -508,7 +508,7 @@ describe("TUI open lifecycle", () => {
       makeWorktree(repoPath, "feature/new"),
     ]);
     tmuxFixtures.sessions?.push({
-      ...legacySession({
+      ...verifiedSession({
         mainRepoPath: repoPath,
         worktreePath: join(repoPath, "feature-new"),
         branch: "feature/new",
@@ -608,7 +608,7 @@ describe("TUI open lifecycle", () => {
           branch: "main",
         };
         tmuxFixtures.sessions?.push({
-          ...legacySession(startTarget),
+          ...verifiedSession(startTarget),
           name: "alpha-main",
           id: "$2",
           ownership: { ...startTarget, identity: sessionIdentity(startTarget) },
@@ -650,7 +650,7 @@ describe("TUI open lifecycle", () => {
           branch: "main",
         };
         tmuxFixtures.sessions?.push({
-          ...legacySession(openTarget),
+          ...verifiedSession(openTarget),
           name: "beta-main",
           id: "$3",
           ownership: { ...openTarget, identity: sessionIdentity(openTarget) },

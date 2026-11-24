@@ -11,8 +11,8 @@ import { liveSetupService } from "../src/services/setup-service";
 import { WorkspaceService } from "../src/services/workspace-service";
 import { liveWorktreeService } from "../src/services/worktree-service";
 import {
-  legacySession,
   noopTmuxService,
+  verifiedSession,
   withTestServices,
 } from "./helpers/services";
 
@@ -85,7 +85,7 @@ ${profiles}`,
       tmux: {
         ...noopTmuxService,
         resolveSession: (target: WorkspaceSessionTarget) =>
-          Effect.succeed(legacySession(target)),
+          Effect.succeed(verifiedSession(target)),
         createSession,
         killSession,
       },

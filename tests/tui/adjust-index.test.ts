@@ -330,6 +330,7 @@ describe("resolveRecoveredSelectionIndex", () => {
     expect(
       resolveRecoveredSelectionIndex({
         prevTree,
+        prevRepos: repos,
         treeItems: nextTree,
         prevSelectionId: "wt:repo-a/%2Ftmp%2Frepo-a%2Ffeat-2",
         selectedIndex: 2,
@@ -361,6 +362,7 @@ describe("resolveRecoveredSelectionIndex", () => {
     expect(
       resolveRecoveredSelectionIndex({
         prevTree: beforeDiscovery,
+        prevRepos: repos,
         treeItems: afterDiscovery,
         prevSelectionId: "wt:repo-b/%2Ftmp%2Frepo-b%2Fmain",
         selectedIndex: 3,
@@ -388,6 +390,7 @@ describe("resolveRecoveredSelectionIndex", () => {
     expect(
       resolveRecoveredSelectionIndex({
         prevTree: withDetails,
+        prevRepos: repos,
         treeItems: withoutDetails,
         prevSelectionId:
           "detail:repo-a/%2Ftmp%2Frepo-a%2Ffeat-new/pr/owner/repo#42",
@@ -424,6 +427,7 @@ describe("resolveRecoveredSelectionIndex", () => {
     expect(
       resolveRecoveredSelectionIndex({
         prevTree: withDetails,
+        prevRepos: repos,
         treeItems: withoutDetails,
         prevSelectionId: "detail:repo-a/%2Ftmp%2Frepo-a%2Ffeat-new/pane/%1",
         prevSelectionParentId: "wt:repo-a/%2Ftmp%2Frepo-a%2Ffeat-new",
@@ -437,6 +441,7 @@ describe("resolveRecoveredSelectionIndex", () => {
     expect(
       resolveRecoveredSelectionIndex({
         prevTree: withDetails,
+        prevRepos: repos,
         treeItems: withoutDetails,
         prevSelectionId: "detail:repo-a/%2Ftmp%2Frepo-a%2Ffeat-new/pane/%1",
         prevSelectionParentId: "wt:repo-a/%2Ftmp%2Frepo-a%2Ffeat-new",

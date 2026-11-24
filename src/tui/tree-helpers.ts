@@ -289,6 +289,7 @@ interface ResolveExpandedRightArrowActionOptions {
 
 interface ResolveRecoveredSelectionIndexOptions {
   prevTree: TreeItem[];
+  prevRepos: RepoInfo[];
   treeItems: TreeItem[];
   prevSelectionId: string | null;
   /** Parent item identity of the previously selected detail row. */
@@ -904,6 +905,7 @@ export function treeItemParentId(
 
 export function resolveRecoveredSelectionIndex({
   prevTree,
+  prevRepos,
   treeItems,
   prevSelectionId,
   prevSelectionParentId = null,
@@ -912,7 +914,11 @@ export function resolveRecoveredSelectionIndex({
   repos,
   skipIdentityRecovery = false,
 }: ResolveRecoveredSelectionIndexOptions): number | null {
-  if (prevTree === treeItems || !prevSelectionId || skipIdentityRecovery) {
+  if (
+    (prevTree === treeItems && prevRepos === repos) ||
+    !prevSelectionId ||
+    skipIdentityRecovery
+  ) {
     return null;
   }
 
@@ -930,7 +936,7 @@ export function resolveRecoveredSelectionIndex({
 
   if (prevSelectionParentId) {
     const oldIndex = prevTree.findIndex(
-      (candidate) => treeItemId(candidate, repos) === prevSelectionId,
+      (candidate) => treeItemId(candidate, prevRepos) === prevSelectionId,
     );
     const previousItem = prevTree[oldIndex];
     const previousDetailKind =
@@ -955,7 +961,9 @@ export function resolveRecoveredSelectionIndex({
       const oldOwner =
         oldIndex < 0 ? null : findOwningWorktreeIndex(prevTree, oldIndex);
       const oldWorktree = oldOwner === null ? undefined : prevTree[oldOwner];
-      const worktreeId = oldWorktree ? treeItemId(oldWorktree, repos) : null;
+      const worktreeId = oldWorktree
+        ? treeItemId(oldWorktree, prevRepos)
+        : null;
       const currentOwner = treeItems.findIndex(
         (candidate) =>
           candidate.type === "worktree" &&

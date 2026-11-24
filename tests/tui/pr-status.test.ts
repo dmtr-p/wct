@@ -440,6 +440,7 @@ describe("PR tree rows", () => {
       const after = build(false);
       const recovered = resolveRecoveredSelectionIndex({
         prevTree: before,
+        prevRepos: [repo()],
         treeItems: after,
         prevSelectionId: treeItemId(selected, [repo()]),
         prevSelectionParentId: treeItemParentId(selected, [repo()]),
@@ -493,6 +494,7 @@ describe("PR tree rows", () => {
     const after = build(false);
     const recovered = resolveRecoveredSelectionIndex({
       prevTree: before,
+      prevRepos: [repo()],
       treeItems: after,
       prevSelectionId: treeItemId(selected, [repo()]),
       prevSelectionParentId: treeItemParentId(selected, [repo()]),
@@ -574,6 +576,7 @@ describe("PR tree rows", () => {
     expect(
       resolveRecoveredSelectionIndex({
         prevTree: before,
+        prevRepos: [namedRepo],
         treeItems: after,
         prevSelectionId: treeItemId(pane, [namedRepo]),
         prevSelectionParentId: treeItemParentId(pane, [namedRepo]),

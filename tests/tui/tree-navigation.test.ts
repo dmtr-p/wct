@@ -570,6 +570,54 @@ describe("tree navigation sequences", () => {
     ).toBe(true);
   });
 
+  test("recovers a vanished PR row after an earlier checkout is removed", () => {
+    const [firstRepo, secondRepo] = repos;
+    if (!firstRepo || !secondRepo) throw new Error("Missing repo fixtures");
+    const [main, feature] = firstRepo.worktrees;
+    if (!main || !feature) throw new Error("Missing worktree fixtures");
+    const beforeRepos = [
+      {
+        ...firstRepo,
+        worktrees: [
+          main,
+          { ...feature, branch: "earlier", path: "/one/earlier" },
+          feature,
+        ],
+      },
+      secondRepo,
+    ];
+    const beforeItems: TreeItem[] = [
+      ...baseItems.slice(0, 3),
+      { type: "worktree", repoIndex: 0, worktreeIndex: 2 },
+      {
+        type: "detail",
+        repoIndex: 0,
+        worktreeIndex: 2,
+        detailKind: "pr",
+        label: "#42",
+        meta: prRowMeta(),
+      },
+      ...baseItems.slice(3),
+    ];
+    const beforeRows = rowsFor(beforeItems);
+    beforeRows[4] = { kind: "detail", itemIndex: 4 };
+    const before = snapshot({
+      items: beforeItems,
+      repos: beforeRepos,
+      rows: beforeRows,
+    });
+    const selected = step(settled(before), before, {
+      type: "select",
+      itemIndex: 4,
+    });
+
+    const recovered = step(selected, snapshot(), { type: "reconcile" });
+    expect(recovered.selectedIndex).toBe(2);
+    expect(recovered.previousLayout.selectionId).toBe(
+      "wt:one/%2Fone%2Ffeature",
+    );
+  });
+
   test("Up restoration still recovers a detail suppressed by its lifecycle", () => {
     const detail: TreeItem = {
       type: "detail",

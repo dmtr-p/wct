@@ -19,6 +19,12 @@ import {
 const { App } = await import("../../src/tui/App");
 const { MOUSE_DISABLE } = await import("../../src/tui/hooks/useMouse");
 
+function waitForWorktreeList(rendered: Awaited<ReturnType<typeof renderApp>>) {
+  return vi.waitFor(() =>
+    expect(rendered.lines().join("\n")).toContain("main"),
+  );
+}
+
 describe("App.tsx review fixes (real App)", () => {
   let homeDir: string;
   let repoPath: string;
@@ -44,9 +50,7 @@ describe("App.tsx review fixes (real App)", () => {
 
     const rendered = await renderApp(<App />, 14);
     try {
-      await vi.waitFor(() =>
-        expect(rendered.lines().join("\n")).toContain("main"),
-      );
+      await waitForWorktreeList(rendered);
 
       // Scroll the selection off-screen so an unwanted reveal is observable.
       for (let i = 0; i < 15; i++) {
@@ -81,7 +85,7 @@ describe("App.tsx review fixes (real App)", () => {
     setTallWorktrees(repoPath, 2);
     const rendered = await renderApp(<App />);
     try {
-      await tick(25);
+      await waitForWorktreeList(rendered);
       for (let i = 0; i < 2; i++) {
         await sendKeys(rendered.stdin, "o");
         await tick(15);
@@ -103,8 +107,7 @@ describe("App.tsx review fixes (real App)", () => {
 
     const rendered = await renderApp(<App />, 14);
     try {
-      await tick(20);
-      expect(rendered.output()).toContain("main");
+      await waitForWorktreeList(rendered);
 
       await sendKeys(rendered.stdin, "o");
 
@@ -133,7 +136,7 @@ describe("App.tsx review fixes (real App)", () => {
 
     const rendered = await renderApp(<App />, 10);
     try {
-      await tick(20);
+      await waitForWorktreeList(rendered);
 
       for (let i = 0; i < 17; i++) {
         await sendKeys(rendered.stdin, "\x1b[B", 1);
@@ -186,7 +189,7 @@ describe("App.tsx review fixes (real App)", () => {
 
     const rendered = await renderApp(<App />, 8);
     try {
-      await tick(20);
+      await waitForWorktreeList(rendered);
       await sendKeys(rendered.stdin, "r");
       for (let i = 0; i < 17; i++) {
         await sendKeys(rendered.stdin, "\x1b[B", 1);
@@ -214,7 +217,7 @@ describe("App.tsx review fixes (real App)", () => {
 
     const rendered = await renderApp(<App />, 12);
     try {
-      await tick(20);
+      await waitForWorktreeList(rendered);
       for (let i = 0; i < 4; i++) {
         await sendKeys(rendered.stdin, "\x1b[B", 1);
       }
@@ -246,7 +249,7 @@ describe("App.tsx review fixes (real App)", () => {
 
     const rendered = await renderApp(<App />, 24);
     try {
-      await tick(20);
+      await waitForWorktreeList(rendered);
       await sendKeys(rendered.stdin, "o");
 
       expect(rendered.output()).toContain("1 of 3");
@@ -305,8 +308,7 @@ describe("App.tsx review fixes (real App)", () => {
 
     const rendered = await renderApp(<App />, 20);
     try {
-      await tick(20);
-      expect(rendered.output()).toContain("main");
+      await waitForWorktreeList(rendered);
 
       await sendKeys(rendered.stdin, "/"); // enter Search
       // X10 press/release at col 5, row 12. Payloads must not enter Search.
@@ -328,8 +330,7 @@ describe("App.tsx review fixes (real App)", () => {
 
     const rendered = await renderApp(<App />, 20);
     try {
-      await tick(20);
-      expect(rendered.output()).toContain("main");
+      await waitForWorktreeList(rendered);
 
       await sendKeys(rendered.stdin, "/"); // enter Search
       // Coordinates 163/137 encode as C3 A9 (é). The adapter must count three
@@ -352,8 +353,7 @@ describe("App.tsx review fixes (real App)", () => {
 
     const rendered = await renderApp(<App />, 20);
     try {
-      await tick(20);
-      expect(rendered.output()).toContain("main");
+      await waitForWorktreeList(rendered);
 
       await sendKeys(rendered.stdin, "/"); // enter Search
       // Col 100 encodes as the invalid UTF-8 byte 0x84. Write raw bytes:
@@ -390,8 +390,7 @@ describe("App.tsx review fixes (real App)", () => {
 
     const rendered = await renderApp(<App />, 20);
     try {
-      await tick(20);
-      expect(rendered.output()).toContain("main");
+      await waitForWorktreeList(rendered);
 
       await sendKeys(rendered.stdin, "/"); // enter Search
       // Ink's paste channel delivers the text as one edit. Search remains
@@ -414,7 +413,7 @@ describe("App.tsx review fixes (real App)", () => {
 
     const rendered = await renderApp(<App />, 20);
     try {
-      await tick(20);
+      await waitForWorktreeList(rendered);
       await sendKeys(rendered.stdin, "/");
       await sendKeys(rendered.stdin, "ft");
       expect(selectedLine(rendered.lines())).toBeUndefined();
@@ -443,8 +442,7 @@ describe("App.tsx review fixes (real App)", () => {
 
     const rendered = await renderApp(<App />, 14);
     try {
-      await tick(20);
-      expect(rendered.output()).toContain("main");
+      await waitForWorktreeList(rendered);
       const before = rendered.lines();
 
       // A horizontal trackpad swipe burst: wheel-left and wheel-right ticks.

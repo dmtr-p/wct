@@ -3,11 +3,13 @@ import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, vi } from "vitest";
 import {
+  decode,
   decodeFrame,
   encodeFrame,
   type LocalCatalogProjects,
   type LocalRef,
   type LocalTarget,
+  TicketIssued,
   type WorkspaceTarget,
 } from "../../src/browser/protocol";
 import { startLocalTerminal } from "../../src/browser/server";
@@ -36,6 +38,7 @@ export async function browserEndpoint(
       from: LocalTarget,
     ) => Promise<void>;
     ignoreTerm?: boolean;
+    inputBurstBytes?: number;
     quiet?: boolean;
     unavailableDetach?: boolean;
   } = {},
@@ -52,6 +55,7 @@ process.on("SIGUSR1", () => process.stdout.write(Buffer.alloc(32 * 1024 * 1024, 
 process.on("SIGUSR2", () => process.stdout.write(Buffer.alloc(128 * 1024, 120)));
 process.stdin.on("data", bytes => {
   if (bytes.toString().includes("FLOOD")) process.stdout.write(Buffer.alloc(2 * 1024 * 1024, 120));
+  ${options.inputBurstBytes === undefined ? "" : `else if (bytes[0] === 65) process.stdout.write(Buffer.alloc(${options.inputBurstBytes}, 120));`}
   else ${options.quiet ? '{ read += bytes.length; process.stdout.write("READ:" + read + "\\n"); }' : "process.stdout.write(bytes);"}
 });
 process.stdin.resume();
@@ -157,7 +161,7 @@ await Bun.write(process.argv[2], String(process.pid));
   const ticket = async (ref: LocalRef) => {
     const response = await post("/api/tickets", { ref });
     expect(response.status).toBe(201);
-    return response.json() as Promise<{ ticket: string; streamId: string }>;
+    return decode(TicketIssued, await response.json());
   };
   const connect = (key: string) => {
     const ws = new Socket(

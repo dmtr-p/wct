@@ -407,6 +407,8 @@ if (command === "display-message") {
         code: "ENOENT",
       });
     },
+    // Allow CLI startup and the Git removal retry to complete under load.
+    15000,
   );
 
   test.each([

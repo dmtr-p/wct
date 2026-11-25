@@ -126,7 +126,7 @@ test("oversized and saturated input close only their own attachment", async ({
         encodeFrame(
           {
             ref: c.ref,
-            streamId: ck.streamId as never,
+            streamId: ck.streamId,
             kind: "input",
             sequence,
             byteLength: policy.dataBytes,
@@ -173,7 +173,7 @@ test("oversized output is bounded without blocking a second attachment", async (
       encodeFrame(
         {
           ref: a.ref,
-          streamId: key.streamId as never,
+          streamId: key.streamId,
           kind: "input",
           sequence: 0,
           byteLength: 5,
@@ -188,7 +188,7 @@ test("oversized output is bounded without blocking a second attachment", async (
       encodeFrame(
         {
           ref: b.ref,
-          streamId: bk.streamId as never,
+          streamId: bk.streamId,
           kind: "input",
           sequence: 0,
           byteLength: 1,
@@ -283,7 +283,7 @@ test("full-acceptance writes consume conservative credit until an actual drain, 
         encodeFrame(
           {
             ref: a.ref,
-            streamId: key.streamId as never,
+            streamId: key.streamId,
             kind: "input",
             sequence,
             byteLength: bytes.length,
@@ -298,7 +298,7 @@ test("full-acceptance writes consume conservative credit until an actual drain, 
       encodeFrame(
         {
           ref: a.ref,
-          streamId: key.streamId as never,
+          streamId: key.streamId,
           kind: "input",
           sequence: 4,
           byteLength: bytes.length,
@@ -358,7 +358,7 @@ test("no-pong raw client expires after two intervals without affecting another t
     // isolates the heartbeat deadline from the shorter renderer deadline.
     const ack = encodeFrame({
       ref: a.ref,
-      streamId: rawTicket.streamId as never,
+      streamId: rawTicket.streamId,
       target: a.target,
       kind: "ack",
       sequence: 0,
@@ -429,7 +429,7 @@ test("non-reading transport is disconnected and its output cannot stall another 
       encodeFrame(
         {
           ref: b.ref,
-          streamId: key.streamId as never,
+          streamId: key.streamId,
           kind: "input",
           sequence: 0,
           byteLength: input.length,
@@ -510,7 +510,7 @@ test("unconditional upgrade rejection, ticket supersession, stale streams and ma
       ws = await e.open(ticket.ticket);
     const frame = encodeFrame({
       ref: last.ref,
-      streamId: ticket.streamId as never,
+      streamId: ticket.streamId,
       kind: "input",
       sequence: 0,
       byteLength: 0,
@@ -550,7 +550,7 @@ test("real buffered Bun PTY drain replenishes conservative credit without resend
         encodeFrame(
           {
             ref: a.ref,
-            streamId: key.streamId as never,
+            streamId: key.streamId,
             kind: "input",
             sequence,
             byteLength: bytes.length,
@@ -567,7 +567,7 @@ test("real buffered Bun PTY drain replenishes conservative credit without resend
       encodeFrame(
         {
           ref: a.ref,
-          streamId: key.streamId as never,
+          streamId: key.streamId,
           kind: "input",
           sequence: 4,
           byteLength: bytes.length,
@@ -638,7 +638,7 @@ test.for(["budget", "resize", "select"] as const)(
           encodeFrame(
             {
               ref: a.ref,
-              streamId: key.streamId as never,
+              streamId: key.streamId,
               kind: "input",
               sequence,
               byteLength: bytes.length,
@@ -658,7 +658,7 @@ test.for(["budget", "resize", "select"] as const)(
           encodeFrame(
             {
               ref: a.ref,
-              streamId: key.streamId as never,
+              streamId: key.streamId,
               kind: "input",
               sequence: count,
               byteLength: bytes.length,
@@ -755,7 +755,7 @@ test("shutdown retains closing callbacks after child exit until observation sett
       encodeFrame(
         {
           ref: a.ref,
-          streamId: ticket.streamId as never,
+          streamId: ticket.streamId,
           kind: "input",
           sequence: 0,
           byteLength: 1,
@@ -811,7 +811,7 @@ test("renderer credit is cumulative, independent of input, and a stalled reader 
       encodeFrame(
         {
           ref: b.ref,
-          streamId: bk.streamId as never,
+          streamId: bk.streamId,
           kind: "input",
           sequence: 0,
           byteLength: 1,
@@ -883,7 +883,7 @@ test("duplicate render ACK is rejected after an otherwise valid acknowledgement"
     ws.send(
       encodeFrame({
         ref: a.ref,
-        streamId: key.streamId as never,
+        streamId: key.streamId,
         target: a.target,
         kind: "ack",
         sequence: 0,
@@ -1001,7 +1001,7 @@ test("default fixture ACKs resize replies without closing the stream", async ({
       encodeFrame(
         {
           ref: a.ref,
-          streamId: key.streamId as never,
+          streamId: key.streamId,
           kind: "input",
           sequence: 0,
           byteLength: 1,
@@ -1224,11 +1224,16 @@ test("resize rechecks render drain after asynchronous target verification publis
     const a = await e.create(),
       key = await e.ticket(a.ref),
       ws = await e.open(key.ticket);
-    await new Promise((resolve) => setTimeout(resolve, 30));
     let output: ReturnType<typeof decodeFrame>["header"] | undefined;
+    let outputBytes = 0;
     ws.onmessage = (event) => {
-      const { header } = decodeFrame(new Uint8Array(event.data as ArrayBuffer));
-      if (header.kind === "output") output = header;
+      const { header, bytes } = decodeFrame(
+        new Uint8Array(event.data as ArrayBuffer),
+      );
+      if (header.kind === "output") {
+        output = header;
+        outputBytes += bytes.length;
+      }
     };
     checking = true;
     ws.send(
@@ -1246,7 +1251,9 @@ test("resize rechecks render drain after asynchronous target verification publis
     const pid = e.pids.get(a.ref.attachmentId);
     if (!pid) throw new Error("Missing owned child");
     process.kill(pid, "SIGUSR2");
-    await vi.waitFor(() => expect(output?.kind).toBe("output"));
+    // SIGUSR2 writes 128 KiB, which the PTY can publish across multiple frames.
+    // Acknowledge the full burst so the resize can pass its drain check.
+    await vi.waitFor(() => expect(outputBytes).toBe(128 * 1024));
     release();
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(resize).not.toHaveBeenCalled();
@@ -1273,14 +1280,17 @@ test("resize rechecks render drain after asynchronous target verification publis
 test("cumulative render ACKs sustain bounded bursts beyond the total output budget", async ({
   tempDir,
 }) => {
-  const e = await browserEndpoint(tempDir);
+  const burstBytes = 32 * 1024;
+  const e = await browserEndpoint(tempDir, { inputBurstBytes: burstBytes });
   try {
     const a = await e.create(),
-      ws = await e.open((await e.ticket(a.ref)).ticket);
-    const pid = e.pids.get(a.ref.attachmentId);
-    if (!pid) throw new Error("Missing child");
+      key = await e.ticket(a.ref),
+      ws = await e.open(key.ticket);
     let bytes = 0;
-    let complete = () => {};
+    let closeReason = "";
+    ws.onclose = (event) => {
+      closeReason = event.reason;
+    };
     ws.onmessage = (event) => {
       const frame = decodeFrame(new Uint8Array(event.data as ArrayBuffer));
       if (!("target" in frame.header) || frame.header.kind === "ack") return;
@@ -1295,23 +1305,39 @@ test("cumulative render ACKs sustain bounded bursts beyond the total output budg
         }),
       );
       bytes += frame.bytes.length;
-      complete();
     };
-    for (let burst = 0; burst < 12; burst++) {
-      const through = (burst + 1) * 128 * 1024;
-      await new Promise<void>((resolve) => {
-        complete = () => {
-          if (bytes >= through) resolve();
-        };
-        process.kill(pid, "SIGUSR2");
-      });
+    for (
+      let sequence = 0;
+      sequence <= policy.outputBytes / burstBytes;
+      sequence++
+    ) {
+      ws.send(
+        encodeFrame(
+          {
+            ref: a.ref,
+            streamId: key.streamId,
+            kind: "input",
+            sequence,
+            byteLength: 1,
+          },
+          new Uint8Array([65]),
+        ),
+      );
+      await vi.waitFor(
+        () =>
+          expect(
+            bytes,
+            `Burst ${sequence + 1}. ${closeReason} ${e.diagnostics.join(" ")}`,
+          ).toBe((sequence + 1) * burstBytes),
+        { interval: 10 },
+      );
     }
     expect(bytes).toBeGreaterThan(policy.outputBytes);
     expect(ws.readyState).toBe(WebSocket.OPEN);
   } finally {
     await e.dispose();
   }
-});
+}, 15000);
 
 test("resize cannot report success when asynchronous verification crosses its deadline", async ({
   tempDir,

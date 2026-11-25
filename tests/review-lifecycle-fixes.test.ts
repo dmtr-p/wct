@@ -27,8 +27,8 @@ import {
 } from "../src/services/workspace-target";
 import { liveWorktreeService } from "../src/services/worktree-service";
 import {
-  legacySession,
   noopTmuxService,
+  verifiedSession,
   withTestServices,
 } from "./helpers/services";
 
@@ -448,7 +448,7 @@ describe("PR369 lifecycle integrity regressions", () => {
       branch: "feature",
       worktreePath: repo,
     };
-    let current = legacySession(target);
+    let current = verifiedSession(target);
     await runBunPromise(
       withTestServices(
         Effect.gen(function* () {

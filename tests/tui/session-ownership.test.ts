@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 import { classifyAgent, reconcileAgent } from "../../src/services/agent-model";
-import { RegistrationId } from "../../src/services/identities";
+import {
+  RegistrationId,
+  worktreeIdentityKey,
+} from "../../src/services/identities";
 import {
   sessionIdentity,
   workspaceSessionName,
@@ -11,9 +14,8 @@ import {
   workspaceAgentSummaries,
 } from "../../src/tui/hooks/useAgents";
 import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
-import { workspaceIdentityKey } from "../../src/tui/lifecycle";
 import { workspacePaneMap } from "../../src/tui/session-utils";
-import { legacySession } from "../helpers/session-projections";
+import { verifiedSession } from "../helpers/session-projections";
 
 const target = {
   mainRepoPath: "/repos/a",
@@ -53,14 +55,14 @@ const observation = reconcileAgent(
 );
 
 describe("Workspace session discovery", () => {
-  test.each(["legacy", "hashed"])(
+  test.each(["renamed", "hashed"])(
     "panes and agents agree for verified %s sessions",
     (kind) => {
       const session =
-        kind === "legacy"
-          ? legacySession(target)
+        kind === "renamed"
+          ? verifiedSession(target)
           : {
-              ...legacySession(target),
+              ...verifiedSession(target),
               name: workspaceSessionName(target),
               ownership: { identity: sessionIdentity(target) },
             };
@@ -79,7 +81,7 @@ describe("Workspace session discovery", () => {
       ]);
       expect(
         workspaceAgentSummaries([repo], agents).get(
-          workspaceIdentityKey(repo.repoPath, target.branch),
+          worktreeIdentityKey(repo.repoPath, target.worktreePath),
         ),
       ).toBe("1 working");
     },
@@ -89,7 +91,7 @@ describe("Workspace session discovery", () => {
     "does not attribute %s sessions even with matching names",
     (kind) => {
       const session = {
-        ...legacySession(target),
+        ...verifiedSession(target),
         name: workspaceSessionName(target),
         ownership:
           kind === "untagged"

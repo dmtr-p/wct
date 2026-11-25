@@ -8,6 +8,7 @@ import type {
 } from "../../src/services/agent-model";
 import type { AgentSnapshot } from "../../src/services/agent-service";
 import { RegistrationId } from "../../src/services/identities";
+import { workspaceSessionName } from "../../src/services/session-identity";
 import type { TmuxPaneInfo } from "../../src/services/tmux";
 import type { WorkspaceCloseResult } from "../../src/services/workspace-service";
 import { buildAgentList as buildProjectedAgentList } from "../../src/tui/agent-view";
@@ -170,6 +171,74 @@ describe("App agents view", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  test("shows checkout paths for detached agents with matching folder names", async () => {
+    const { AgentsView } = await import("../../src/tui/components/AgentsView");
+    const repoPath = join(root, "alpha");
+    const worktreePaths = ["/work/first/scratch", "/work/second/scratch"];
+    const sessionNames = worktreePaths.map((worktreePath) =>
+      workspaceSessionName({
+        mainRepoPath: repoPath,
+        worktreePath,
+        branch: "",
+      }),
+    );
+    const [firstSession, secondSession] = sessionNames;
+    if (!firstSession || !secondSession) throw new Error("Missing sessions");
+    const repos: RepoInfo[] = [
+      {
+        id: RegistrationId("alpha"),
+        project: "alpha",
+        repoPath,
+        profileNames: [],
+        worktrees: worktreePaths.map((path) => ({
+          path,
+          branch: "(detached)",
+          isMainWorktree: false,
+          changedFiles: 0,
+          sync: null,
+        })),
+      },
+    ];
+    const app = await renderApp(
+      <AgentsView
+        repos={repos}
+        detachedPaths={new Set(worktreePaths)}
+        agents={{
+          ...fixtures.snapshot,
+          memberships: new Map([
+            [firstSession, new Set(["%2"])],
+            [secondSession, new Set(["%3"])],
+          ]),
+        }}
+        panes={
+          new Map([
+            [firstSession, [pane("%2", "Fix navigation")]],
+            [secondSession, [pane("%3", "Review changes")]],
+          ])
+        }
+        viewportRows={8}
+        maxWidth={80}
+        isActive={false}
+        onJump={() => {}}
+        onClose={() => {}}
+        onKill={() => {}}
+      />,
+    );
+    try {
+      await vi.waitFor(() => {
+        const frame = app.lines().join("\n");
+        expect(frame).toContain(
+          "/work/first/scratch (detached) · Fix navigation",
+        );
+        expect(frame).toContain(
+          "/work/second/scratch (detached) · Review changes",
+        );
+      });
+    } finally {
+      app.unmount();
+    }
+  });
+
   test("waits filling the Agents viewport block hidden-agent actions but retain Escape cancellation", async () => {
     const { AgentsView } = await import("../../src/tui/components/AgentsView");
     const repoPath = join(root, "alpha");
@@ -209,6 +278,7 @@ describe("App agents view", () => {
     const onCancelWait = vi.fn();
     const props = {
       repos,
+      detachedPaths: new Set<string>(),
       agents: {
         ...fixtures.snapshot,
         memberships: projectFixtureSessions(
@@ -240,7 +310,9 @@ describe("App agents view", () => {
       expect(onClose).not.toHaveBeenCalled();
       await sendKeys(app.stdin, "\x1b");
       await vi.waitFor(() =>
-        expect(onCancelWait).toHaveBeenCalledWith(repoPath, "waiting-0"),
+        expect(onCancelWait).toHaveBeenCalledWith(
+          expect.objectContaining({ repoPath, branch: "waiting-0" }),
+        ),
       );
 
       app.instance.rerender(<AgentsView {...props} />);
@@ -300,6 +372,7 @@ describe("App agents view", () => {
     const app = await renderApp(
       <AgentsView
         repos={repos}
+        detachedPaths={new Set()}
         agents={fixtures.snapshot}
         panes={tmuxFixtures.panes}
         lifecycle={lifecycle}

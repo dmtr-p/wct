@@ -58,9 +58,7 @@ export function browserCommand(options: {
         worktreePath: root,
         branch: (yield* worktree.getCurrentBranch(root)) ?? "",
       });
-      const session = yield* tmux.resolveSession(target, undefined, {
-        readOnly: true,
-      });
+      const session = yield* tmux.resolveSession(target);
       if (
         !session?.id ||
         !session.server ||

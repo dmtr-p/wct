@@ -11,10 +11,13 @@ import {
 import { useAgentNavigation } from "../hooks/useAgentNavigation";
 import type { RepoInfo } from "../hooks/useRegistry";
 import {
+  lifecycleEntryFor,
+  lifecycleIdentityKey,
   lifecyclePhaseLabel,
   type LifecycleState,
-  workspaceIdentityKey,
+  type LifecycleTarget,
 } from "../lifecycle";
+import { worktreeLabel } from "../tree-helpers";
 import { toSingleLine, truncateBranch } from "../utils/truncate";
 import {
   ConfirmModal,
@@ -29,8 +32,9 @@ import {
 
 interface Props {
   repos: readonly RepoInfo[];
+  detachedPaths: ReadonlySet<string>;
   lifecycle?: LifecycleState;
-  onCancelWait?: (repoPath: string, branch: string) => void;
+  onCancelWait?: (target: LifecycleTarget) => void;
   agents: AgentSnapshot;
   panes: ReadonlyMap<string, readonly TmuxPaneInfo[]>;
   maxWidth: number;
@@ -63,6 +67,7 @@ const STATE_MARKERS: Record<AgentState, string> = {
 
 export function AgentsView({
   repos,
+  detachedPaths,
   lifecycle,
   onCancelWait,
   agents,
@@ -120,30 +125,24 @@ export function AgentsView({
     onKill,
     onClose,
     (item) => {
-      const entry = item
-        ? lifecycle?.get(workspaceIdentityKey(item.repoPath, item.branch))
-        : undefined;
+      const entry =
+        item && lifecycle ? lifecycleEntryFor(lifecycle, item) : undefined;
       const target = entry?.phase._tag === "Waiting" ? entry : waiting[0];
-      if (target) onCancelWait?.(target.repoPath, target.branch);
+      if (target) onCancelWait?.(target);
     },
   );
 
   const selectedAgent = items[selectedIndex];
-  const selectedWait = selectedAgent
-    ? lifecycle?.get(
-        workspaceIdentityKey(selectedAgent.repoPath, selectedAgent.branch),
-      )
-    : undefined;
+  const selectedWait =
+    selectedAgent && lifecycle
+      ? lifecycleEntryFor(lifecycle, selectedAgent)
+      : undefined;
   const cancellationTarget =
     selectedWait?.phase._tag === "Waiting" ? selectedWait : waiting[0];
   const waitRows = shownWaiting.map((entry) => (
-    <Text
-      key={workspaceIdentityKey(entry.repoPath, entry.branch)}
-      color="yellow"
-      wrap="truncate"
-    >
+    <Text key={lifecycleIdentityKey(entry)} color="yellow" wrap="truncate">
       {truncateBranch(
-        `${toSingleLine(entry.branch)}: ${lifecyclePhaseLabel(entry.phase)}${entry === cancellationTarget ? " (Esc cancels)" : ""}`,
+        `${toSingleLine(worktreeLabel(entry.branch, entry.worktreePath, entry.worktreePath !== undefined && detachedPaths.has(entry.worktreePath)))}: ${lifecyclePhaseLabel(entry.phase)}${entry === cancellationTarget ? " (Esc cancels)" : ""}`,
         maxWidth,
       )}
     </Text>
@@ -198,7 +197,7 @@ export function AgentsView({
             : ` (${observation.freshness})`;
         const content = truncateBranch(
           row.part === "name"
-            ? `  ${STATE_MARKERS[state]} ${toSingleLine(item.branch)}${item.title ? ` · ${item.title}` : ""}`
+            ? `  ${STATE_MARKERS[state]} ${toSingleLine(worktreeLabel(item.branch, item.worktreePath, detachedPaths.has(item.worktreePath)))}${item.title ? ` · ${item.title}` : ""}`
             : `    ${state} · ${observation.agent}${freshness}`,
           maxWidth,
         );

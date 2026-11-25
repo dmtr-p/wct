@@ -12,14 +12,17 @@ import {
   type AgentSnapshot,
   emptyAgentSnapshot,
 } from "../../services/agent-service";
-import type { WorkspaceIdentityKey } from "../../services/identities";
+import {
+  type WorkspaceIdentityKey,
+  worktreeIdentityKey,
+} from "../../services/identities";
 import {
   findWorkspaceSession,
   workspaceSessionName,
   workspaceSessionTarget,
+  worktreeSessionName,
 } from "../../services/session-identity";
 import { TmuxService } from "../../services/tmux";
-import { workspaceIdentityKey } from "../lifecycle";
 import { tuiRuntime } from "../runtime";
 import type { RepoInfo } from "./useRegistry";
 import type { TmuxSessionInfo } from "./useTmux";
@@ -50,14 +53,14 @@ export function workspaceAgentSummaries(
   for (const repo of repos)
     for (const worktree of repo.worktrees) {
       const ids = snapshot.memberships.get(
-        workspaceSessionName(workspaceSessionTarget(repo.repoPath, worktree)),
+        worktreeSessionName(repo.repoPath, worktree),
       );
       const observations = [...(ids ?? [])].flatMap((id) => {
         const observation = snapshot.observations.get(id);
         return observation ? [observation] : [];
       });
       summaries.set(
-        workspaceIdentityKey(repo.repoPath, worktree.branch),
+        worktreeIdentityKey(repo.repoPath, worktree.path),
         agentSummary(observations),
       );
     }

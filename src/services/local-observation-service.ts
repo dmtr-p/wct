@@ -188,7 +188,7 @@ export const inspectRepository = (
       );
       const worktrees = yield* Effect.forEach(
         trees.filter((tree) => !tree.isBare),
-        (tree, index) =>
+        (tree) =>
           Effect.gen(function* () {
             const exists = deps.pathExists(tree.path);
             const [changedFiles, sync] = yield* Effect.all(
@@ -211,7 +211,7 @@ export const inspectRepository = (
             return {
               branch: tree.branch,
               path: tree.path,
-              isMainWorktree: index === 0,
+              isMainWorktree: tree === trees[0],
               changedFiles,
               sync,
             };

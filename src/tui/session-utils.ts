@@ -4,8 +4,19 @@ import {
   workspaceSessionTarget,
 } from "../services/session-identity";
 import type { TmuxPaneInfo } from "../services/tmux";
-import type { RepoInfo } from "./hooks/useRegistry";
+import type { RepoInfo, WorktreeInfo } from "./hooks/useRegistry";
 import type { TmuxSessionInfo } from "./hooks/useTmux";
+
+export function resolveWorktreeSession(
+  sessions: readonly TmuxSessionInfo[],
+  repoPath: string,
+  worktree: Pick<WorktreeInfo, "branch" | "path">,
+) {
+  const target = workspaceSessionTarget(repoPath, worktree);
+  const session = findWorkspaceSession(sessions, target);
+  const name = session?.name ?? workspaceSessionName(target);
+  return { target, session, name };
+}
 
 export function workspacePaneMap(
   repos: readonly RepoInfo[],

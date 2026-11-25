@@ -4,13 +4,14 @@ import { toWctError } from "../errors";
 import {
   type WorkspaceIdentityKey,
   workspaceIdentityKey,
+  worktreeIdentityKey,
 } from "../services/identities";
 import type {
   WorkspaceOperation,
   WorkspacePhase,
   WorkspaceReporter,
 } from "../services/workspace-service";
-import type { RepoInfo } from "./hooks/useRegistry";
+import type { RepoInfo, WorktreeInfo } from "./hooks/useRegistry";
 import type { TuiLifetime } from "./lifetime";
 import { toSingleLine, truncateBranch } from "./utils/truncate";
 
@@ -18,23 +19,47 @@ export { workspaceIdentityKey } from "../services/identities";
 
 export type LifecyclePhase = WorkspacePhase | { _tag: "Validating" };
 
-export interface LifecycleEntry {
-  operation: WorkspaceOperation;
+export interface LifecycleTarget {
   repoPath: string;
+  branch: string;
+  /** An open can start before the checkout path is known. */
+  worktreePath?: string;
+}
+
+export interface LifecycleEntry extends LifecycleTarget {
+  operation: WorkspaceOperation;
   /** Display name only — not part of the Workspace Identity. */
   project: string;
-  branch: string;
   phase: LifecyclePhase;
 }
 
 export type LifecycleState = ReadonlyMap<WorkspaceIdentityKey, LifecycleEntry>;
 
+export function worktreeLifecycleTarget(
+  repoPath: string,
+  worktree: Pick<WorktreeInfo, "branch" | "path">,
+): LifecycleTarget {
+  return { repoPath, branch: worktree.branch, worktreePath: worktree.path };
+}
+
+export function lifecycleIdentityKey({
+  repoPath,
+  branch,
+  worktreePath,
+}: LifecycleTarget): WorkspaceIdentityKey {
+  return worktreePath === undefined
+    ? workspaceIdentityKey(repoPath, branch)
+    : worktreeIdentityKey(repoPath, worktreePath);
+}
+
 export function lifecycleEntryFor(
   lifecycle: LifecycleState,
-  mainRepoPath: string,
-  branch: string,
+  target: LifecycleTarget,
 ): LifecycleEntry | undefined {
-  return lifecycle.get(workspaceIdentityKey(mainRepoPath, branch));
+  return (
+    lifecycle.get(lifecycleIdentityKey(target)) ??
+    lifecycle.get(workspaceIdentityKey(target.repoPath, target.branch))
+  );
 }
 
 /**
@@ -44,7 +69,7 @@ export function lifecycleEntryFor(
 export interface LifecycleClaims {
   lifetime?: TuiLifetime;
   setWaitCancellation?: (entry: LifecycleEntry, cancel: () => void) => void;
-  cancelWait?: (mainRepoPath: string, branch: string) => boolean;
+  cancelWait?: (target: LifecycleTarget) => boolean;
   cancelAllWaits?: () => void;
   claim: (entry: LifecycleEntry) => boolean;
   record: (entry: LifecycleEntry) => void;
@@ -52,7 +77,7 @@ export interface LifecycleClaims {
    * Require the original entry object so late teardown cannot unlock a successor.
    */
   release: (entry: LifecycleEntry) => void;
-  active: (mainRepoPath: string, branch: string) => LifecycleEntry | undefined;
+  active: (target: LifecycleTarget) => LifecycleEntry | undefined;
 }
 
 export function createLifecycleClaims(lifetime?: TuiLifetime): LifecycleClaims {
@@ -64,8 +89,8 @@ export function createLifecycleClaims(lifetime?: TuiLifetime): LifecycleClaims {
     { owner: LifecycleEntry; current: LifecycleEntry }
   >();
   const cancellations = new Map<WorkspaceIdentityKey, () => void>();
-  const cancelWait = (repo: string, branch: string) => {
-    const key = workspaceIdentityKey(repo, branch);
+  const cancelWait = (target: LifecycleTarget): boolean => {
+    const key = lifecycleIdentityKey(target);
     if (held.get(key)?.current.phase._tag !== "Waiting") return false;
     cancellations.get(key)?.();
     return true;
@@ -80,10 +105,7 @@ export function createLifecycleClaims(lifetime?: TuiLifetime): LifecycleClaims {
   return {
     lifetime,
     setWaitCancellation: (entry, cancel) => {
-      cancellations.set(
-        workspaceIdentityKey(entry.repoPath, entry.branch),
-        cancel,
-      );
+      cancellations.set(lifecycleIdentityKey(entry), cancel);
       if (lifetime?.closing) cancel();
     },
     cancelWait,
@@ -93,34 +115,45 @@ export function createLifecycleClaims(lifetime?: TuiLifetime): LifecycleClaims {
       for (const cancel of cancellations.values()) cancel();
     },
     claim: (entry) => {
-      const key = workspaceIdentityKey(entry.repoPath, entry.branch);
-      if (held.has(key)) return false;
+      const key = lifecycleIdentityKey(entry);
+      if (
+        held.has(key) ||
+        held.has(workspaceIdentityKey(entry.repoPath, entry.branch))
+      )
+        return false;
+      if (
+        entry.worktreePath === undefined &&
+        [...held.values()].some(
+          ({ current }) =>
+            current.repoPath === entry.repoPath &&
+            current.branch === entry.branch,
+        )
+      )
+        return false;
       held.set(key, { owner: entry, current: entry });
       return true;
     },
     record: (entry) => {
-      const key = workspaceIdentityKey(entry.repoPath, entry.branch);
+      const key = lifecycleIdentityKey(entry);
       const holder = held.get(key);
       if (!holder) return;
       held.set(key, { owner: holder.owner, current: entry });
     },
     release: (entry) => {
-      const key = workspaceIdentityKey(entry.repoPath, entry.branch);
+      const key = lifecycleIdentityKey(entry);
       if (held.get(key)?.owner !== entry) return;
       held.delete(key);
       cancellations.delete(key);
     },
-    active: (mainRepoPath, branch) =>
-      held.get(workspaceIdentityKey(mainRepoPath, branch))?.current,
+    active: (target) => held.get(lifecycleIdentityKey(target))?.current,
   };
 }
 
 export function isLifecycleActive(
   lifecycle: LifecycleState,
-  mainRepoPath: string,
-  branch: string,
+  target: LifecycleTarget,
 ): boolean {
-  return lifecycle.has(workspaceIdentityKey(mainRepoPath, branch));
+  return lifecycleEntryFor(lifecycle, target) !== undefined;
 }
 
 export function lifecycleBusyMessage(
@@ -133,8 +166,7 @@ export function lifecycleBusyMessage(
 
 export interface RejectIfLifecycleActiveOptions {
   lifecycle: LifecycleState;
-  mainRepoPath: string;
-  branch: string;
+  target: LifecycleTarget;
   showActionError: (message: string) => void;
 }
 
@@ -145,25 +177,26 @@ export interface RejectIfLifecycleActiveOptions {
  */
 export function rejectIfLifecycleActive({
   lifecycle,
-  mainRepoPath,
-  branch,
+  target,
   showActionError,
 }: RejectIfLifecycleActiveOptions): boolean {
-  const entry = lifecycleEntryFor(lifecycle, mainRepoPath, branch);
+  const entry = lifecycleEntryFor(lifecycle, target);
   if (!entry) return false;
-  showActionError(lifecycleBusyMessage(branch, entry.phase));
+  showActionError(lifecycleBusyMessage(target.branch, entry.phase));
   return true;
 }
 
 export function worktreeWaitCancellationTarget(
   lifecycle: LifecycleState,
   repo: { repoPath: string; worktrees: readonly { branch: string }[] },
-  selectedBranch?: string,
+  worktree?: Pick<WorktreeInfo, "branch" | "path">,
 ): LifecycleEntry | undefined {
   const selected =
-    selectedBranch === undefined
-      ? undefined
-      : lifecycleEntryFor(lifecycle, repo.repoPath, selectedBranch);
+    worktree &&
+    lifecycleEntryFor(
+      lifecycle,
+      worktreeLifecycleTarget(repo.repoPath, worktree),
+    );
   if (selected?.phase._tag === "Waiting") return selected;
   return [...lifecycle.values()].find(
     (entry) =>
@@ -249,14 +282,11 @@ export function beginLifecycle(
   options: BeginLifecycleOptions,
 ): LifecycleController | null {
   const { claims, setLifecycle, entry } = options;
-  const key = workspaceIdentityKey(entry.repoPath, entry.branch);
+  const key = lifecycleIdentityKey(entry);
 
   if (!claims.claim(entry)) {
     options.showActionError(
-      lifecycleBusyMessage(
-        entry.branch,
-        claims.active(entry.repoPath, entry.branch)?.phase,
-      ),
+      lifecycleBusyMessage(entry.branch, claims.active(entry)?.phase),
     );
     return null;
   }
@@ -279,7 +309,7 @@ export function beginLifecycle(
     if (ended) return;
     // The ledger is the synchronous source of truth for ownership, so a late
     // reporter event after teardown is a no-op here.
-    const current = claims.active(entry.repoPath, entry.branch);
+    const current = claims.active(entry);
     if (!current) return;
     claims.record({ ...current, phase });
     setLifecycle((previous) => {

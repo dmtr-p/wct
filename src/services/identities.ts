@@ -19,6 +19,14 @@ export function workspaceIdentityKey(
   return WorkspaceIdentityKey(`${mainRepoPath}\0${branch}`);
 }
 
+export function worktreeIdentityKey(
+  mainRepoPath: string,
+  worktreePath: string,
+): WorkspaceIdentityKey {
+  // Absolute repository paths cannot start with this prefix.
+  return workspaceIdentityKey(`worktree:${mainRepoPath}`, worktreePath);
+}
+
 export function prIdentity(pr: {
   baseRepository: string;
   number: number;

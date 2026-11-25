@@ -7,7 +7,16 @@ import {
 } from "../../src/services/identities";
 import { TreeView } from "../../src/tui/components/TreeView";
 import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
-import { buildTreeItems, buildTreeRows } from "../../src/tui/tree-helpers";
+import {
+  lifecycleIdentityKey,
+  type LifecycleState,
+} from "../../src/tui/lifecycle";
+import {
+  buildTreeItems,
+  buildTreeRows,
+  detachedPathsWithSharedNames,
+} from "../../src/tui/tree-helpers";
+import { renderWithInput } from "./keypress-harness";
 
 type TestStdout = NodeJS.WriteStream & { columns: number; rows: number };
 type TestStdin = NodeJS.ReadStream & {
@@ -62,6 +71,7 @@ describe("TreeView maxWidth wiring", () => {
     const instance = render(
       React.createElement(TreeView, {
         repos,
+        detachedPaths: new Set<string>(),
         sessions: [],
         selectedIndex: 0,
         items,
@@ -122,6 +132,7 @@ describe("TreeView windowing", () => {
     const instance = render(
       React.createElement(TreeView, {
         repos,
+        detachedPaths: new Set<string>(),
         sessions: [],
         selectedIndex: 0,
         items,
@@ -160,5 +171,124 @@ describe("TreeView windowing", () => {
     expect(output).not.toContain("project-4");
     expect(output).not.toContain("project-5");
     unmount();
+  });
+
+  test("removes detached worktree rows as they scroll out of view", async () => {
+    const detached = "(detached)";
+    const repos: RepoInfo[] = [
+      {
+        id: RegistrationId("repo-1"),
+        repoPath: "/tmp/repo",
+        project: "project",
+        profileNames: [],
+        worktrees: [
+          detached,
+          detached,
+          detached,
+          detached,
+          "feature",
+          "main",
+        ].map((branch, index) => ({
+          branch,
+          path:
+            index < 2
+              ? `/tmp/repo/parent-${index}/scratch`
+              : `/tmp/repo/worktree-${index}`,
+          isMainWorktree: false,
+          changedFiles: 0,
+          sync: null,
+        })),
+      },
+    ];
+    const expandedWorkspaceKeys = new Set<WorkspaceIdentityKey>();
+    const prData = new Map();
+    const panes = new Map();
+    const items = buildTreeItems({
+      repos,
+      expandedWorkspaceKeys,
+      prData,
+      panes,
+      jumpToPane: () => undefined,
+    });
+    const rows = buildTreeRows({
+      items,
+      repos,
+      expandedWorkspaceKeys,
+      maxWidth: 80,
+    });
+    const tree = (
+      scrollOffset: number,
+      visibleRowCount = 3,
+      treeRows = rows,
+    ) => (
+      <TreeView
+        repos={repos}
+        detachedPaths={detachedPathsWithSharedNames(repos)}
+        sessions={[]}
+        selectedIndex={0}
+        items={items}
+        rows={treeRows}
+        prData={prData}
+        panes={panes}
+        maxWidth={80}
+        viewportRows={visibleRowCount}
+        scrollOffset={scrollOffset}
+      />
+    );
+
+    const view = await renderWithInput(tree(1));
+    try {
+      expect(view.lastFrame()).toContain(
+        "/tmp/repo/parent-0/scratch (detached)",
+      );
+      expect(view.lastFrame()).toContain(
+        "/tmp/repo/parent-1/scratch (detached)",
+      );
+      expect(view.lastFrame()).toContain("worktree-2 (detached)");
+      expect(view.lastFrame().match(/\(detached\)/g)).toHaveLength(3);
+      await view.rerender(tree(4));
+      expect(view.lastFrame()).toContain("feature");
+      expect(view.lastFrame().match(/worktree-\d+ \(detached\)/g)).toEqual([
+        "worktree-3 (detached)",
+      ]);
+      await view.rerender(tree(1));
+      expect(view.lastFrame()).not.toContain("feature");
+      expect(view.lastFrame().match(/\(detached\)/g)).toHaveLength(3);
+
+      const lifecycle: LifecycleState = new Map([
+        [
+          lifecycleIdentityKey({
+            repoPath: "/tmp/repo",
+            branch: detached,
+            worktreePath: "/tmp/repo/worktree-3",
+          }),
+          {
+            operation: "down",
+            repoPath: "/tmp/repo",
+            project: "project",
+            branch: detached,
+            worktreePath: "/tmp/repo/worktree-3",
+            phase: { _tag: "RunningDown", name: "Stop containers" },
+          },
+        ],
+      ]);
+      const progressRows = buildTreeRows({
+        items,
+        repos,
+        expandedWorkspaceKeys,
+        lifecycle,
+        maxWidth: 80,
+      });
+      await view.rerender(tree(1, 3, progressRows));
+      expect(view.lastFrame()).not.toContain("Down: Stop containers");
+      await view.rerender(tree(4, 4, progressRows));
+      const frame = view.lastFrame();
+      expect(frame).toMatch(
+        /worktree-3 \(detached\)\s+└ Down: Stop containers/,
+      );
+      expect(frame.match(/Down: Stop containers/g)).toHaveLength(1);
+    } finally {
+      view.unmount();
+    }
   });
 });

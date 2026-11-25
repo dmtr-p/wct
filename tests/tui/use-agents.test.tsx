@@ -16,7 +16,7 @@ import {
 import { RegistrationId } from "../../src/services/identities";
 import { TmuxService } from "../../src/services/tmux";
 import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
-import { legacySession, noopTmuxService } from "../helpers/services";
+import { noopTmuxService, verifiedSession } from "../helpers/services";
 
 const runPromise = vi.hoisted(() => vi.fn());
 vi.mock("../../src/tui/runtime", () => ({ tuiRuntime: { runPromise } }));
@@ -82,7 +82,7 @@ async function renderHook() {
       repos,
       repos.flatMap((repo) =>
         repo.worktrees.map((tree) =>
-          legacySession({
+          verifiedSession({
             mainRepoPath: repo.repoPath,
             worktreePath: tree.path,
             branch: tree.branch,
@@ -172,7 +172,7 @@ describe("scoped agent polling", () => {
             Effect.provideService(TmuxService, {
               ...noopTmuxService,
               listSessions: Effect.succeed([
-                legacySession({
+                verifiedSession({
                   mainRepoPath: repo.repoPath,
                   worktreePath: "/work/workspace",
                   branch: "feature",
@@ -489,7 +489,7 @@ test.each([
   if (!observation) throw new Error("missing observation");
   snapshot.observations.set("%1", { ...observation, reason });
   runPromise.mockResolvedValueOnce([
-    legacySession({
+    verifiedSession({
       mainRepoPath: repo.repoPath,
       worktreePath: "/work/workspace",
       branch: "feature",
@@ -498,7 +498,7 @@ test.each([
   runPromise.mockResolvedValueOnce(snapshot);
   expect(await verifyAgentGeneration([repo], "%1", "g")).toBe(ok);
   runPromise.mockResolvedValueOnce([
-    legacySession({
+    verifiedSession({
       mainRepoPath: repo.repoPath,
       worktreePath: "/work/workspace",
       branch: "feature",

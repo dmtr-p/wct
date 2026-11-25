@@ -99,7 +99,7 @@ export function closeCommand(
         workspaceSessionTarget(mainRepoPath, worktree),
       );
       const session = yield* TmuxService.use((service) =>
-        service.resolveSession(target, undefined, { readOnly: true }),
+        service.resolveSession(target),
       );
       const sessionName = session?.name ?? workspaceSessionName(target);
 

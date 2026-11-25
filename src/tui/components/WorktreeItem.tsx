@@ -1,4 +1,5 @@
 import { Box, Text } from "ink";
+import { worktreeLabel } from "../tree-helpers";
 import { displayWidth } from "../utils/display-width";
 import { truncateBranch } from "../utils/truncate";
 import {
@@ -10,6 +11,8 @@ import {
 interface Props {
   agentSummary?: string;
   branch: string;
+  worktreePath?: string;
+  showWorktreePath?: boolean;
   hasSession: boolean;
   isAttached: boolean;
   isSelected: boolean;
@@ -26,6 +29,8 @@ function branchBudget(maxWidth: number, overhead: number): number {
 
 export function WorktreeItem({
   branch,
+  worktreePath,
+  showWorktreePath,
   hasSession,
   isAttached,
   isSelected,
@@ -49,8 +54,8 @@ export function WorktreeItem({
       )
     : "";
 
-  const displayBranch = truncateBranch(
-    branch,
+  const displayLabel = truncateBranch(
+    worktreeLabel(branch, worktreePath, showWorktreePath),
     branchBudget(
       maxWidth,
       prefix.length +
@@ -61,7 +66,7 @@ export function WorktreeItem({
         displayWidth(summary),
     ),
   );
-  const content = `${prefix}${expandIcon}${indicator} ${displayBranch}${attached}${summary}`;
+  const content = `${prefix}${expandIcon}${indicator} ${displayLabel}${attached}${summary}`;
 
   return (
     <Box>
@@ -73,7 +78,7 @@ export function WorktreeItem({
         {prefix}
         {expandIcon ? <Text dimColor={!active}>{expandIcon}</Text> : null}
         <Text color={isSelected ? undefined : indicatorColor}>{indicator}</Text>
-        <Text bold={active}> {displayBranch}</Text>
+        <Text bold={active}> {displayLabel}</Text>
         <Text dimColor={!active} bold={isHovered}>
           {attached}
         </Text>

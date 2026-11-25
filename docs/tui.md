@@ -23,12 +23,21 @@ Pane rows support jumping to a pane, toggling its zoom, and killing it with
 confirmation.
 
 Open validation expands discovered Workspaces, including after a later phase
-fails. Active lifecycles temporarily force expansion without changing the user's
-stored preference. Renaming a Project Display Name leaves expansion and action
-targets intact because they use Workspace Identity Keys.
+fails. Existing worktree actions show progress under the checkout path they
+target, including when several worktrees have detached HEADs. Active lifecycles
+temporarily force expansion without changing the user's stored preference.
+Pending opens show progress for the requested branch until its checkout appears.
+Each project shows the main checkout first, then sorts existing and pending
+checkouts together by branch, using the checkout path to break ties. Numeric
+parts sort in numeric order, so `feature/2` comes before `feature/10`.
+Each detached checkout has its own expansion preference.
+The Worktrees and Agents views label detached checkouts by folder name and
+show the full path when two detached checkouts in a project share a folder
+name. Worktrees search also matches detached checkout paths. Stop, Close, and
+Force Close confirmations show the full path for detached checkouts.
 
 Workspace rows show agent counts, including for collapsed Workspaces and
-detached sessions. Counts use Workspace Identity and appear in blocked,
+detached sessions. Counts belong to the checkout and appear in blocked,
 working, idle, unknown order; retained counts explicitly say stale. Each
 linked pane counts once per Workspace. Rows use width-aware truncation to
 remain on one terminal line.
@@ -63,7 +72,7 @@ occurrence.
 Long confirmation questions are truncated with an ellipsis to keep the action
 controls visible within the agent viewport.
 
-The confirmation names the branch and pane title, keeps its target fixed
+The confirmation names the checkout and pane title, keeps its target fixed
 across refreshes, and closes if that foreground agent exits or is replaced
 before submission. A pending kill keeps the confirmation until it settles;
 failed kills can be retried.

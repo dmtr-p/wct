@@ -166,43 +166,36 @@ optional in the warning and command result. JSON callers can inspect
 ## Tmux sessions
 
 New sessions use `<sanitized-checkout-basename>-<identity-hash>`. The suffix is
-the first ten lowercase hexadecimal characters of SHA-256 over the Workspace
-Identity Key: canonical Main Repository path, NUL, and the exact branch name.
+the first ten lowercase hexadecimal characters of SHA-256 over the worktree
+identity key, which contains the canonical Main Repository and checkout paths.
 Canonical paths resolve symlinks, including existing ancestors of deleted
-checkouts. Session names remain readable and distinguish repositories or
-branches whose readable prefixes collide.
+checkouts. The name and identity remain stable across branch switches and
+distinguish checkouts that share a basename or use the same branch at different
+times.
 
 The session-scoped `WCT_WORKSPACE_ID` environment entry stores the full identity
 in Base64. A name or hash alone never establishes ownership. Open, Start,
 Stop, Close, switching, and CLI/TUI discovery share ownership resolution.
 Pane and agent discovery attributes only verified sessions to Workspaces.
-Recorded repository and checkout paths identify an existing session across
-branch switches, including detached HEAD. Its full identity must agree with its
-recorded branch; the session name and environment retain their creation values.
-Without complete checkout metadata, recorded fields must agree with the target
-even when the full identity matches. Failed ownership inspection blocks
-lifecycle actions; observation can show the session without attributing it to
-a Workspace.
+Any recorded repository or checkout path must agree with the path-based
+identity. `WCT_BRANCH` records the branch at creation. Failed ownership
+inspection blocks lifecycle actions; observation can show the session without
+attributing it to a Workspace.
 
-Basename-only sessions can be reused in place when their session-scoped
-`WCT_MAIN_DIR`, `WCT_BRANCH`, and `WCT_WORKTREE_DIR` match the canonical target.
-Resolution tags these verified legacy sessions with the full identity. A pane's
-working directory or inherited global environment is insufficient evidence.
-Missing or conflicting ownership and multiple owned sessions produce a conflict
-diagnostic. Inspect the sessions and stop or rename conflicting sessions manually
+WCT treats branch-keyed and untagged sessions as unmanaged. A session occupying
+the generated name without valid ownership, contradictory path metadata on a
+matching identity, or multiple sessions claiming the same identity produce a
+conflict. Inspect the sessions and stop or rename conflicting sessions manually
 before retrying. Stop and Close stop before down scripts or worktree removal on
-an ownership conflict. A legacy session verified as belonging to another
-repository or checkout does not interfere. An ambiguous legacy name can coexist
-with an unambiguous, verified session with the new name.
+an ownership conflict.
 
 Session mutations use the verified tmux session ID. Construction rollback only
 targets the ID returned by successful creation. A failed acquisition never
 authorizes cleanup of an existing session. Shutdown carries the resolved
 Workspace identity and session ID/server generation to its detached worker and
 revalidates them before stopping the session. A replacement requires retrying
-the operation. After a branch switch or when HEAD is detached, shutdown identifies
-the session through its canonical repository and checkout paths and verifies its
-recorded branch identity.
+the operation. Shutdown uses the same checkout ownership rules across branch
+switches and detached HEAD.
 
 ## Shutdown
 
@@ -226,8 +219,8 @@ Shutdown reads the main repository's current configuration and automatically
 selects the first profile matching the current branch. Use
 `wct down --profile <name>` or `wct close <branch> --profile <name>` (`-P`) to
 override it. The TUI uses automatic matching. The profile selected at startup
-is not remembered. Detached HEAD uses the base configuration unless a profile
-is specified, with an empty `WCT_BRANCH`.
+is not remembered. Start and shutdown in detached HEAD use the base
+configuration unless a profile is specified, with an empty `WCT_BRANCH`.
 
 A project or profile `down` list replaces its inherited list; `down: []` disables
 inherited scripts. Scripts run again on separate down/close calls, so make

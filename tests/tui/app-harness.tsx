@@ -52,7 +52,7 @@ vi.mock("../../src/tui/runtime", async () => {
   const { noopTmuxService } = await import("../helpers/services");
   const { LocalObservationService, makeLocalObservationService } =
     await import("../../src/services/local-observation-service");
-  const { findWorkspaceSession, formatSessionName } =
+  const { findWorkspaceSession, formatSessionName, sessionIdentity } =
     await import("../../src/services/session-identity");
   const { basename } = await import("node:path");
   const ownedSessions = () =>
@@ -72,7 +72,7 @@ vi.mock("../../src/tui/runtime", async () => {
             ...session,
             id: `$${index + 1}`,
             server: "test-server",
-            ownership: target,
+            ownership: { ...target, identity: sessionIdentity(target) },
           }
         : session;
     }) ?? null;

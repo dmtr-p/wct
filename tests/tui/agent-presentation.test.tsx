@@ -1,6 +1,9 @@
 import { describe, expect, test, vi } from "vitest";
 import { classifyAgent, reconcileAgent } from "../../src/services/agent-model";
-import { RegistrationId } from "../../src/services/identities";
+import {
+  RegistrationId,
+  worktreeIdentityKey,
+} from "../../src/services/identities";
 import { workspaceSessionName } from "../../src/services/session-identity";
 import { DetailRow } from "../../src/tui/components/DetailRow";
 import { WorktreeItem } from "../../src/tui/components/WorktreeItem";
@@ -38,32 +41,35 @@ const repo: RepoInfo = {
 };
 
 describe("agent presentation", () => {
-  test("Workspace summaries are keyed by identity, including collapsed and detached Workspaces", () => {
+  test("agent summaries distinguish detached checkouts in one repository", () => {
     const worktree = repo.worktrees[0];
     if (!worktree) throw new Error("Missing Workspace fixture");
-    const other = {
+    const detached = {
       ...repo,
-      id: RegistrationId("other"),
-      repoPath: "/other",
-      worktrees: [{ ...worktree, path: "/work/other-session" }],
+      worktrees: [
+        { ...worktree, branch: "(detached)" },
+        { ...worktree, branch: "(detached)", path: "/work/other-session" },
+      ],
     };
-    const summaries = workspaceAgentSummaries([repo, other], {
+    const summaries = workspaceAgentSummaries([detached], {
       observations: new Map([["%1", agent]]),
       memberships: new Map([
         [
           workspaceSessionName({
             mainRepoPath: "/repo",
             worktreePath: "/work/workspace",
-            branch: "feature",
+            branch: "",
           }),
           new Set(["%1"]),
         ],
       ]),
     });
-    expect(summaries.get(workspaceIdentityKey("/repo", "feature"))).toBe(
+    expect(summaries.get(worktreeIdentityKey("/repo", "/work/workspace"))).toBe(
       "1 working",
     );
-    expect(summaries.get(workspaceIdentityKey("/other", "feature"))).toBe("");
+    expect(
+      summaries.get(worktreeIdentityKey("/repo", "/work/other-session")),
+    ).toBe("");
   });
   test("pane labels retain stable IDs/actions and a single visual row", () => {
     const jump = vi.fn();

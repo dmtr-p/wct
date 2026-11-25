@@ -12,7 +12,8 @@ import {
   liveRegistryService,
   type RegistryServiceApi,
 } from "../src/services/registry-service";
-import type { WorkspaceService } from "../src/services/workspace-service";
+import { workspaceSessionName } from "../src/services/session-identity";
+import { WorkspaceService } from "../src/services/workspace-service";
 import {
   liveWorktreeService,
   WorktreeService,
@@ -388,6 +389,73 @@ tmux:
       process.chdir(originalDir);
       await cleanupLinkedWorktreeFixture(fixture, originalDir);
       await rm(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  test("starts a detached checkout with base config or an explicit profile", async () => {
+    const fixture = await createLinkedWorktreeFixture(
+      "wct-up-detached-",
+      "wct-up-detached-wt-",
+    );
+    const { repoDir, worktreeDir } = fixture;
+    const originalDir = process.cwd();
+    const path = join(worktreeDir, "feature-branch");
+    const sessionName = workspaceSessionName({
+      mainRepoPath: repoDir,
+      worktreePath: path,
+      branch: "",
+    });
+    const createSession = vi.fn<typeof noopTmuxService.createSession>(() =>
+      Effect.succeed({ _tag: "Created" as const, sessionName }),
+    );
+
+    try {
+      await $`git switch --detach HEAD`.quiet().cwd(path);
+      await Bun.write(
+        join(repoDir, ".wct.yaml"),
+        `version: 1
+project_name: myapp
+work_dir: .
+tmux:
+  windows:
+    - name: main
+profiles:
+  automatic:
+    match: '*'
+    work_dir: automatic
+  manual:
+    work_dir: manual
+`,
+      );
+      const start = (profile?: string) =>
+        runBunPromise(
+          withTestServices(
+            WorkspaceService.use((service) => service.up({ path, profile })),
+            { tmux: { ...noopTmuxService, createSession } },
+          ),
+        );
+
+      const base = await start();
+      expect(base).toMatchObject({
+        branch: "",
+        sessionName,
+        env: { WCT_BRANCH: "", WCT_WORKTREE_DIR: path },
+        attempts: { tmux: { attempted: true, ok: true } },
+      });
+      expect(base.profileName).toBeUndefined();
+      expect(createSession).toHaveBeenNthCalledWith(
+        1,
+        sessionName,
+        path,
+        expect.anything(),
+        expect.objectContaining({ WCT_BRANCH: "" }),
+      );
+
+      const explicit = await start("manual");
+      expect(explicit.profileName).toBe("manual");
+      expect(explicit.env.WCT_WORK_DIR).toBe(join(path, "manual"));
+    } finally {
+      await cleanupLinkedWorktreeFixture(fixture, originalDir);
     }
   });
 

@@ -31,6 +31,7 @@ import type {
 import {
   createLifecycleClaims,
   type LifecycleEntry,
+  lifecycleIdentityKey,
   type LifecyclePhase,
   lifecyclePhaseLabel,
   type LifecycleState,
@@ -44,7 +45,7 @@ import {
 } from "../../src/tui/tree-helpers";
 import { Mode, type TreeItem } from "../../src/tui/types";
 import { prFacts, prRowMeta } from "../helpers/pr";
-import { legacySession } from "../helpers/session-projections";
+import { verifiedSession } from "../helpers/session-projections";
 
 const workspaceUp = vi.hoisted(() => vi.fn(() => "mock-workspace-effect"));
 const workspaceDown = vi.hoisted(() => vi.fn(() => "mock-workspace-effect"));
@@ -387,7 +388,7 @@ describe("createHandleSpaceSwitch", () => {
           },
         ],
         sessions: [
-          legacySession({
+          verifiedSession({
             mainRepoPath: "/repo",
             worktreePath: "/repo/main",
             branch: "main",
@@ -459,7 +460,7 @@ describe("createHandleSpaceSwitch", () => {
       filteredRepos: repos,
       selectedIndex: 0,
       sessions: [
-        legacySession({
+        verifiedSession({
           mainRepoPath: "/repo",
           worktreePath: "/repo/main",
           branch: "main",
@@ -699,7 +700,15 @@ describe("createExecuteClose", () => {
       false,
     );
 
-    expect(lifecycle.has(workspaceIdentityKey("/repo", "feat"))).toBe(true);
+    expect(
+      lifecycle.has(
+        lifecycleIdentityKey({
+          repoPath: "/repo",
+          branch: "feat",
+          worktreePath: "/tmp/wt",
+        }),
+      ),
+    ).toBe(true);
     await executeClose(
       "target-session",
       "feat",
@@ -719,7 +728,13 @@ describe("createExecuteClose", () => {
 
     expect(workspaceClose).not.toHaveBeenCalled();
     expect(lifecycle.size).toBe(0);
-    expect(deps.lifecycleClaims.active("/repo", "feat")).toBeUndefined();
+    expect(
+      deps.lifecycleClaims.active({
+        repoPath: "/repo",
+        branch: "feat",
+        worktreePath: "/tmp/wt",
+      }),
+    ).toBeUndefined();
   });
 
   test("uses WorkspaceService.close, refreshes, and tears the lifecycle down after success", async () => {
@@ -1039,7 +1054,15 @@ describe("createExecuteDown", () => {
       "proj",
     );
 
-    expect(lifecycle.has(workspaceIdentityKey("/repo", "feat"))).toBe(true);
+    expect(
+      lifecycle.has(
+        lifecycleIdentityKey({
+          repoPath: "/repo",
+          branch: "feat",
+          worktreePath: "/tmp/wt",
+        }),
+      ),
+    ).toBe(true);
     await executeDown("target-session", "feat", "/tmp/wt", "/repo", "proj");
     expect(deps.showActionError).toHaveBeenCalledWith(
       expect.stringContaining("'feat' is busy"),
@@ -1051,7 +1074,13 @@ describe("createExecuteDown", () => {
 
     expect(workspaceDown).not.toHaveBeenCalled();
     expect(lifecycle.size).toBe(0);
-    expect(deps.lifecycleClaims.active("/repo", "feat")).toBeUndefined();
+    expect(
+      deps.lifecycleClaims.active({
+        repoPath: "/repo",
+        branch: "feat",
+        worktreePath: "/tmp/wt",
+      }),
+    ).toBeUndefined();
   });
 
   test("uses WorkspaceService.down and refreshes after kill success", async () => {
@@ -1262,7 +1291,13 @@ describe("createHandleDownSelectedWorktree", () => {
         expect(deps.showActionError).toHaveBeenCalledWith(
           "Cleanup failed; worktree preserved",
         );
-        expect(deps.lifecycleClaims.active("/repo", "feat")).toBeUndefined();
+        expect(
+          deps.lifecycleClaims.active({
+            repoPath: "/repo",
+            branch: "feat",
+            worktreePath: "/repo/feat",
+          }),
+        ).toBeUndefined();
         deps.setMode = vi.fn();
       }
 
@@ -1322,7 +1357,7 @@ describe("createHandleDownSelectedWorktree", () => {
       filteredRepos: repos,
       selectedIndex: 0,
       sessions: [
-        legacySession({
+        verifiedSession({
           mainRepoPath: "/repo",
           worktreePath: "/repo/feat",
           branch: "feat",
@@ -1378,7 +1413,7 @@ describe("createHandleDownSelectedWorktree", () => {
       selectedIndex: 0,
       mode: Mode.Expanded(workspaceKey),
       sessions: [
-        legacySession({
+        verifiedSession({
           mainRepoPath: "/repo",
           worktreePath: "/repo/feat",
           branch: "feat",
@@ -1497,7 +1532,7 @@ describe("a Workspace under an active lifecycle", () => {
       filteredRepos: repoList,
       selectedIndex: 0,
       sessions: [
-        legacySession({
+        verifiedSession({
           mainRepoPath: "/repo",
           worktreePath: "/repo/main",
           branch: "main",
@@ -1524,7 +1559,7 @@ describe("a Workspace under an active lifecycle", () => {
       filteredRepos: repoList,
       selectedIndex: 0,
       sessions: [
-        legacySession({
+        verifiedSession({
           mainRepoPath: "/repo",
           worktreePath: "/repo/main",
           branch: "main",
@@ -1565,7 +1600,13 @@ describe("up and down lifecycle progress", () => {
         return tracker.state;
       },
       entry: (): LifecycleEntry | undefined =>
-        tracker.state.get(workspaceIdentityKey(repoPath, branch)),
+        tracker.state.get(
+          lifecycleIdentityKey({
+            repoPath,
+            branch,
+            worktreePath: "/repo/feat",
+          }),
+        ),
       labels: () =>
         tracker.phases.map((phase) =>
           phase ? lifecyclePhaseLabel(phase) : null,
@@ -1828,7 +1869,7 @@ describe("up and down lifecycle progress", () => {
       filteredRepos: repoList,
       selectedIndex: 0,
       sessions: [
-        legacySession({
+        verifiedSession({
           mainRepoPath: "/repo",
           worktreePath: "/repo/feat",
           branch: "feat",
@@ -1872,7 +1913,13 @@ describe("up and down lifecycle progress", () => {
     });
     const waitForLifecyclePresentationCleanup = vi.fn(() => {
       expect(tracker.state.size).toBe(0);
-      expect(deps.lifecycleClaims.active(repoPath, branch)).toBeUndefined();
+      expect(
+        deps.lifecycleClaims.active({
+          repoPath,
+          branch,
+          worktreePath: "/repo/feat",
+        }),
+      ).toBeUndefined();
       return presentation;
     });
     const deps = makeDeps({
@@ -1909,8 +1956,11 @@ describe("up and down lifecycle progress", () => {
     const started = createStartWorkspace(deps)(target({ autoSwitch: true }));
     await vi.waitFor(() => {
       expect(waitForLifecyclePresentationCleanup).toHaveBeenCalledWith(
-        repoPath,
-        branch,
+        expect.objectContaining({
+          repoPath,
+          branch,
+          worktreePath: "/repo/feat",
+        }),
       );
     });
     expect(deps.discoverClient).not.toHaveBeenCalled();

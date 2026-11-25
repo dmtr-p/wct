@@ -263,9 +263,7 @@ test.skipIf(!tmuxPath)(
         throw error;
       }
       await runBunPromise(tmux.detachAttachment(probe.attachment));
-      const session = await runBunPromise(
-        tmux.resolveSession(target, undefined, { readOnly: true }),
-      );
+      const session = await runBunPromise(tmux.resolveSession(target));
       if (!session?.id || !session.server)
         throw new Error("Missing verified fixture session");
       const sessionId = session.id;
@@ -291,7 +289,7 @@ test.skipIf(!tmuxPath)(
         ),
       );
       const alternateSession = await runBunPromise(
-        tmux.resolveSession(alternate, undefined, { readOnly: true }),
+        tmux.resolveSession(alternate),
       );
       if (!alternateSession?.id || !alternateSession.server)
         throw new Error("Missing alternate session");
@@ -377,7 +375,7 @@ test.skipIf(!tmuxPath)(
             )
               return alternateTarget;
             const current = await runBunPromise(
-              tmux.resolveSession(target, session, { readOnly: true }),
+              tmux.resolveSession(target, session),
             );
             if (
               client.sessionId !== current?.id ||

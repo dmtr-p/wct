@@ -10,7 +10,7 @@ import {
 import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
 import { workspaceIdentityKey } from "../../src/tui/lifecycle";
 import { Mode } from "../../src/tui/types";
-import { legacySession } from "../helpers/session-projections";
+import { verifiedSession } from "../helpers/session-projections";
 
 vi.mock("../../src/tui/runtime", async () => {
   const { Effect } = await vi.importActual<typeof import("effect")>("effect");
@@ -49,7 +49,9 @@ vi.mock("../../src/services/tmux", () => ({
         >,
       ) => unknown,
     ) =>
-      f({ resolveSession: (target) => Effect.succeed(legacySession(target)) }),
+      f({
+        resolveSession: (target) => Effect.succeed(verifiedSession(target)),
+      }),
   },
 }));
 

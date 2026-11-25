@@ -2,7 +2,10 @@ import { chmod } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, expect, vi } from "vitest";
 import { runBunPromise } from "../../src/effect/runtime";
-import { workspaceSessionName } from "../../src/services/session-identity";
+import {
+  sessionIdentity,
+  workspaceSessionName,
+} from "../../src/services/session-identity";
 import {
   type AttachmentLaunch,
   CLIENTS_FORMAT,
@@ -191,6 +194,7 @@ test.skipIf(!tmuxPath)(
             tempDir,
           );
         for (const [key, value] of Object.entries({
+          WCT_WORKSPACE_ID: sessionIdentity(item),
           WCT_MAIN_DIR: tempDir,
           WCT_WORKTREE_DIR: item.worktreePath,
           WCT_BRANCH: item.branch,

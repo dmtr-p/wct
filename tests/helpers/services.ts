@@ -9,7 +9,7 @@ import {
   type WorktreeServiceImplementation as WorktreeServiceApi,
 } from "../../src/services/worktree-service";
 
-export { legacySession } from "./session-projections";
+export { verifiedSession } from "./session-projections";
 
 export const shutdownWorktreeService: WorktreeServiceApi = {
   ...liveWorktreeService,

@@ -36,10 +36,14 @@ describe("getDetailRowKey", () => {
       },
     } as Extract<TreeItem, { type: "detail"; detailKind: "pane" }>;
 
-    expect(getDetailRowKey("repo-1", paneA)).toBe("detail-repo-1-0-pane-%1");
-    expect(getDetailRowKey("repo-1", paneB)).toBe("detail-repo-1-0-pane-%2");
-    expect(getDetailRowKey("repo-1", paneA)).not.toBe(
-      getDetailRowKey("repo-1", paneB),
+    expect(getDetailRowKey("repo-1", "/tmp/worktree", paneA)).toBe(
+      "detail-repo-1-%2Ftmp%2Fworktree-pane-%1",
+    );
+    expect(getDetailRowKey("repo-1", "/tmp/worktree", paneB)).toBe(
+      "detail-repo-1-%2Ftmp%2Fworktree-pane-%2",
+    );
+    expect(getDetailRowKey("repo-1", "/tmp/worktree", paneA)).not.toBe(
+      getDetailRowKey("repo-1", "/tmp/worktree", paneB),
     );
   });
 
@@ -53,6 +57,8 @@ describe("getDetailRowKey", () => {
       meta: prRowMeta(),
     } as Extract<TreeItem, { type: "detail"; detailKind: "pr" }>;
 
-    expect(getDetailRowKey("repo-1", prItem)).toBe("detail-repo-1-2-pr-PR #42");
+    expect(getDetailRowKey("repo-1", "/tmp/worktree", prItem)).toBe(
+      "detail-repo-1-%2Ftmp%2Fworktree-pr-PR #42",
+    );
   });
 });

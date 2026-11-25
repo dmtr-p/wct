@@ -44,6 +44,7 @@ interface SavedPosition {
 
 interface PreviousLayout {
   items: TreeItem[] | null;
+  repos: RepoInfo[] | null;
   selectionId: string | null;
   selectionParentId: string | null;
   row: number | null;
@@ -82,6 +83,7 @@ export function initialTreeNavigationState(): TreeNavigationState {
     scrollOffset: 0,
     previousLayout: {
       items: null,
+      repos: null,
       selectionId: null,
       selectionParentId: null,
       row: null,
@@ -157,6 +159,7 @@ function select(
     scrollOffset,
     previousLayout: {
       items: snapshot.items,
+      repos: snapshot.repos,
       selectionId: identity.id,
       selectionParentId: identity.parentId,
       row,
@@ -281,6 +284,7 @@ export function transitionTreeNavigation(
         previousLayout: {
           ...state.previousLayout,
           items: snapshot.items,
+          repos: snapshot.repos,
           selectionId: selectedIdentity.id,
           selectionParentId: selectedIdentity.parentId,
         },
@@ -309,6 +313,7 @@ function reconcile(
     // identity before using its new index for viewport decisions.
     const recovered = resolveRecoveredSelectionIndex({
       prevTree: state.previousLayout.items ?? snapshot.items,
+      prevRepos: state.previousLayout.repos ?? snapshot.repos,
       treeItems: snapshot.items,
       prevSelectionId: state.previousLayout.selectionId,
       prevSelectionParentId: state.previousLayout.selectionParentId,
@@ -399,6 +404,7 @@ function reconcile(
   const selectedIdentity = selectionIdentity(snapshot, selectedIndex);
   const previousLayout: PreviousLayout = {
     items: snapshot.items,
+    repos: snapshot.repos,
     selectionId: selectedIdentity.id,
     selectionParentId: selectedIdentity.parentId,
     row,
@@ -409,6 +415,7 @@ function reconcile(
     selectedIndex === state.selectedIndex &&
     scrollOffset === state.scrollOffset &&
     state.previousLayout.items === previousLayout.items &&
+    state.previousLayout.repos === previousLayout.repos &&
     state.previousLayout.selectionId === previousLayout.selectionId &&
     state.previousLayout.selectionParentId ===
       previousLayout.selectionParentId &&

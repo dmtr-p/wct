@@ -184,7 +184,6 @@ export interface TmuxService {
   resolveSession: (
     target: WorkspaceSessionTarget,
     expected?: WorkspaceSession | null,
-    options?: { readOnly?: boolean },
   ) => Effect.Effect<TmuxSession | null, WctError>;
   sessionExists: (name: string) => Effect.Effect<boolean, WctError>;
   createSession: (
@@ -400,7 +399,7 @@ function listSessionsImpl({
 function resolveSessionImpl(
   target: WorkspaceSessionTarget,
   expected?: WorkspaceSession | null,
-  options?: { readOnly?: boolean; ownershipEvidence?: boolean },
+  options?: { ownershipEvidence?: boolean },
 ) {
   return Effect.gen(function* () {
     const canonical = yield* canonicalSessionTarget(target);
@@ -424,23 +423,6 @@ function resolveSessionImpl(
         "tmux_error",
         "Workspace tmux session changed after resolution; retry the operation",
       );
-    }
-    if (
-      !options?.readOnly &&
-      session &&
-      session.ownership?.identity === undefined &&
-      session.id
-    ) {
-      yield* execProcess("tmux", [
-        "set-environment",
-        "-t",
-        session.id,
-        "WCT_WORKSPACE_ID",
-        sessionIdentity({
-          ...canonical,
-          branch: session.ownership?.branch ?? canonical.branch,
-        }),
-      ]);
     }
     return session;
   }).pipe(
@@ -855,7 +837,6 @@ export const liveTmuxService: TmuxServiceImplementation = {
       target,
       (value) =>
         resolveSessionImpl(value, undefined, {
-          readOnly: true,
           ownershipEvidence: !!expected,
         }),
       expected,

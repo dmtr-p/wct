@@ -20,6 +20,7 @@ import {
   test,
   vi,
 } from "vitest";
+import { sessionIdentity } from "../src/services/session-identity";
 import type { ShutdownOutcome } from "../src/services/shutdown-runner";
 
 const CLI_ENTRY = fileURLToPath(new URL("../src/index.ts", import.meta.url));
@@ -138,6 +139,7 @@ if (command === "display-message") {
     WCT_MAIN_DIR: root + "/project",
     WCT_WORKTREE_DIR: root + (process.env.WCT_TEST_SESSION === "project" ? "/project" : "/demo-feature"),
     WCT_BRANCH: process.env.WCT_TEST_SESSION === "project" ? "main" : "feature",
+    WCT_WORKSPACE_ID: process.env.WCT_TEST_SESSION_ID,
   };
   console.log(key in values ? key + "=" + values[key] : "-" + key);
 } else if (command === "has-session") {
@@ -150,7 +152,6 @@ if (command === "display-message") {
   await Bun.write(root + "/session", "exists");
   console.log("$1");
 } else if (command === "set-environment" || command === "select-window") {
-  if (process.argv.includes("WCT_WORKSPACE_ID")) await Bun.write(root + "/stamped", "yes");
   process.exit(0);
 } else if (command === "kill-session") {
   if (!process.argv.includes("$1")) process.exit(91);
@@ -248,6 +249,11 @@ if (command === "display-message") {
           TMUX_PANE: insidePane ? "%42" : "",
           WCT_TEST_ROOT: root,
           WCT_TEST_SESSION: session,
+          WCT_TEST_SESSION_ID: sessionIdentity({
+            mainRepoPath: main,
+            worktreePath: session === basename(main) ? main : worktree,
+            branch: session === basename(main) ? "main" : "feature",
+          }),
           ...env,
         },
         detached: true,
@@ -674,13 +680,13 @@ if (command === "display-message") {
       }
     }
   }, 15000);
-  test("declined Close inspection does not stamp a legacy session before custody", async () => {
+  test("declined Close leaves the session running", async () => {
     const child = start("source", ["close", "feature", "--json"], false, main);
     const stdout = new Response(child.stdout).text();
     const stderr = new Response(child.stderr).text();
     expect(await child.exited, await stderr).toBe(0);
     expect(JSON.parse(await stdout).data[0].status).toBe("aborted");
-    expect(await Bun.file(join(root, "stamped")).exists()).toBe(false);
+    expect(await Bun.file(join(root, "session")).exists()).toBe(true);
     expect(await Bun.file(trace).text()).toBe("");
   });
 });

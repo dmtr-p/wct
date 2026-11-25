@@ -10,8 +10,8 @@ import {
   type WorktreeServiceImplementation as WorktreeService,
 } from "../src/services/worktree-service";
 import {
-  legacySession,
   noopTmuxService,
+  verifiedSession,
   withTestServices,
 } from "./helpers/services";
 
@@ -53,7 +53,7 @@ describe("switchCommand", () => {
           tmux: {
             ...noopTmuxService,
             resolveSession: (target: WorkspaceSessionTarget) =>
-              Effect.succeed(legacySession(target)),
+              Effect.succeed(verifiedSession(target)),
             switchSession: (name) =>
               Effect.sync(() => {
                 switchCalls.push(name);
@@ -93,7 +93,7 @@ describe("switchCommand", () => {
           tmux: {
             ...noopTmuxService,
             resolveSession: (target: WorkspaceSessionTarget) =>
-              Effect.succeed(legacySession(target)),
+              Effect.succeed(verifiedSession(target)),
             attachSession: () =>
               Effect.fail(commandError("tmux_error", "attach failed")),
           },

@@ -163,7 +163,7 @@ while the operation still holds custody: a read-only observation timeout does no
 make setup/down completion uncertain. Tmux ownership queries remain sequential
 while a lifecycle lease is present; ordinary observation retains bounded parallelism.
 Preflight
-inspection is read-only, including legacy session resolution; after ownership,
+inspection is read-only, including session resolution; after ownership,
 identity, checkout/registration generation, configuration and confirmed session
 targets are revalidated. Removal-only retries carry immutable target evidence
 rather than rediscovering a possibly replaced checkout as a new authority.

@@ -5,6 +5,10 @@ import { beforeEach, describe, expect, vi } from "vitest";
 import { switchCommand } from "../../src/commands/switch";
 import { runBunPromise } from "../../src/effect/runtime";
 import { commandError, type WctError } from "../../src/errors";
+import {
+  workspaceIdentityKey,
+  worktreeIdentityKey,
+} from "../../src/services/identities";
 import { ProcessExitError } from "../../src/services/process";
 import {
   canonicalSessionTarget,
@@ -60,6 +64,20 @@ const owned = (value = target) => ({
   server: "server",
   ownership: { identity: sessionIdentity(value) },
 });
+const branchKeyedSession = (value = target) => {
+  const key = workspaceIdentityKey(value.mainRepoPath, value.branch);
+  const hash = new Bun.CryptoHasher("sha256")
+    .update(key)
+    .digest("hex")
+    .slice(0, 10);
+  return {
+    name: `api-${hash}`,
+    env: {
+      ...environment(value),
+      WCT_WORKSPACE_ID: Buffer.from(key).toString("base64"),
+    },
+  };
+};
 
 describe("Workspace session identity", () => {
   test("parses only the requested session variable without splitting multiline values", () => {
@@ -75,7 +93,7 @@ describe("Workspace session identity", () => {
     ).toThrow("Malformed");
   });
 
-  test("distinguishes repositories and sanitized branch prefixes deterministically", () => {
+  test("distinguishes checkout paths and keeps the name and identity across branch switches", () => {
     expect(workspaceSessionName(target)).toMatch(/^api-[0-9a-f]{10}$/);
     expect(workspaceSessionName({ ...target })).toBe(
       workspaceSessionName(target),
@@ -83,12 +101,45 @@ describe("Workspace session identity", () => {
     expect(
       workspaceSessionName({ ...target, mainRepoPath: "/repos/b" }),
     ).not.toBe(workspaceSessionName(target));
-    expect(workspaceSessionName({ ...target, branch: "feature-a" })).not.toBe(
-      workspaceSessionName(target),
-    );
+    for (const branch of ["feature-a", "other", ""]) {
+      const switched = { ...target, branch };
+      expect(workspaceSessionName(switched)).toBe(workspaceSessionName(target));
+      expect(sessionIdentity(switched)).toBe(sessionIdentity(target));
+    }
+    expect(
+      workspaceSessionName({ ...target, worktreePath: "/work/b/api" }),
+    ).not.toBe(workspaceSessionName(target));
     expect(Buffer.from(sessionIdentity(target), "base64").toString()).toBe(
-      "/repos/a\0feature/a",
+      worktreeIdentityKey(target.mainRepoPath, target.worktreePath),
     );
+  });
+
+  test("distinguishes detached sessions with the same repository and basename", () => {
+    const first = { ...target, branch: "" };
+    const second = { ...first, worktreePath: "/work/b/api" };
+    const firstSession = {
+      ...owned(first),
+      ownership: { ...first, identity: sessionIdentity(first) },
+    };
+    const secondSession = {
+      ...owned(second),
+      id: "$2",
+      ownership: { ...second, identity: sessionIdentity(second) },
+    };
+
+    expect(firstSession.name).not.toBe(secondSession.name);
+    expect(firstSession.ownership.identity).not.toBe(
+      secondSession.ownership.identity,
+    );
+    expect(selectWorkspaceSession([firstSession], second)).toEqual({
+      type: "absent",
+    });
+    expect(
+      selectWorkspaceSession([firstSession, secondSession], second),
+    ).toEqual({
+      type: "owned",
+      session: secondSession,
+    });
   });
 
   test("canonicalizes symlinks, including deleted checkout descendants", async ({
@@ -161,11 +212,7 @@ describe("Workspace session identity", () => {
     ).toBe("conflict");
   });
 
-  test.each([
-    { mainRepoPath: "/repos/b" },
-    { branch: "other" },
-    { worktreePath: "/work/old/api" },
-  ])(
+  test.each([{ mainRepoPath: "/repos/b" }, { worktreePath: "/work/old/api" }])(
     "rejects a matching identity with contradictory recorded ownership",
     (recorded) => {
       const contradictory = {
@@ -186,7 +233,7 @@ describe("Workspace session identity", () => {
     },
   );
 
-  test.each([{}, { ...target }])(
+  test.each([{}, { ...target }, { branch: "other" }])(
     "accepts matching identity metadata without contradictions",
     (recorded) => {
       const session = {
@@ -199,22 +246,6 @@ describe("Workspace session identity", () => {
       });
     },
   );
-
-  test.each([
-    { mainRepoPath: "/repos/b" },
-    { worktreePath: "/work/b/api" },
-    {
-      mainRepoPath: "/repos/b",
-      worktreePath: "/work/b/api",
-      branch: target.branch,
-      identity: "corrupt",
-    },
-  ])("does not ignore unverified foreign legacy metadata", (ownership) => {
-    expect(
-      selectWorkspaceSession([{ ...owned(), name: "api", ownership }], target)
-        .type,
-    ).toBe("conflict");
-  });
 });
 
 describe("verified tmux session lifecycle", () => {
@@ -427,7 +458,7 @@ describe("verified tmux session lifecycle", () => {
     },
   );
 
-  test("unreadable ownership prevents legacy adoption", async () => {
+  test("unreadable ownership prevents session resolution", async () => {
     sessions.set("$1", { name: "api", env: { ...environment() } });
     const implementation = exec.getMockImplementation();
     if (!implementation) throw new Error("missing tmux fixture");
@@ -544,26 +575,34 @@ describe("verified tmux session lifecycle", () => {
     ).toMatchObject({ id: "$1" });
   });
 
-  test("does not reuse or kill a tagged session from a previous checkout path", async () => {
-    const relocated = { ...target, worktreePath: "/work/new/api" };
+  test("a branch reused at a different checkout has an independent session and shutdown", async () => {
     const original = {
       name: workspaceSessionName(target),
       env: { ...environment(), WCT_WORKSPACE_ID: sessionIdentity(target) },
     };
+    const other = { ...target, worktreePath: "/work/new/api" };
     sessions.set("$1", original);
-    await expect(
-      runBunPromise(liveTmuxService.resolveSession(relocated)),
-    ).rejects.toThrow("ownership");
+    expect(
+      await runBunPromise(
+        liveTmuxService.resolveSession({ ...target, branch: "switched-away" }),
+      ),
+    ).toMatchObject({ id: "$1", name: original.name });
+    expect(
+      await runBunPromise(liveTmuxService.resolveSession(other)),
+    ).toBeNull();
     await expect(
       runBunPromise(
         liveTmuxService.createSession(
-          workspaceSessionName(relocated),
-          relocated.worktreePath,
+          workspaceSessionName(other),
+          other.worktreePath,
           undefined,
-          environment(relocated),
+          environment(other),
         ),
       ),
-    ).rejects.toThrow("ownership");
+    ).resolves.toEqual({
+      _tag: "Created",
+      sessionName: workspaceSessionName(other),
+    });
     const removeWorktree = vi.fn((path: string) =>
       Effect.succeed({ _tag: "Removed" as const, path }),
     );
@@ -571,7 +610,7 @@ describe("verified tmux session lifecycle", () => {
       runBunPromise(
         withTestServices(
           WorkspaceService.use((service) =>
-            service.close({ path: relocated.worktreePath }),
+            service.close({ path: other.worktreePath }),
           ),
           {
             worktree: {
@@ -585,13 +624,10 @@ describe("verified tmux session lifecycle", () => {
           },
         ),
       ),
-    ).rejects.toThrow("ownership");
-    expect(removeWorktree).not.toHaveBeenCalled();
-    expect(killed).toEqual([]);
+    ).resolves.toMatchObject({ status: "removed" });
+    expect(removeWorktree.mock.calls[0]?.[0]).toBe(other.worktreePath);
+    expect(killed).toEqual(["$3"]);
     expect(sessions.get("$1")).toEqual(original);
-    expect(
-      exec.mock.calls.some(([, args = []]) => args[0] === "new-session"),
-    ).toBe(false);
   });
 
   test("creates a tagged session and subsequently resolves its ID", async () => {
@@ -621,30 +657,37 @@ describe("verified tmux session lifecycle", () => {
     ).toBe(true);
   });
 
-  test("adopts a verified legacy session in place, without creating a duplicate", async () => {
-    sessions.set("$1", { name: "api", env: { ...environment() } });
-    const result = await runBunPromise(
-      liveTmuxService.createSession(
-        workspaceSessionName(target),
-        target.worktreePath,
-        undefined,
-        environment(),
-      ),
-    );
-    expect(result).toEqual({ _tag: "AlreadyExists", sessionName: "api" });
-    expect(sessions.get("$1")?.env.WCT_WORKSPACE_ID).toBe(
-      sessionIdentity(target),
-    );
-    expect(
-      exec.mock.calls.some(([, args = []]) => args[0] === "new-session"),
-    ).toBe(false);
-  });
+  test.each([branchKeyedSession(), { name: "api", env: environment() }])(
+    "creates a path-keyed session alongside an unmanaged session named $name",
+    async (unmanaged) => {
+      sessions.set("$1", { ...unmanaged, env: { ...unmanaged.env } });
+      const name = workspaceSessionName(target);
+      expect(
+        await runBunPromise(liveTmuxService.resolveSession(target)),
+      ).toBeNull();
+      expect(
+        await runBunPromise(
+          liveTmuxService.createSession(
+            name,
+            target.worktreePath,
+            undefined,
+            environment(),
+          ),
+        ),
+      ).toEqual({ _tag: "Created", sessionName: name });
+      expect(
+        await runBunPromise(liveTmuxService.resolveSession(target)),
+      ).toMatchObject({ id: "$3", name });
+      expect(sessions.get("$1")).toEqual(unmanaged);
+      expect(killed).toEqual([]);
+    },
+  );
 
   test.each([
     { ...target, mainRepoPath: "/repos/b", worktreePath: "/work/b/api" },
     { ...target, worktreePath: "/work/b/api" },
   ])(
-    "ignores a verified legacy session belonging to another Workspace",
+    "ignores an unmanaged session belonging to another checkout",
     async (foreign) => {
       const foreignEnv = { ...environment(foreign) };
       sessions.set("$1", { name: "api", env: { ...foreignEnv } });
@@ -693,9 +736,9 @@ describe("verified tmux session lifecycle", () => {
   );
 
   test.each([{}, { ...environment(), WCT_WORKSPACE_ID: "corrupt" }])(
-    "leaves ambiguous or foreign legacy sessions untouched",
+    "blocks an unverified session occupying the generated name",
     async (env) => {
-      sessions.set("$1", { name: "api", env });
+      sessions.set("$1", { name: workspaceSessionName(target), env });
       await expect(
         runBunPromise(liveTmuxService.resolveSession(target)),
       ).rejects.toThrow("ownership");
@@ -751,13 +794,14 @@ describe("verified tmux session lifecycle", () => {
   });
 
   test.each(["other", ""])(
-    "reuses the checkout session after switching HEAD to %s",
+    "reuses a renamed path-keyed session after switching HEAD to %s",
     async (branch) => {
-      const name = workspaceSessionName(target);
-      sessions.set("$1", {
-        name,
+      const original = {
+        name: "renamed",
         env: { ...environment(), WCT_WORKSPACE_ID: sessionIdentity(target) },
-      });
+      };
+      const { name } = original;
+      sessions.set("$1", original);
       const switched = { ...target, branch };
       expect(
         await runBunPromise(liveTmuxService.resolveSession(switched)),
@@ -772,6 +816,7 @@ describe("verified tmux session lifecycle", () => {
           ),
         ),
       ).toEqual({ _tag: "AlreadyExists", sessionName: name });
+      expect(sessions.get("$1")).toEqual(original);
       expect(
         exec.mock.calls.some(([, args = []]) => args[0] === "new-session"),
       ).toBe(false);
@@ -779,7 +824,10 @@ describe("verified tmux session lifecycle", () => {
   );
 
   test("CLI switching and Workspace shutdown use the same verified session ID", async () => {
-    sessions.set("$1", { name: "api", env: { ...environment() } });
+    sessions.set("$1", {
+      name: "api",
+      env: { ...environment(), WCT_WORKSPACE_ID: sessionIdentity(target) },
+    });
     const worktree = {
       ...shutdownWorktreeService,
       getMainRepoPath: () => Effect.succeed(target.mainRepoPath),

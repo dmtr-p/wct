@@ -24,6 +24,11 @@ export function toSingleLine(text: string): string {
   return text.replace(/[ \t]*(?:\r\n|[\r\n])[\s]*/g, " ").trim();
 }
 
+export function terminalSingleLine(text: string): string {
+  // eslint-disable-next-line no-control-regex -- C0, DEL, and C1 must be matched
+  return toSingleLine(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, "\uFFFD");
+}
+
 export function truncateWithPrefix(
   prefix: string,
   rest: string,

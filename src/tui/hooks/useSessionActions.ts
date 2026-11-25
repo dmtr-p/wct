@@ -22,9 +22,10 @@ import {
   closeRetentionMessage,
   type LifecycleClaims,
   type LifecycleState,
+  type LifecycleTarget,
   rejectIfLifecycleActive as refuseWhenLifecycleActive,
   runLifecycleOperation,
-  workspaceIdentityKey,
+  worktreeLifecycleTarget,
 } from "../lifecycle";
 import { tuiRuntime } from "../runtime";
 import {
@@ -34,8 +35,12 @@ import {
 import {
   resolveSessionsHandoff,
   resolveStartActionMessage,
+  resolveWorktreeSession,
 } from "../session-utils";
-import { resolveSelectedWorktreeTarget } from "../tree-helpers";
+import {
+  resolveSelectedWorktreeTarget,
+  worktreeExpansionKey,
+} from "../tree-helpers";
 import type { ReturnDestination, ReturnSlot } from "../tree-navigation";
 import { Mode, type TreeItem } from "../types";
 import { formatWorkspaceWarning } from "../workspace-warning";
@@ -78,12 +83,11 @@ export interface SessionActionDeps extends SessionHandoffDeps {
 function rejectIfLifecycleActive(
   deps: SessionActionDeps,
   repoPath: string,
-  branch: string,
+  worktree: WorktreeInfo,
 ): boolean {
   return refuseWhenLifecycleActive({
     lifecycle: deps.lifecycle,
-    mainRepoPath: repoPath,
-    branch,
+    target: worktreeLifecycleTarget(repoPath, worktree),
     showActionError: deps.showActionError,
   });
 }
@@ -139,11 +143,9 @@ export function createSwitchClientAwayFromSessions(deps: SessionActionDeps) {
   };
 }
 
-export interface StartWorkspaceTarget {
+export interface StartWorkspaceTarget extends LifecycleTarget {
   worktreePath: string;
-  repoPath: string;
   project: string;
-  branch: string;
   profile?: string;
   autoSwitch: boolean;
 }
@@ -162,6 +164,7 @@ export function createStartWorkspace(deps: SessionActionDeps) {
         repoPath: target.repoPath,
         project: target.project,
         branch: target.branch,
+        worktreePath: target.worktreePath,
         phase: { _tag: "Preparing" },
       },
       run: (reporter) =>
@@ -180,8 +183,7 @@ export function createStartWorkspace(deps: SessionActionDeps) {
       },
       afterCleanup: (result) =>
         sessionHandoff({
-          repoPath: target.repoPath,
-          branch: target.branch,
+          lifecycleTarget: target,
           sessionName: result.sessionName,
           target: workspaceSessionTarget(target.repoPath, {
             path: target.worktreePath,
@@ -213,26 +215,17 @@ export function createHandleSpaceSwitch(deps: SessionActionDeps) {
     );
     if (!target) return;
     const { repo, worktree: wt } = target;
-    if (rejectIfLifecycleActive(deps, repo.repoPath, wt.branch)) return;
-    const sessionName =
-      findWorkspaceSession(
-        deps.sessions,
-        workspaceSessionTarget(repo.repoPath, wt),
-      )?.name ??
-      workspaceSessionName(workspaceSessionTarget(repo.repoPath, wt));
-    const hasSession = !!findWorkspaceSession(
-      deps.sessions,
-      workspaceSessionTarget(repo.repoPath, wt),
-    );
-    if (hasSession) {
+    if (rejectIfLifecycleActive(deps, repo.repoPath, wt)) return;
+    const {
+      name: sessionName,
+      session,
+      target: sessionTarget,
+    } = resolveWorktreeSession(deps.sessions, repo.repoPath, wt);
+    if (session) {
       deps.clearActionError();
       const run = () =>
         deps
-          .switchSession(
-            sessionName,
-            undefined,
-            workspaceSessionTarget(repo.repoPath, wt),
-          )
+          .switchSession(sessionName, undefined, sessionTarget)
           .then((switched) => {
             if (switched === false) {
               deps.showActionError(
@@ -285,6 +278,7 @@ export function createExecuteDown(deps: SessionActionDeps) {
         repoPath,
         project,
         branch,
+        worktreePath,
         phase: { _tag: "Preparing" },
       },
       run: async (reporter) => {
@@ -331,15 +325,18 @@ export function createHandleCloseSelectedWorktree(deps: SessionActionDeps) {
 
 export function createHandleCloseWorktree(deps: SessionActionDeps) {
   return (repo: RepoInfo, wt: WorktreeInfo, agentItemId?: string) => {
-    if (rejectIfLifecycleActive(deps, repo.repoPath, wt.branch)) return;
+    if (rejectIfLifecycleActive(deps, repo.repoPath, wt)) return;
 
-    const sessionName =
-      findWorkspaceSession(
-        deps.sessions,
-        workspaceSessionTarget(repo.repoPath, wt),
-      )?.name ??
-      workspaceSessionName(workspaceSessionTarget(repo.repoPath, wt));
-    const workspaceKey = workspaceIdentityKey(repo.repoPath, wt.branch);
+    const {
+      name: sessionName,
+      session,
+      target: sessionTarget,
+    } = resolveWorktreeSession(deps.sessions, repo.repoPath, wt);
+    const workspaceKey = worktreeExpansionKey(
+      repo.repoPath,
+      wt.branch,
+      wt.path,
+    );
     if (!agentItemId) deps.captureTreeReturnPosition("close");
     deps.confirmCloseReturnModeRef.current = agentItemId
       ? deps.mode
@@ -359,11 +356,8 @@ export function createHandleCloseWorktree(deps: SessionActionDeps) {
     try {
       if (mode.type === "ConfirmClose")
         mode.confirmation = captureWorkspaceConfirmation(
-          workspaceSessionTarget(repo.repoPath, wt),
-          findWorkspaceSession(
-            deps.sessions,
-            workspaceSessionTarget(repo.repoPath, wt),
-          ) ?? null,
+          sessionTarget,
+          session ?? null,
         );
       deps.setMode(mode);
     } catch (error) {
@@ -401,6 +395,7 @@ export function createExecuteClose(deps: SessionActionDeps) {
         repoPath,
         project,
         branch,
+        worktreePath,
         phase: { _tag: "Preparing" },
       },
       run: async (reporter) => {
@@ -486,15 +481,18 @@ export function createHandleDownSelectedWorktree(deps: SessionActionDeps) {
     if (!target) return;
     const { repo, worktree: wt } = target;
 
-    if (rejectIfLifecycleActive(deps, repo.repoPath, wt.branch)) return;
+    if (rejectIfLifecycleActive(deps, repo.repoPath, wt)) return;
 
-    const sessionName =
-      findWorkspaceSession(
-        deps.sessions,
-        workspaceSessionTarget(repo.repoPath, wt),
-      )?.name ??
-      workspaceSessionName(workspaceSessionTarget(repo.repoPath, wt));
-    const workspaceKey = workspaceIdentityKey(repo.repoPath, wt.branch);
+    const {
+      name: sessionName,
+      session,
+      target: sessionTarget,
+    } = resolveWorktreeSession(deps.sessions, repo.repoPath, wt);
+    const workspaceKey = worktreeExpansionKey(
+      repo.repoPath,
+      wt.branch,
+      wt.path,
+    );
     deps.captureTreeReturnPosition("down");
     deps.confirmDownReturnModeRef.current =
       deps.mode.type === "Expanded"
@@ -511,11 +509,8 @@ export function createHandleDownSelectedWorktree(deps: SessionActionDeps) {
     try {
       if (mode.type === "ConfirmDown")
         mode.confirmation = captureWorkspaceConfirmation(
-          workspaceSessionTarget(repo.repoPath, wt),
-          findWorkspaceSession(
-            deps.sessions,
-            workspaceSessionTarget(repo.repoPath, wt),
-          ) ?? null,
+          sessionTarget,
+          session ?? null,
         );
       deps.setMode(mode);
     } catch (error) {

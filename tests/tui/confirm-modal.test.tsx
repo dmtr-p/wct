@@ -3,6 +3,7 @@ import {
   ConfirmModal,
   confirmModalRowCount,
   type ConfirmMode,
+  copyFor,
 } from "../../src/tui/components/ConfirmModal";
 import { workspaceIdentityKey } from "../../src/tui/lifecycle";
 import { Mode } from "../../src/tui/types";
@@ -11,6 +12,27 @@ import { renderWithInput, sendKeys } from "./keypress-harness";
 const click = (col: number, row: number) => `\x1b[<0;${col};${row}M`;
 
 describe("ConfirmModal", () => {
+  test("identifies the path in detached checkout confirmations", () => {
+    const target = {
+      branch: "(detached)",
+      worktreePath: "/tmp/other/scratch",
+      repoPath: "/tmp/myapp",
+      project: "myapp",
+      sessionName: "scratch",
+      workspaceKey: workspaceIdentityKey("/tmp/myapp", "(detached)"),
+    };
+    const label = "/tmp/other/scratch (detached)";
+    expect(copyFor({ ...target, type: "ConfirmDown" }).question).toBe(
+      `Stop session for ${label}?`,
+    );
+    expect(
+      copyFor({ ...target, type: "ConfirmClose", changedFiles: 1 }).question,
+    ).toBe(`Close worktree ${label}?`);
+    expect(copyFor({ ...target, type: "ConfirmCloseForce" }).question).toBe(
+      `${label} has uncommitted changes`,
+    );
+  });
+
   test("renders confirmation copy inside the shared modal chrome", async () => {
     const rendered = await renderWithInput(
       <ConfirmModal

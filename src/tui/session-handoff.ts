@@ -2,13 +2,13 @@ import type { WorkspaceSessionTarget } from "../services/session-identity";
 import type { TmuxClient } from "../services/tmux";
 import type { WorkspaceUpResult } from "../services/workspace-service";
 import type { TmuxClientDiscovery, TmuxSwitchResult } from "./hooks/useTmux";
+import type { LifecycleTarget } from "./lifecycle";
 
 export interface SessionHandoffDeps {
   isPresentationActive?: () => boolean;
   /** Resolves after removal of this Workspace's progress row is flushed to stdout. */
   waitForLifecyclePresentationCleanup: (
-    repoPath: string,
-    branch: string,
+    target: LifecycleTarget,
   ) => Promise<void | boolean>;
   discoverClient: () => Promise<TmuxClientDiscovery>;
   switchSession: (
@@ -20,8 +20,7 @@ export interface SessionHandoffDeps {
 }
 
 interface SessionHandoffOptions {
-  repoPath: string;
-  branch: string;
+  lifecycleTarget: LifecycleTarget;
   sessionName: string;
   target?: WorkspaceSessionTarget;
   tmux: WorkspaceUpResult["attempts"]["tmux"];
@@ -33,8 +32,7 @@ interface SessionHandoffOptions {
 // detach the TUI's terminal immediately, so wait for the rendered cleanup too.
 export function createSessionHandoff(deps: SessionHandoffDeps) {
   return async ({
-    repoPath,
-    branch,
+    lifecycleTarget,
     sessionName,
     target,
     tmux,
@@ -44,7 +42,7 @@ export function createSessionHandoff(deps: SessionHandoffDeps) {
     if (!autoSwitch || !tmux.attempted || !tmux.ok) return undefined;
 
     if (
-      (await deps.waitForLifecyclePresentationCleanup(repoPath, branch)) ===
+      (await deps.waitForLifecyclePresentationCleanup(lifecycleTarget)) ===
       false
     )
       return undefined;

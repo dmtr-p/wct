@@ -21,9 +21,9 @@ import type {
 import type { WorktreeServiceImplementation as WorktreeService } from "../src/services/worktree-service";
 import * as prompt from "../src/utils/prompt";
 import {
-  legacySession,
   noopTmuxService,
   shutdownWorktreeService,
+  verifiedSession,
   withTestServices,
 } from "./helpers/services";
 
@@ -95,7 +95,7 @@ function setupMocks(): CloseCommandSpies {
     getCurrentSession: Effect.succeed(null),
     resolveSession: (target: WorkspaceSessionTarget) =>
       Effect.succeed({
-        ...legacySession(target),
+        ...verifiedSession(target),
         id:
           target.branch === "feature-b"
             ? "$2"

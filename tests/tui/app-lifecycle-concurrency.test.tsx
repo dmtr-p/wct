@@ -9,6 +9,7 @@ import {
   createLifecycleClaims,
   type LifecycleController,
   type LifecycleEntry,
+  lifecycleEntryFor,
   type LifecyclePhase,
   lifecyclePhaseLabel,
   type LifecycleState,
@@ -27,6 +28,7 @@ import {
   setTallWorktrees,
   sgrWheel,
   tick,
+  triggerRefresh,
   worktreeFixtures,
 } from "./app-harness";
 
@@ -60,7 +62,7 @@ function entryFor(
 }
 
 describe("lifecycle identity", () => {
-  test("keys lifecycle state by (main repository path, branch) alone", () => {
+  test("keys lifecycles without a checkout path by main repository and branch", () => {
     const tracker = trackLifecycle();
     const claims = createLifecycleClaims();
     const showActionError = vi.fn();
@@ -124,6 +126,51 @@ describe("lifecycle identity", () => {
     expect(begin(entryFor("/repos/two", "alpha", "feature/x"))).toBeNull();
     expect(begin(entryFor("/repos/one", "alpha", "feature/x"))).not.toBeNull();
     expect(begin(entryFor("/repos/one", "alpha", "feature/y"))).toBeNull();
+  });
+
+  test("tracks and cancels each detached checkout's lifecycle independently", () => {
+    const tracker = trackLifecycle();
+    const claims = createLifecycleClaims();
+    const repoPath = "/repos/one";
+    const branch = "(detached)";
+    const begin = (worktreePath: string) =>
+      beginLifecycle({
+        claims,
+        setLifecycle: tracker.setLifecycle,
+        showActionError: vi.fn(),
+        entry: { ...entryFor(repoPath, "alpha", branch, "down"), worktreePath },
+      });
+
+    const first = begin("/worktrees/one");
+    expect(first).not.toBeNull();
+    expect(
+      lifecycleEntryFor(tracker.state, {
+        repoPath,
+        branch,
+        worktreePath: "/worktrees/two",
+      }),
+    ).toBeUndefined();
+    const second = begin("/worktrees/two");
+    expect(second).not.toBeNull();
+    expect(begin("/worktrees/one")).toBeNull();
+
+    const waiting = {
+      _tag: "Waiting",
+      mainRepoPath: repoPath,
+      branch,
+    } as const;
+    first?.setPhase(waiting);
+    second?.setPhase(waiting);
+    expect(
+      claims.cancelWait?.({ repoPath, branch, worktreePath: "/worktrees/two" }),
+    ).toBe(true);
+    expect(first?.reporter.waitSignal?.aborted).toBe(false);
+    expect(second?.reporter.waitSignal?.aborted).toBe(true);
+
+    first?.end();
+    expect(tracker.state.size).toBe(1);
+    second?.end();
+    expect(tracker.state.size).toBe(0);
   });
 
   test("refuses a second operation for one identity before it can overwrite it", async () => {
@@ -219,7 +266,9 @@ describe("lifecycle teardown is scoped to its own operation", () => {
     expect(tracker.phaseOf("/repos/one", "feature/x")).toEqual({
       _tag: "StoppingTmuxSession",
     });
-    expect(claims.active("/repos/one", "feature/x")?.operation).toBe("down");
+    expect(
+      claims.active({ repoPath: "/repos/one", branch: "feature/x" })?.operation,
+    ).toBe("down");
     expect(begin(entryFor("/repos/one", "alpha", "feature/x"))).toBeNull();
   });
 
@@ -257,7 +306,9 @@ describe("lifecycle teardown is scoped to its own operation", () => {
     expect(tracker.phaseOf("/repos/one", "feature/x")).toEqual({
       _tag: "RemovingWorktree",
     });
-    expect(claims.active("/repos/one", "feature/x")?.operation).toBe("close");
+    expect(
+      claims.active({ repoPath: "/repos/one", branch: "feature/x" })?.operation,
+    ).toBe("close");
   });
 
   test("reports a throwing hand-off instead of losing every collected message", async () => {
@@ -459,12 +510,17 @@ describe("TUI lifecycle viewport reveal", () => {
     expect(visibleFeatureIndices(app.lines())).toEqual(afterWheel);
     expect(firstTreeLine(app.lines())).toBe(topAfterWheel);
 
-    // Validation discovers the worktree and the lifecycle UI comes down,
-    // all without undoing the user's scroll.
+    // A refresh can discover the worktree while setup still runs.
     worktreeFixtures.byRepoPath.set(repoPath, [
       ...(worktreeFixtures.byRepoPath.get(repoPath) ?? []),
       makeWorktree(repoPath, "feature/new"),
     ]);
+    await triggerRefresh();
+    await tick(6);
+    expect(firstTreeLine(app.lines())).toBe(topAfterWheel);
+    expect(visibleFeatureIndices(app.lines())).toEqual(afterWheel);
+
+    // Finishing validation removes progress without undoing the user's scroll.
     call.resolve({
       operation: "open",
       worktreePath: join(repoPath, "feature-new"),

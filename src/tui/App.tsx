@@ -60,10 +60,12 @@ import {
   closeRetentionMessage,
   createLifecycleClaims,
   isLifecycleActive,
+  lifecycleIdentityKey,
   workspaceIdentityKey,
+  worktreeLifecycleTarget,
   worktreeWaitCancellationTarget,
 } from "./lifecycle";
-import type { LifecycleState } from "./lifecycle";
+import type { LifecycleState, LifecycleTarget } from "./lifecycle";
 import {
   createTuiLifetime,
   runTuiInvocation,
@@ -74,6 +76,7 @@ import { workspacePaneMap } from "./session-utils";
 import {
   buildTreeItems,
   buildTreeRows,
+  detachedPathsWithSharedNames,
   findOwningWorktreeIndex,
   insertConfirmationRows,
   isWorktreeEffectivelyExpanded,
@@ -83,6 +86,8 @@ import {
   resolveStatusBarProps,
   resolveTreeReturnMode,
   treeItemId,
+  worktreeExpansionKey,
+  worktreeLabel,
 } from "./tree-helpers";
 import type {
   ReturnDestination,
@@ -248,9 +253,9 @@ export function App({
     Map<WorkspaceIdentityKey, Set<() => void>>
   >(new Map());
   const waitForLifecyclePresentationCleanup = useCallback(
-    async (repoPath: string, branch: string): Promise<boolean> => {
+    async (target: LifecycleTarget): Promise<boolean> => {
       if (!presentationMounted.current) return false;
-      const key = workspaceIdentityKey(repoPath, branch);
+      const key = lifecycleIdentityKey(target);
       if (lifecycleRef.current.has(key)) {
         await new Promise<void>((resolve) => {
           const waiters = lifecycleCleanupWaitersRef.current.get(key);
@@ -279,7 +284,7 @@ export function App({
     )
       return;
     // A submitted force retry owns its own outcome; an idle dialog has none.
-    if (lifecycleClaims.active(current.repoPath, current.branch)) return;
+    if (lifecycleClaims.active(current)) return;
     reportedForceClose.current = current;
     lifetime.report(closeRetentionMessage(current.branch));
   }, [lifetime, lifecycleClaims]);
@@ -373,6 +378,10 @@ export function App({
     [confirmationReturnContext, restoreTreeReturnPosition],
   );
 
+  const detachedPaths = useMemo(
+    () => detachedPathsWithSharedNames(repos),
+    [repos],
+  );
   const filteredRepos = useMemo(() => {
     if (!searchQuery) return repos;
     const q = searchQuery.toLowerCase();
@@ -381,7 +390,8 @@ export function App({
         ...repo,
         worktrees: repo.worktrees.filter(
           (wt) =>
-            wt.branch.toLowerCase().includes(q) ||
+            worktreeLabel(wt.branch, wt.path).toLowerCase().includes(q) ||
+            (wt.branch === "(detached)" && wt.path.toLowerCase().includes(q)) ||
             repo.project.toLowerCase().includes(q),
         ),
       }))
@@ -483,14 +493,17 @@ export function App({
     selectedWorktreeData &&
     !isLifecycleActive(
       lifecycle,
-      selectedWorktreeRepo.repoPath,
-      selectedWorktreeData.branch,
+      worktreeLifecycleTarget(
+        selectedWorktreeRepo.repoPath,
+        selectedWorktreeData,
+      ),
     ) &&
     isWorktreeEffectivelyExpanded({
       expandedWorkspaceKeys,
       lifecycle,
       repoPath: selectedWorktreeRepo.repoPath,
       branch: selectedWorktreeData.branch,
+      worktreePath: selectedWorktreeData.path,
     }),
   );
 
@@ -887,8 +900,7 @@ export function App({
           (entry) =>
             entry.repoPath === mode.repoPath && entry.phase._tag === "Waiting",
         );
-        if (waiting)
-          lifecycleClaims.cancelWait?.(waiting.repoPath, waiting.branch);
+        if (waiting) lifecycleClaims.cancelWait?.(waiting);
       }
       return;
     }
@@ -1210,7 +1222,7 @@ export function App({
               ) {
                 selectTreeItem(owner);
                 collapseWorktree(
-                  workspaceIdentityKey(repo.repoPath, wt.branch),
+                  worktreeExpansionKey(repo.repoPath, wt.branch, wt.path),
                 );
               }
             }
@@ -1231,13 +1243,9 @@ export function App({
             ? repo.worktrees[item.worktreeIndex]
             : undefined;
         const target = repo
-          ? worktreeWaitCancellationTarget(lifecycle, repo, wt?.branch)
+          ? worktreeWaitCancellationTarget(lifecycle, repo, wt)
           : undefined;
-        if (
-          target &&
-          lifecycleClaims.cancelWait?.(target.repoPath, target.branch)
-        )
-          return;
+        if (target && lifecycleClaims.cancelWait?.(target)) return;
       }
       if (key.ctrl && input === "c") {
         lifecycleClaims.cancelAllWaits?.();
@@ -1386,10 +1394,9 @@ export function App({
           {agentsView ? (
             <AgentsView
               repos={repos}
+              detachedPaths={detachedPaths}
               lifecycle={lifecycle}
-              onCancelWait={(repoPath, branch) =>
-                lifecycleClaims.cancelWait?.(repoPath, branch)
-              }
+              onCancelWait={lifecycleClaims.cancelWait}
               agents={agents}
               panes={panes}
               maxWidth={termCols}
@@ -1427,7 +1434,7 @@ export function App({
                     item.id,
                     item.paneId,
                     item.observation.generation,
-                    `${toSingleLine(item.branch)}${item.title ? ` · ${item.title}` : ""}`,
+                    `${toSingleLine(worktreeLabel(item.branch, item.worktreePath, detachedPaths.has(item.worktreePath)))}${item.title ? ` · ${item.title}` : ""}`,
                   ),
                 );
               }}
@@ -1446,6 +1453,7 @@ export function App({
           ) : (
             <TreeView
               repos={filteredRepos}
+              detachedPaths={detachedPaths}
               sessions={sessions}
               selectedIndex={selectedIndex}
               items={treeItems}

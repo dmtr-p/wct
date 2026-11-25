@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { LocalObservationService } from "../../services/local-observation-service";
 import type { RepoInfo } from "../../services/local-observation-service";
 import { tuiRuntime } from "../runtime";
+import { compareWorktreeOrder } from "../tree-helpers";
 import { useRefreshGeneration } from "./useRefreshGeneration";
 export type {
   RepoInfo,
@@ -25,8 +26,12 @@ export function useRegistry() {
           opts,
         );
         if (!request.isActive()) return null;
-        if (request.accept()) setRepos(repoInfos);
-        return repoInfos;
+        const sorted = repoInfos.map((repo) => ({
+          ...repo,
+          worktrees: repo.worktrees.toSorted(compareWorktreeOrder),
+        }));
+        if (request.accept()) setRepos(sorted);
+        return sorted;
       } catch {
         // Swallow — previous repos preserved, next poll/watch will retry
         return null;

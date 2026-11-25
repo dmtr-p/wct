@@ -18,6 +18,7 @@ import type {
 } from "../../src/tui/lifecycle";
 import {
   createLifecycleClaims,
+  lifecycleIdentityKey,
   lifecyclePhaseLabel,
   workspaceIdentityKey,
 } from "../../src/tui/lifecycle";
@@ -83,7 +84,13 @@ function trackLifecycle() {
       return tracker.state;
     },
     entry: (): LifecycleEntry | undefined =>
-      tracker.state.get(workspaceIdentityKey(REPO_PATH, BRANCH)),
+      tracker.state.get(
+        lifecycleIdentityKey({
+          repoPath: REPO_PATH,
+          branch: BRANCH,
+          worktreePath: WORKTREE_PATH,
+        }),
+      ),
     labels: () =>
       tracker.phases.map((phase) =>
         phase ? lifecyclePhaseLabel(phase) : null,
@@ -496,6 +503,7 @@ describe("TUI close lifecycle", () => {
           lifecycle,
           repoPath: REPO_PATH,
           branch: BRANCH,
+          worktreePath: WORKTREE_PATH,
         });
       expect(forThisPreference(midFlight)).toBe(true);
       expect(forThisPreference(tracker.state)).toBe(stored.has(WORKTREE_KEY));

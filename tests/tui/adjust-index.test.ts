@@ -108,14 +108,33 @@ describe("treeItemId", () => {
   });
 
   test("returns stable id for worktree items", () => {
-    expect(treeItemId(worktree(0, 0), repos)).toBe("wt:repo-a/main");
-    expect(treeItemId(worktree(0, 1), repos)).toBe("wt:repo-a/feature-x");
-    expect(treeItemId(worktree(1, 0), repos)).toBe("wt:repo-b/main");
+    expect(treeItemId(worktree(0, 0), repos)).toBe(
+      "wt:repo-a/%2Ftmp%2Frepo-a%2Fmain",
+    );
+    expect(treeItemId(worktree(0, 1), repos)).toBe(
+      "wt:repo-a/%2Ftmp%2Frepo-a%2Ffeature-x",
+    );
+    expect(treeItemId(worktree(1, 0), repos)).toBe(
+      "wt:repo-b/%2Ftmp%2Frepo-b%2Fmain",
+    );
+  });
+
+  test("identifies detached worktrees by path across reordering", () => {
+    const before = fakeRepo("repo-a", ["detached-a", "detached-b"]);
+    for (const checkout of before.worktrees) {
+      checkout.branch = "(detached)";
+    }
+    const after = { ...before, worktrees: [...before.worktrees].reverse() };
+    const first = worktree(0, 0);
+    const second = worktree(0, 1);
+
+    expect(treeItemId(first, [before])).not.toBe(treeItemId(second, [before]));
+    expect(treeItemId(second, [before])).toBe(treeItemId(first, [after]));
   });
 
   test("returns stable id for detail items", () => {
     expect(treeItemId(detail(0, 0, "pr"), repos)).toBe(
-      "detail:repo-a/main/pr/owner/repo#42",
+      "detail:repo-a/%2Ftmp%2Frepo-a%2Fmain/pr/owner/repo#42",
     );
   });
 
@@ -129,7 +148,7 @@ describe("treeItemId", () => {
       meta: prRowMeta(),
     } as TreeItem;
     expect(treeItemId(prItem, repos)).toBe(
-      "detail:repo-a/main/pr/owner/repo#42",
+      "detail:repo-a/%2Ftmp%2Frepo-a%2Fmain/pr/owner/repo#42",
     );
   });
 
@@ -164,8 +183,12 @@ describe("treeItemId", () => {
         command: "bash",
       },
     } as TreeItem;
-    expect(treeItemId(paneA, repos)).toBe("detail:repo-a/main/pane/%1");
-    expect(treeItemId(paneB, repos)).toBe("detail:repo-a/main/pane/%2");
+    expect(treeItemId(paneA, repos)).toBe(
+      "detail:repo-a/%2Ftmp%2Frepo-a%2Fmain/pane/%1",
+    );
+    expect(treeItemId(paneB, repos)).toBe(
+      "detail:repo-a/%2Ftmp%2Frepo-a%2Fmain/pane/%2",
+    );
     expect(treeItemId(paneA, repos)).not.toBe(treeItemId(paneB, repos));
   });
 
@@ -201,7 +224,7 @@ describe("identity-based recovery scenarios", () => {
       throw new Error("expected selected worktree item");
     }
     const selectedId = treeItemId(selectedItem, reposBefore);
-    expect(selectedId).toBe("wt:repo-a/feat-2");
+    expect(selectedId).toBe("wt:repo-a/%2Ftmp%2Frepo-a%2Ffeat-2");
 
     const reposAfter: RepoInfo[] = [fakeRepo("repo-a", ["main", "feat-2"])];
     const itemsAfter: TreeItem[] = [
@@ -219,7 +242,7 @@ describe("identity-based recovery scenarios", () => {
   test("selected item gone returns -1 from identity search", () => {
     const reposBefore: RepoInfo[] = [fakeRepo("repo-a", ["main", "feat-1"])];
     const selectedId = treeItemId(worktree(0, 1), reposBefore);
-    expect(selectedId).toBe("wt:repo-a/feat-1");
+    expect(selectedId).toBe("wt:repo-a/%2Ftmp%2Frepo-a%2Ffeat-1");
 
     const reposAfter: RepoInfo[] = [fakeRepo("repo-a", ["main"])];
     const itemsAfter: TreeItem[] = [repo(0), worktree(0, 0)];
@@ -275,7 +298,7 @@ describe("identity-based recovery scenarios", () => {
       throw new Error("expected selected pane item");
     }
     const selectedId = treeItemId(selectedItem, repos);
-    expect(selectedId).toBe("detail:repo-a/main/pane/%2");
+    expect(selectedId).toBe("detail:repo-a/%2Ftmp%2Frepo-a%2Fmain/pane/%2");
 
     const itemsAfter: TreeItem[] = [
       repo(0),
@@ -307,8 +330,9 @@ describe("resolveRecoveredSelectionIndex", () => {
     expect(
       resolveRecoveredSelectionIndex({
         prevTree,
+        prevRepos: repos,
         treeItems: nextTree,
-        prevSelectionId: "wt:repo-a/feat-2",
+        prevSelectionId: "wt:repo-a/%2Ftmp%2Frepo-a%2Ffeat-2",
         selectedIndex: 2,
         repos,
         skipIdentityRecovery: true,
@@ -338,8 +362,9 @@ describe("resolveRecoveredSelectionIndex", () => {
     expect(
       resolveRecoveredSelectionIndex({
         prevTree: beforeDiscovery,
+        prevRepos: repos,
         treeItems: afterDiscovery,
-        prevSelectionId: "wt:repo-b/main",
+        prevSelectionId: "wt:repo-b/%2Ftmp%2Frepo-b%2Fmain",
         selectedIndex: 3,
         repos,
       }),
@@ -365,9 +390,11 @@ describe("resolveRecoveredSelectionIndex", () => {
     expect(
       resolveRecoveredSelectionIndex({
         prevTree: withDetails,
+        prevRepos: repos,
         treeItems: withoutDetails,
-        prevSelectionId: "detail:repo-a/feat-new/pr/owner/repo#42",
-        prevSelectionParentId: "wt:repo-a/feat-new",
+        prevSelectionId:
+          "detail:repo-a/%2Ftmp%2Frepo-a%2Ffeat-new/pr/owner/repo#42",
+        prevSelectionParentId: "wt:repo-a/%2Ftmp%2Frepo-a%2Ffeat-new",
         lifecycle: lifecycleFor("/tmp/repo-a", "feat-new"),
         selectedIndex: 3,
         repos,
@@ -400,9 +427,10 @@ describe("resolveRecoveredSelectionIndex", () => {
     expect(
       resolveRecoveredSelectionIndex({
         prevTree: withDetails,
+        prevRepos: repos,
         treeItems: withoutDetails,
-        prevSelectionId: "detail:repo-a/feat-new/pane/%1",
-        prevSelectionParentId: "wt:repo-a/feat-new",
+        prevSelectionId: "detail:repo-a/%2Ftmp%2Frepo-a%2Ffeat-new/pane/%1",
+        prevSelectionParentId: "wt:repo-a/%2Ftmp%2Frepo-a%2Ffeat-new",
         selectedIndex: 3,
         repos,
       }),
@@ -413,9 +441,10 @@ describe("resolveRecoveredSelectionIndex", () => {
     expect(
       resolveRecoveredSelectionIndex({
         prevTree: withDetails,
+        prevRepos: repos,
         treeItems: withoutDetails,
-        prevSelectionId: "detail:repo-a/feat-new/pane/%1",
-        prevSelectionParentId: "wt:repo-a/feat-new",
+        prevSelectionId: "detail:repo-a/%2Ftmp%2Frepo-a%2Ffeat-new/pane/%1",
+        prevSelectionParentId: "wt:repo-a/%2Ftmp%2Frepo-a%2Ffeat-new",
         lifecycle: lifecycleFor("/tmp/repo-a", "main"),
         selectedIndex: 3,
         repos,

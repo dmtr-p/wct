@@ -99,7 +99,7 @@ framing overhead. Browser rendering counts full retained frames and limits pendi
 callbacks. Saturation closes only that attachment. Tabs share authentication,
 not attachment resources.
 
-Bun 1.4.4 accepts complete PTY writes without exposing pending bytes. Its drain
+Bun 1.4.5 accepts complete PTY writes without exposing pending bytes. Its drain
 callback need not fire for immediately flushed input. The approved conservative
 input budget counts accepted bytes until a real drain event; **256 KiB of typing
 can therefore exhaust a tab's budget even when the PTY is idle**. The disconnect
@@ -195,7 +195,7 @@ client; `smallest` constrains all viewers to the smallest participating grid;
 `largest` uses the largest grid and smaller viewers see a viewport. `ignore-size`
 excludes a client from sizing, so it is used for read-only observers, not interactive
 browser terminals. Pane layouts and current windows retain tmux's shared semantics.
-An isolated Bun 1.4.4/tmux 3.8 probe with 80×24 and 120×40 clients produced 80×23
+An isolated Bun 1.4.5/tmux 3.8 probe with 80×24 and 120×40 clients produced 80×23
 for `smallest` and 120×39 for `largest` and the newly active larger client under
 `latest` (one status row). Ignoring the small client left 120×39; resizing/signalling
 the native client produced 110×34 while the observer remained excluded. These

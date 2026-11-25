@@ -65,7 +65,7 @@ retain their own target and control requirements.
 
 ## Bun input accounting
 
-[Pinned Bun 1.4.4 source](https://github.com/oven-sh/bun/blob/bun-v1.4.4/src/runtime/api/bun/Terminal.rs)
+[Pinned Bun 1.4.5 source](https://github.com/oven-sh/bun/blob/bun-v1.4.5/src/runtime/api/bun/Terminal.rs)
 and installed bun-types establish that Terminal.write accepts all bytes and may
 buffer internally; its result is not a partial-write count. Immediately flushed
 writes need not emit drain, and no public pending-byte getter exists. Time,

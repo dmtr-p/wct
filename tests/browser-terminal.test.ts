@@ -241,6 +241,8 @@ test.skipIf(!tmuxPath)(
     let nativeTerminal: Bun.Terminal | undefined;
     let clock = Date.now();
     const launched: Bun.Subprocess[] = [];
+    const diagnostics: string[] = [];
+    const controlWait = { timeout: policy.drainMs + 500 };
     try {
       const tmux = await runBunPromise(makeTmuxService());
       await runBunPromise(
@@ -321,6 +323,7 @@ test.skipIf(!tmuxPath)(
           TMUX: "",
         },
         now: () => clock,
+        diagnostic: (message) => diagnostics.push(message),
         backend: {
           catalog: async () => [
             {
@@ -587,14 +590,17 @@ test.skipIf(!tmuxPath)(
           }),
         );
       select(one, first, fresh.streamId, first.target, alternateTarget, 0);
-      await vi.waitFor(() =>
-        expect(
-          frames[0]?.some(
-            (f) =>
-              f.kind === "selected" &&
-              f.target.sessionId === alternateSession.id,
-          ),
-        ).toBe(true),
+      await vi.waitFor(
+        () =>
+          expect(
+            frames[0]?.some(
+              (f) =>
+                f.kind === "selected" &&
+                f.target.sessionId === alternateSession.id,
+            ),
+            `First tab switches to the alternate workspace. ${diagnostics.join(" ")}`,
+          ).toBe(true),
+        controlWait,
       );
       let liveClients = await runBunPromise(tmux.listClients);
       expect(
@@ -613,8 +619,13 @@ test.skipIf(!tmuxPath)(
         alternateTarget,
         0,
       );
-      await vi.waitFor(() =>
-        expect(frames[1]?.some((f) => f.kind === "selected")).toBe(true),
+      await vi.waitFor(
+        () =>
+          expect(
+            frames[1]?.some((f) => f.kind === "selected"),
+            `Second tab switches to the alternate workspace. ${diagnostics.join(" ")}`,
+          ).toBe(true),
+        controlWait,
       );
       await command(
         "rename-session",
@@ -663,8 +674,13 @@ test.skipIf(!tmuxPath)(
           throughInput: null,
         }),
       );
-      await vi.waitFor(() =>
-        expect(frames[0]?.some((f) => f.kind === "resized")).toBe(true),
+      await vi.waitFor(
+        () =>
+          expect(
+            frames[0]?.some((f) => f.kind === "resized"),
+            `Browser client acknowledges resize. ${diagnostics.join(" ")}`,
+          ).toBe(true),
+        controlWait,
       );
       const resizedClient = (await runBunPromise(tmux.listClients)).find(
         (c) => c.attachment?.id === first.ref.attachmentId,
@@ -702,12 +718,15 @@ test.skipIf(!tmuxPath)(
         env: { ...process.env, TMUX: "", ...observerLaunch.env },
       });
       launched.push(observer);
-      await vi.waitFor(async () =>
-        expect(
-          (await runBunPromise(tmux.listClients)).some(
-            (c) => c.attachment?.id === observerLaunch.attachment.id,
-          ),
-        ).toBe(true),
+      await vi.waitFor(
+        async () =>
+          expect(
+            (await runBunPromise(tmux.listClients)).some(
+              (c) => c.attachment?.id === observerLaunch.attachment.id,
+            ),
+            "Managed observer attaches to the workspace",
+          ).toBe(true),
+        controlWait,
       );
       for (const [mode, size] of [
         ["latest", "120x39"],
@@ -813,13 +832,16 @@ test.skipIf(!tmuxPath)(
       // A native prefix switch and later bytes in one write have normal tmux
       // semantics. Only the stream/attachment, not an expected session, is fenced.
       send(one, first, fresh.streamId, "\x02nprintf 'RAW_SWITCH_OK\\n'\r", 1);
-      await vi.waitFor(() =>
-        expect(
-          frames[0]?.some(
-            (frame) =>
-              frame.kind === "target" && frame.target.sessionId === other,
-          ),
-        ).toBe(true),
+      await vi.waitFor(
+        () =>
+          expect(
+            frames[0]?.some(
+              (frame) =>
+                frame.kind === "target" && frame.target.sessionId === other,
+            ),
+            `Native tmux switch publishes the new target. ${diagnostics.join(" ")}`,
+          ).toBe(true),
+        controlWait,
       );
       await vi.waitFor(async () =>
         expect(await command("capture-pane", "-p", "-t", other)).toContain(
@@ -888,6 +910,7 @@ test.skipIf(!tmuxPath)(
       expect(remaining.filter((client) => client.attachment)).toHaveLength(0);
       expect(
         remaining.some((client) => client.pid === String(native?.pid)),
+        "Native client remains attached after browser shutdown",
       ).toBe(true);
       expect(await command("has-session", "-t", session.id)).toBe("");
     } finally {

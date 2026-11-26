@@ -130,13 +130,16 @@ const baseRead = vi.fn(() =>
 );
 const batchGet = vi.fn(
   (cwd: string, repository: string, numbers: readonly number[]) =>
-    Effect.forEach(numbers, (number) =>
-      get(cwd, repository, number).pipe(
-        Effect.map((raw) => ({ number, raw, error: null as string | null })),
-        Effect.catch((error) =>
-          Effect.succeed({ number, raw: null, error: error.message }),
+    Effect.forEach(
+      numbers,
+      (number) =>
+        get(cwd, repository, number).pipe(
+          Effect.map((raw) => ({ number, raw, error: null as string | null })),
+          Effect.catch((error) =>
+            Effect.succeed({ number, raw: null, error: error.message }),
+          ),
         ),
-      ),
+      { concurrency: 1 },
     ),
 );
 const list = vi.fn(

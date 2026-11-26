@@ -78,8 +78,10 @@ export const buildAll = Effect.gen(function* () {
     stderr: "inherit",
   });
 
-  const checksums = yield* Effect.forEach(platforms, (platform) =>
-    buildPlatform(platform, projectDir, distDir),
+  const checksums = yield* Effect.forEach(
+    platforms,
+    (platform) => buildPlatform(platform, projectDir, distDir),
+    { concurrency: 1 },
   );
 
   const checksumsPath = path.join(distDir, "checksums.txt");

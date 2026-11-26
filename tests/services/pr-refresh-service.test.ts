@@ -418,8 +418,10 @@ it.effect.each([3, 4, 6])(
   (budget) =>
     Effect.gen(function* () {
       const f = yield* fixture(false, { waitForStart: false });
-      const callers = yield* Effect.forEach(Array.from({ length: 16 }), () =>
-        Effect.forkChild(f.session.refresh("poll")),
+      const callers = yield* Effect.forEach(
+        Array.from({ length: 16 }),
+        () => Effect.forkChild(f.session.refresh("poll")),
+        { concurrency: 1 },
       );
       yield* Deferred.await(f.started);
       yield* Deferred.succeed(f.release, undefined);

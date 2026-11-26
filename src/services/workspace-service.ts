@@ -524,19 +524,22 @@ function runWorkspaceSetup(options: {
           reporter
             ? {
                 commandStarted: (name, current, total) =>
-                  Effect.all([
-                    emitPhase(reporter, "open", {
-                      _tag: "RunningSetup",
-                      name,
-                    }),
-                    emitReporter(reporter, {
-                      operation: "open",
-                      _tag: "SetupCommandStarted",
-                      name,
-                      current,
-                      total,
-                    }),
-                  ]).pipe(Effect.asVoid),
+                  Effect.all(
+                    [
+                      emitPhase(reporter, "open", {
+                        _tag: "RunningSetup",
+                        name,
+                      }),
+                      emitReporter(reporter, {
+                        operation: "open",
+                        _tag: "SetupCommandStarted",
+                        name,
+                        current,
+                        total,
+                      }),
+                    ],
+                    { concurrency: 1 },
+                  ).pipe(Effect.asVoid),
                 commandCompleted: (result) =>
                   emitReporter(reporter, {
                     operation: "open",
@@ -992,10 +995,15 @@ function upImpl(
       worktreePath,
     });
 
-    const [mainRepoPath, currentBranch] = yield* Effect.all([
-      WorktreeService.use((service) => service.getMainRepoPath(worktreePath)),
-      WorktreeService.use((service) => service.getCurrentBranch(worktreePath)),
-    ]);
+    const [mainRepoPath, currentBranch] = yield* Effect.all(
+      [
+        WorktreeService.use((service) => service.getMainRepoPath(worktreePath)),
+        WorktreeService.use((service) =>
+          service.getCurrentBranch(worktreePath),
+        ),
+      ],
+      { concurrency: 1 },
+    );
 
     if (!mainRepoPath) {
       return yield* commandError(
@@ -1056,10 +1064,15 @@ interface ShutdownConfig {
 
 function prepareShutdown(worktreePath: string, profile?: string) {
   return Effect.gen(function* () {
-    const [mainRepoPath, branch] = yield* Effect.all([
-      WorktreeService.use((service) => service.getMainRepoPath(worktreePath)),
-      WorktreeService.use((service) => service.getCurrentBranch(worktreePath)),
-    ]);
+    const [mainRepoPath, branch] = yield* Effect.all(
+      [
+        WorktreeService.use((service) => service.getMainRepoPath(worktreePath)),
+        WorktreeService.use((service) =>
+          service.getCurrentBranch(worktreePath),
+        ),
+      ],
+      { concurrency: 1 },
+    );
     if (!mainRepoPath) {
       return yield* commandError(
         "worktree_error",

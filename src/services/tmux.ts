@@ -314,12 +314,15 @@ function readSessionVariable(id: string, key: string) {
 }
 
 function readSessionOwnership(id: string) {
-  return Effect.all({
-    identity: readSessionVariable(id, "WCT_WORKSPACE_ID"),
-    mainRepoPath: readSessionVariable(id, "WCT_MAIN_DIR"),
-    branch: readSessionVariable(id, "WCT_BRANCH"),
-    worktreePath: readSessionVariable(id, "WCT_WORKTREE_DIR"),
-  });
+  return Effect.all(
+    {
+      identity: readSessionVariable(id, "WCT_WORKSPACE_ID"),
+      mainRepoPath: readSessionVariable(id, "WCT_MAIN_DIR"),
+      branch: readSessionVariable(id, "WCT_BRANCH"),
+      worktreePath: readSessionVariable(id, "WCT_WORKTREE_DIR"),
+    },
+    { concurrency: 1 },
+  );
 }
 
 function noTmuxSessions(error: unknown): boolean {
@@ -367,16 +370,19 @@ function listSessionsImpl({
           const ownership: SessionOwnership = yield* readSessionOwnership(
             session.id,
           );
-          const paths = yield* Effect.all({
-            mainRepoPath:
-              ownership.mainRepoPath !== undefined
-                ? canonicalSessionPath(ownership.mainRepoPath)
-                : Effect.undefined,
-            worktreePath:
-              ownership.worktreePath !== undefined
-                ? canonicalSessionPath(ownership.worktreePath)
-                : Effect.undefined,
-          });
+          const paths = yield* Effect.all(
+            {
+              mainRepoPath:
+                ownership.mainRepoPath !== undefined
+                  ? canonicalSessionPath(ownership.mainRepoPath)
+                  : Effect.undefined,
+              worktreePath:
+                ownership.worktreePath !== undefined
+                  ? canonicalSessionPath(ownership.worktreePath)
+                  : Effect.undefined,
+            },
+            { concurrency: 1 },
+          );
           return {
             ...session,
             ...(ownershipEvidence ? { ownershipEvidence: ownership } : {}),
@@ -531,6 +537,7 @@ function executeCommand(cmd: TmuxCommand) {
 
 function executeCommands(commands: TmuxCommand[]) {
   return Effect.forEach(commands, (command) => executeCommand(command), {
+    concurrency: 1,
     discard: true,
   });
 }

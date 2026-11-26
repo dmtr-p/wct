@@ -62,11 +62,16 @@ export function canonicalSessionPath(
 }
 
 export function canonicalSessionTarget(target: WorkspaceSessionTarget) {
-  return Effect.all({
-    mainRepoPath: canonicalSessionPath(target.mainRepoPath),
-    worktreePath: canonicalSessionPath(target.worktreePath),
-    branch: Effect.succeed(target.branch === "(detached)" ? "" : target.branch),
-  }).pipe(
+  return Effect.all(
+    {
+      mainRepoPath: canonicalSessionPath(target.mainRepoPath),
+      worktreePath: canonicalSessionPath(target.worktreePath),
+      branch: Effect.succeed(
+        target.branch === "(detached)" ? "" : target.branch,
+      ),
+    },
+    { concurrency: 1 },
+  ).pipe(
     Effect.mapError((error) =>
       commandError(
         "tmux_error",

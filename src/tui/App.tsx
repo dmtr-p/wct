@@ -317,7 +317,7 @@ export function App({
   const searchReturnModeRef = useRef<Mode>(Mode.Navigate);
   const shortcutsReturnModeRef = useRef<Mode>(Mode.Navigate);
   const modalReturnModeRef = useRef<Mode>(Mode.Navigate);
-  const confirmPendingRef = useRef(false);
+  const pendingConfirmations = useRef(new WeakSet<ConfirmMode>());
   const [isPaneKillPending, setIsPaneKillPending] = useState(false);
   const confirmKillAttemptRef = useRef(0);
   const lastMouseClickRef = useRef<MouseClickHistory | null>(null);
@@ -370,7 +370,7 @@ export function App({
         confirmMode.type === "ConfirmAgentKill"
       ) {
         confirmKillAttemptRef.current += 1;
-        confirmPendingRef.current = false;
+        pendingConfirmations.current.delete(confirmMode);
         setIsPaneKillPending(false);
       }
       setMode(context.returnMode);
@@ -641,7 +641,11 @@ export function App({
   }, [confirmationMode, confirmationAnchorItemIndex, returnFromConfirmation]);
 
   useEffect(() => {
-    if (agentCloseMode && !agentCloseTargetExists && !confirmPendingRef.current)
+    if (
+      agentCloseMode &&
+      !agentCloseTargetExists &&
+      !pendingConfirmations.current.has(agentCloseMode)
+    )
       returnFromConfirmation(agentCloseMode);
   }, [agentCloseMode, agentCloseTargetExists, returnFromConfirmation]);
 
@@ -894,7 +898,7 @@ export function App({
     // async work settles. Leaving now would make the action look cancelled
     // while it continues in the background, and its completion could later
     // overwrite whatever mode or selection the user moved to.
-    if (confirmPendingRef.current) {
+    if (pendingConfirmations.current.has(mode)) {
       if (mode.type === "ConfirmRemoveProject") {
         const waiting = [...lifecycle.values()].find(
           (entry) =>
@@ -908,7 +912,7 @@ export function App({
   }
 
   function submitConfirm() {
-    if (!isConfirmMode(mode)) return;
+    if (!isConfirmMode(mode) || pendingConfirmations.current.has(mode)) return;
     if (
       mode.type === "ConfirmAgentKill"
         ? agents.observations.get(mode.paneId)?.generation !== mode.generation
@@ -919,11 +923,13 @@ export function App({
       cancelConfirm();
       return;
     }
+    pendingConfirmations.current.add(mode);
+    const finishConfirmation = () => {
+      pendingConfirmations.current.delete(mode);
+    };
     switch (mode.type) {
       case "ConfirmAgentKill":
       case "ConfirmKill": {
-        if (confirmPendingRef.current) return;
-        confirmPendingRef.current = true;
         setIsPaneKillPending(true);
         const attempt = ++confirmKillAttemptRef.current;
         const isCurrent = () => confirmKillAttemptRef.current === attempt;
@@ -964,16 +970,14 @@ export function App({
             });
           })
           .finally(() => {
+            finishConfirmation();
             if (confirmKillAttemptRef.current === attempt) {
-              confirmPendingRef.current = false;
               setIsPaneKillPending(false);
             }
           });
         return;
       }
       case "ConfirmDown": {
-        if (confirmPendingRef.current) return;
-        confirmPendingRef.current = true;
         void sessionActions
           .executeDown(
             mode.sessionName,
@@ -983,15 +987,11 @@ export function App({
             mode.project,
             mode.confirmation,
           )
-          .finally(() => {
-            confirmPendingRef.current = false;
-          });
+          .finally(finishConfirmation);
         return;
       }
       case "ConfirmClose":
       case "ConfirmCloseForce": {
-        if (confirmPendingRef.current) return;
-        confirmPendingRef.current = true;
         void sessionActions
           .executeClose(
             mode.sessionName,
@@ -1005,19 +1005,13 @@ export function App({
             mode.type === "ConfirmCloseForce" ? mode.previousClose : undefined,
             mode.type === "ConfirmClose" ? mode.confirmation : undefined,
           )
-          .finally(() => {
-            confirmPendingRef.current = false;
-          });
+          .finally(finishConfirmation);
         return;
       }
       case "ConfirmRemoveProject": {
-        if (confirmPendingRef.current) return;
-        confirmPendingRef.current = true;
         void projectActions
           .executeRemoveProject(mode.repoPath, mode.project)
-          .finally(() => {
-            confirmPendingRef.current = false;
-          });
+          .finally(finishConfirmation);
         return;
       }
     }

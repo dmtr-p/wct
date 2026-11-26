@@ -6,12 +6,14 @@ import {
   RegistrationId,
   type WorkspaceIdentityKey,
 } from "../../src/services/identities";
+import { workspaceSessionName } from "../../src/services/session-identity";
 import {
   type WorkspaceCloseResult,
   type WorkspacePhase,
   type WorkspaceReporter,
   type WorkspaceUpResult,
 } from "../../src/services/workspace-service";
+import type { WorkspaceConfirmation } from "../../src/services/workspace-target";
 import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
 import type { SessionActionDeps } from "../../src/tui/hooks/useSessionActions";
 import {
@@ -55,6 +57,14 @@ const workspaceUse = vi.hoisted(() =>
     f({ up: workspaceUp, down: workspaceDown, close: workspaceClose }),
   ),
 );
+
+const confirmationWithSession = {
+  target: { mainRepoPath: "/repo", branch: "feat", worktreePath: "/tmp/wt" },
+  checkout: null,
+  registration: null,
+  configFiles: "",
+  session: { name: "target-session", id: "$1", server: "test-server" },
+} satisfies WorkspaceConfirmation;
 
 vi.mock("../../src/tui/runtime", () => ({
   tuiRuntime: {
@@ -257,6 +267,122 @@ describe("createSwitchClientAwayFromSessions", () => {
     expect(deps.detachClient).toHaveBeenCalledWith(client);
     expect(deps.switchSession).not.toHaveBeenCalled();
   });
+
+  test("can use a matching name when another shutdown confirmed no session", async () => {
+    const fallback = workspaceSessionName(confirmationWithSession.target);
+    const client = { tty: "/dev/pts/0", session: "target" };
+    const deps = makeDeps({
+      discoverClient: vi.fn().mockResolvedValue({ type: "single", client }),
+      refreshSessions: vi.fn().mockResolvedValue([
+        { name: "target", attached: true },
+        { name: fallback, attached: false },
+      ]),
+    });
+    expect(
+      deps.lifecycleClaims.claim({
+        operation: "close",
+        repoPath: "/repo",
+        branch: "feat",
+        worktreePath: "/tmp/wt",
+        shutdownSession: null,
+        project: "proj",
+        phase: { _tag: "Preparing" },
+      }),
+    ).toBe(true);
+
+    await expect(
+      createSwitchClientAwayFromSessions(deps)(["target"]),
+    ).resolves.toBe(true);
+    expect(deps.switchSession).toHaveBeenCalledWith(fallback, client);
+    expect(deps.detachClient).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    {
+      operation: "close",
+      hasFallback: true,
+      attachedTo: "target",
+      releaseDuringRefresh: true,
+      expected: "switch",
+    },
+    {
+      operation: "down",
+      hasFallback: false,
+      attachedTo: "target",
+      releaseDuringRefresh: false,
+      expected: "detach",
+    },
+    {
+      operation: "close",
+      hasFallback: true,
+      attachedTo: "closing",
+      releaseDuringRefresh: false,
+      expected: "stay",
+    },
+  ] as const)(
+    "handoff with another active $operation: $expected",
+    async ({
+      operation,
+      hasFallback,
+      attachedTo,
+      releaseDuringRefresh,
+      expected,
+    }) => {
+      const client = { tty: "/dev/pts/0", session: attachedTo };
+      const target = { name: "target", attached: attachedTo === "target" };
+      const ownedSession = verifiedSession({
+        mainRepoPath: "/repo",
+        worktreePath: "/worktrees/closing",
+        branch: "",
+      });
+      const closing = { ...ownedSession, attached: attachedTo === "closing" };
+      // The listing can still include the session after ownership lookup fails.
+      const closingRow = releaseDuringRefresh
+        ? {
+            name: closing.name,
+            id: closing.id,
+            server: closing.server,
+            attached: closing.attached,
+          }
+        : closing;
+      const sessions = [closingRow, target];
+      const latestSessions = hasFallback
+        ? [...sessions, { name: "safe", attached: false }]
+        : sessions;
+      const claim: LifecycleEntry = {
+        operation,
+        repoPath: "/repo",
+        branch: "(detached)",
+        worktreePath: "/worktrees/closing",
+        ...(releaseDuringRefresh ? { shutdownSession: ownedSession } : {}),
+        project: "proj",
+        phase: { _tag: "Preparing" },
+      };
+      const lifecycleClaims = createLifecycleClaims();
+      const deps = makeDeps({
+        lifecycleClaims,
+        discoverClient: vi.fn().mockResolvedValue({ type: "single", client }),
+        refreshSessions: vi.fn(async () => {
+          if (releaseDuringRefresh) lifecycleClaims.release(claim);
+          return latestSessions;
+        }),
+      });
+      expect(lifecycleClaims.claim(claim)).toBe(true);
+
+      await expect(
+        createSwitchClientAwayFromSessions(deps)(["target"]),
+      ).resolves.toBe(true);
+      if (expected === "switch")
+        expect(deps.switchSession).toHaveBeenCalledExactlyOnceWith(
+          "safe",
+          client,
+        );
+      else expect(deps.switchSession).not.toHaveBeenCalled();
+      if (expected === "detach")
+        expect(deps.detachClient).toHaveBeenCalledExactlyOnceWith(client);
+      else expect(deps.detachClient).not.toHaveBeenCalled();
+    },
+  );
 
   test.each([
     { type: "multiple", targetExists: true, expected: false },
@@ -711,17 +837,20 @@ describe("createExecuteClose", () => {
       "/repo",
       "proj",
       false,
+      undefined,
+      undefined,
+      confirmationWithSession,
     );
 
     expect(
-      lifecycle.has(
+      lifecycle.get(
         lifecycleIdentityKey({
           repoPath: "/repo",
           branch: "feat",
           worktreePath: "/tmp/wt",
         }),
-      ),
-    ).toBe(true);
+      )?.shutdownSession,
+    ).toEqual(confirmationWithSession.session);
     await executeClose(
       "target-session",
       "feat",
@@ -1065,17 +1194,18 @@ describe("createExecuteDown", () => {
       "/tmp/wt",
       "/repo",
       "proj",
+      confirmationWithSession,
     );
 
     expect(
-      lifecycle.has(
+      lifecycle.get(
         lifecycleIdentityKey({
           repoPath: "/repo",
           branch: "feat",
           worktreePath: "/tmp/wt",
         }),
-      ),
-    ).toBe(true);
+      )?.shutdownSession,
+    ).toEqual(confirmationWithSession.session);
     await executeDown("target-session", "feat", "/tmp/wt", "/repo", "proj");
     expect(deps.showActionError).toHaveBeenCalledWith(
       expect.stringContaining("'feat' is busy"),

@@ -131,9 +131,10 @@ function makeDeps(overrides: Partial<SessionActionDeps> = {}) {
 function makeCloseResult(
   overrides: Partial<WorkspaceCloseResult> = {},
 ): WorkspaceCloseResult {
+  const worktreePath = overrides.worktreePath ?? WORKTREE_PATH;
   return {
     operation: "close",
-    worktreePath: WORKTREE_PATH,
+    worktreePath,
     sessionName: "feat",
     existed: true,
     status: "removed",
@@ -143,7 +144,7 @@ function makeCloseResult(
       remove: {
         attempted: true,
         ok: true,
-        value: { _tag: "Removed", path: WORKTREE_PATH },
+        value: { _tag: "Removed", path: worktreePath },
       },
     },
     warnings: [],
@@ -151,8 +152,9 @@ function makeCloseResult(
   };
 }
 
-const blockedResult = () =>
+const blockedResult = (worktreePath = WORKTREE_PATH) =>
   makeCloseResult({
+    worktreePath,
     status: "blocked_by_changes",
     attempts: {
       down: { attempted: false as const, reason: "down_not_configured" },
@@ -160,7 +162,7 @@ const blockedResult = () =>
       remove: {
         attempted: true,
         ok: true,
-        value: { _tag: "BlockedByChanges", path: WORKTREE_PATH },
+        value: { _tag: "BlockedByChanges", path: worktreePath },
       },
     },
   });
@@ -266,6 +268,97 @@ describe("TUI close lifecycle", () => {
         }
       },
     );
+
+    test("confirms distinct closes while an earlier close is still running", async () => {
+      const main = makeWorktree(repoPath, "main");
+      const first = makeWorktree(repoPath, "feature/x");
+      const second = makeWorktree(repoPath, "feature/y");
+      worktreeFixtures.byRepoPath.set(repoPath, [main, first, second]);
+
+      const { App } = await import("../../src/tui/App");
+      const app = await renderApp(<App />);
+      try {
+        await selectFeatureWorkspace(app);
+        await sendKeys(app.stdin, "c");
+        await sendKeys(app.stdin, ENTER);
+        await vi.waitFor(() => expect(workspaceCalls("close")).toHaveLength(1));
+        const firstClose = lastWorkspaceCall("close");
+        expect(firstClose.options.path).toBe(first.path);
+
+        await sendKeys(app.stdin, ARROW_DOWN);
+        await vi.waitFor(() =>
+          expect(selectedLine(app.lines())).toContain("feature/y"),
+        );
+        await sendKeys(app.stdin, "c");
+        expect(app.lines().join("\n")).toContain("Close worktree feature/y?");
+        await sendKeys(app.stdin, ENTER);
+        await vi.waitFor(() => expect(workspaceCalls("close")).toHaveLength(2));
+        const secondClose = lastWorkspaceCall("close");
+        expect(secondClose.options.path).toBe(second.path);
+        emitWorkspacePhase(secondClose, { _tag: "RemovingWorktree" });
+
+        firstClose.resolve(blockedResult(first.path));
+        await vi.waitFor(() => {
+          const frame = app.lines().join("\n");
+          expect(frame).toContain("Removing worktree…");
+          expect(frame).toContain(
+            "Worktree 'feature/x' has uncommitted changes",
+          );
+          expect(frame).not.toContain("feature/x has uncommitted changes");
+        });
+
+        worktreeFixtures.byRepoPath.set(repoPath, [main, first]);
+        secondClose.resolve(makeCloseResult({ worktreePath: second.path }));
+        await vi.waitFor(() =>
+          expect(app.lines().join("\n")).not.toContain("feature/y"),
+        );
+      } finally {
+        app.unmount();
+      }
+    });
+
+    test("offers Force Close after a later close confirmation is cancelled", async () => {
+      const first = makeWorktree(repoPath, "feature/x");
+      const second = makeWorktree(repoPath, "feature/y");
+      worktreeFixtures.byRepoPath.set(repoPath, [
+        makeWorktree(repoPath, "main"),
+        first,
+        second,
+      ]);
+
+      const { App } = await import("../../src/tui/App");
+      const app = await renderApp(<App />);
+      try {
+        await selectFeatureWorkspace(app);
+        await sendKeys(app.stdin, "c");
+        await sendKeys(app.stdin, ENTER);
+        await vi.waitFor(() => expect(workspaceCalls("close")).toHaveLength(1));
+        const firstClose = lastWorkspaceCall("close");
+
+        await sendKeys(app.stdin, ARROW_DOWN);
+        await vi.waitFor(() =>
+          expect(selectedLine(app.lines())).toContain("feature/y"),
+        );
+        await sendKeys(app.stdin, "c");
+        expect(app.lines().join("\n")).toContain("Close worktree feature/y?");
+        await sendKeys(app.stdin, ESCAPE);
+        await vi.waitFor(() =>
+          expect(app.lines().join("\n")).not.toContain(
+            "Close worktree feature/y?",
+          ),
+        );
+
+        firstClose.resolve(blockedResult(first.path));
+        await vi.waitFor(() =>
+          expect(app.lines().join("\n")).toContain(
+            "feature/x has uncommitted changes",
+          ),
+        );
+        expect(workspaceCalls("close")).toHaveLength(1);
+      } finally {
+        app.unmount();
+      }
+    });
 
     test("moves the cursor to the branch row when a lifecycle suppresses the selected detail row", async () => {
       // A branch after feature/x, so the index the vanished detail row leaves

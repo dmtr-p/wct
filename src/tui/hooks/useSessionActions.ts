@@ -105,13 +105,47 @@ export function createSwitchClientAwayFromSessions(deps: SessionActionDeps) {
     targets?: readonly WorkspaceSessionTarget[],
   ): Promise<boolean> => {
     try {
+      // A session can appear in the refreshed list even if its shutdown
+      // releases the claim before both discovery calls return.
+      const initialEntries = deps.lifecycleClaims.activeEntries();
       // Attach both rejection handlers before a dependency can throw synchronously.
       const [client, latestSessions] = await Promise.all([
         Promise.resolve().then(() => deps.discoverClient()),
         Promise.resolve().then(() => deps.refreshSessions()),
       ]);
+      const excludedFallbacks = new Set<string>();
+      for (const entry of [
+        ...initialEntries,
+        ...deps.lifecycleClaims.activeEntries(),
+      ]) {
+        if (
+          (entry.operation !== "close" && entry.operation !== "down") ||
+          entry.worktreePath === undefined
+        )
+          continue;
+        const target = workspaceSessionTarget(entry.repoPath, {
+          branch: entry.branch,
+          path: entry.worktreePath,
+        });
+        const owned = findWorkspaceSession(latestSessions, target);
+        if (owned) excludedFallbacks.add(owned.name);
+        // A session can disappear before discovery reads its ownership.
+        const confirmed = entry.shutdownSession;
+        if (confirmed?.id && confirmed.server) {
+          const listed = latestSessions.find(
+            ({ id, server }) =>
+              id === confirmed.id && server === confirmed.server,
+          );
+          if (listed) excludedFallbacks.add(listed.name);
+        } else if (!owned && confirmed !== null) {
+          excludedFallbacks.add(
+            confirmed?.name ?? workspaceSessionName(target),
+          );
+        }
+      }
       const handoff = resolveSessionsHandoff({
         client,
+        excludedFallbacks,
         targetSessions: targets
           ? targets.map(
               (target, index) =>
@@ -277,6 +311,9 @@ export function createExecuteDown(deps: SessionActionDeps) {
       resultWarnings: (result) => result.warnings.map(formatWorkspaceWarning),
       entry: {
         operation: "down",
+        shutdownSession: confirmation
+          ? confirmation.session
+          : { name: sessionName },
         repoPath,
         project,
         branch,
@@ -340,11 +377,13 @@ export function createHandleCloseWorktree(deps: SessionActionDeps) {
       wt.path,
     );
     if (!agentItemId) deps.captureTreeReturnPosition("close");
-    deps.confirmCloseReturnModeRef.current = agentItemId
-      ? deps.mode
-      : deps.mode.type === "Expanded"
-        ? Mode.Expanded(workspaceKey)
-        : Mode.Navigate;
+    const currentMode = deps.mode;
+    deps.confirmCloseReturnModeRef.current =
+      agentItemId || currentMode.type === "Navigate"
+        ? currentMode
+        : currentMode.type === "Expanded"
+          ? Mode.Expanded(workspaceKey)
+          : Mode.Navigate;
     const mode = Mode.ConfirmClose(
       sessionName,
       wt.branch,
@@ -384,7 +423,9 @@ export function createExecuteClose(deps: SessionActionDeps) {
     confirmation?: WorkspaceConfirmation,
   ) => {
     deps.clearActionError();
-    const restoredMode = deps.confirmCloseReturnModeRef.current;
+    // Concurrent closes can both return to Navigate. Give each handoff an
+    // identity so an earlier close cannot open its force prompt over a later one.
+    const restoredMode = { ...deps.confirmCloseReturnModeRef.current };
 
     await runLifecycleOperation<WorkspaceCloseResult>({
       claims: deps.lifecycleClaims,
@@ -394,6 +435,9 @@ export function createExecuteClose(deps: SessionActionDeps) {
       resultWarnings: (result) => result.warnings.map(formatWorkspaceWarning),
       entry: {
         operation: "close",
+        shutdownSession: confirmation
+          ? confirmation.session
+          : { name: sessionName },
         repoPath,
         project,
         branch,
@@ -414,6 +458,7 @@ export function createExecuteClose(deps: SessionActionDeps) {
 
         if (!agentItemId)
           deps.restoreTreeReturnPosition("close", "owning-worktree");
+        deps.modeRef.current = restoredMode;
         deps.setMode(restoredMode);
 
         return tuiRuntime.runPromise(
@@ -464,6 +509,7 @@ export function createExecuteClose(deps: SessionActionDeps) {
         );
         if (forceMode.type === "ConfirmCloseForce")
           forceMode.previousClose = result;
+        deps.confirmCloseReturnModeRef.current = restoredMode;
         // Quit can arrive before React commits the deferred confirmation.
         deps.modeRef.current = forceMode;
         deps.setMode(forceMode);

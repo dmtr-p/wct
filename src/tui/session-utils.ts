@@ -40,6 +40,7 @@ import type { TmuxClientDiscovery } from "./hooks/useTmux";
 interface ResolveSessionsSwitchTargetOptions {
   client: TmuxClientDiscovery;
   targetSessions: readonly string[];
+  excludedFallbacks?: ReadonlySet<string>;
   sessions: Array<{ name: string }>;
 }
 
@@ -52,6 +53,7 @@ type SessionHandoff =
 export function resolveSessionsHandoff({
   client,
   targetSessions,
+  excludedFallbacks,
   sessions,
 }: ResolveSessionsSwitchTargetOptions): SessionHandoff {
   const targets = new Set(targetSessions);
@@ -69,7 +71,8 @@ export function resolveSessionsHandoff({
   }
 
   const fallbackSession = sessions.find(
-    (session) => !targets.has(session.name),
+    (session) =>
+      !targets.has(session.name) && !excludedFallbacks?.has(session.name),
   )?.name;
 
   if (!fallbackSession) {

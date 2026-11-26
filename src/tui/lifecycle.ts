@@ -6,6 +6,7 @@ import {
   workspaceIdentityKey,
   worktreeIdentityKey,
 } from "../services/identities";
+import type { WorkspaceSession } from "../services/session-identity";
 import type {
   WorkspaceOperation,
   WorkspacePhase,
@@ -28,6 +29,7 @@ export interface LifecycleTarget {
 
 export interface LifecycleEntry extends LifecycleTarget {
   operation: WorkspaceOperation;
+  shutdownSession?: Pick<WorkspaceSession, "name" | "id" | "server">;
   /** Display name only — not part of the Workspace Identity. */
   project: string;
   phase: LifecyclePhase;
@@ -78,6 +80,7 @@ export interface LifecycleClaims {
    */
   release: (entry: LifecycleEntry) => void;
   active: (target: LifecycleTarget) => LifecycleEntry | undefined;
+  activeEntries: () => readonly LifecycleEntry[];
 }
 
 export function createLifecycleClaims(lifetime?: TuiLifetime): LifecycleClaims {
@@ -146,6 +149,7 @@ export function createLifecycleClaims(lifetime?: TuiLifetime): LifecycleClaims {
       cancellations.delete(key);
     },
     active: (target) => held.get(lifecycleIdentityKey(target))?.current,
+    activeEntries: () => Array.from(held.values(), ({ current }) => current),
   };
 }
 

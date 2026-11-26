@@ -105,13 +105,47 @@ export function createSwitchClientAwayFromSessions(deps: SessionActionDeps) {
     targets?: readonly WorkspaceSessionTarget[],
   ): Promise<boolean> => {
     try {
+      // A session can appear in the refreshed list even if its shutdown
+      // releases the claim before both discovery calls return.
+      const initialEntries = deps.lifecycleClaims.activeEntries();
       // Attach both rejection handlers before a dependency can throw synchronously.
       const [client, latestSessions] = await Promise.all([
         Promise.resolve().then(() => deps.discoverClient()),
         Promise.resolve().then(() => deps.refreshSessions()),
       ]);
+      const excludedFallbacks = new Set<string>();
+      for (const entry of [
+        ...initialEntries,
+        ...deps.lifecycleClaims.activeEntries(),
+      ]) {
+        if (
+          (entry.operation !== "close" && entry.operation !== "down") ||
+          entry.worktreePath === undefined
+        )
+          continue;
+        const target = workspaceSessionTarget(entry.repoPath, {
+          branch: entry.branch,
+          path: entry.worktreePath,
+        });
+        const owned = findWorkspaceSession(latestSessions, target);
+        if (owned) excludedFallbacks.add(owned.name);
+        // A session can disappear before discovery reads its ownership.
+        const confirmed = entry.shutdownSession;
+        if (confirmed?.id && confirmed.server) {
+          const listed = latestSessions.find(
+            ({ id, server }) =>
+              id === confirmed.id && server === confirmed.server,
+          );
+          if (listed) excludedFallbacks.add(listed.name);
+        } else if (!owned) {
+          excludedFallbacks.add(
+            confirmed?.name ?? workspaceSessionName(target),
+          );
+        }
+      }
       const handoff = resolveSessionsHandoff({
         client,
+        excludedFallbacks,
         targetSessions: targets
           ? targets.map(
               (target, index) =>
@@ -277,6 +311,7 @@ export function createExecuteDown(deps: SessionActionDeps) {
       resultWarnings: (result) => result.warnings.map(formatWorkspaceWarning),
       entry: {
         operation: "down",
+        shutdownSession: confirmation?.session ?? { name: sessionName },
         repoPath,
         project,
         branch,
@@ -396,6 +431,7 @@ export function createExecuteClose(deps: SessionActionDeps) {
       resultWarnings: (result) => result.warnings.map(formatWorkspaceWarning),
       entry: {
         operation: "close",
+        shutdownSession: confirmation?.session ?? { name: sessionName },
         repoPath,
         project,
         branch,

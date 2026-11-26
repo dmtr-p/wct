@@ -259,6 +259,93 @@ describe("createSwitchClientAwayFromSessions", () => {
   });
 
   test.each([
+    {
+      operation: "close",
+      hasFallback: true,
+      attachedTo: "target",
+      releaseDuringRefresh: true,
+      expected: "switch",
+    },
+    {
+      operation: "down",
+      hasFallback: false,
+      attachedTo: "target",
+      releaseDuringRefresh: false,
+      expected: "detach",
+    },
+    {
+      operation: "close",
+      hasFallback: true,
+      attachedTo: "closing",
+      releaseDuringRefresh: false,
+      expected: "stay",
+    },
+  ] as const)(
+    "handoff with another active $operation: $expected",
+    async ({
+      operation,
+      hasFallback,
+      attachedTo,
+      releaseDuringRefresh,
+      expected,
+    }) => {
+      const client = { tty: "/dev/pts/0", session: attachedTo };
+      const target = { name: "target", attached: attachedTo === "target" };
+      const ownedSession = verifiedSession({
+        mainRepoPath: "/repo",
+        worktreePath: "/worktrees/closing",
+        branch: "",
+      });
+      const closing = { ...ownedSession, attached: attachedTo === "closing" };
+      // The listing can still include the session after ownership lookup fails.
+      const closingRow = releaseDuringRefresh
+        ? {
+            name: closing.name,
+            id: closing.id,
+            server: closing.server,
+            attached: closing.attached,
+          }
+        : closing;
+      const sessions = [closingRow, target];
+      const latestSessions = hasFallback
+        ? [...sessions, { name: "safe", attached: false }]
+        : sessions;
+      const claim: LifecycleEntry = {
+        operation,
+        repoPath: "/repo",
+        branch: "(detached)",
+        worktreePath: "/worktrees/closing",
+        ...(releaseDuringRefresh ? { shutdownSession: ownedSession } : {}),
+        project: "proj",
+        phase: { _tag: "Preparing" },
+      };
+      const lifecycleClaims = createLifecycleClaims();
+      const deps = makeDeps({
+        lifecycleClaims,
+        discoverClient: vi.fn().mockResolvedValue({ type: "single", client }),
+        refreshSessions: vi.fn(async () => {
+          if (releaseDuringRefresh) lifecycleClaims.release(claim);
+          return latestSessions;
+        }),
+      });
+      expect(lifecycleClaims.claim(claim)).toBe(true);
+
+      await expect(
+        createSwitchClientAwayFromSessions(deps)(["target"]),
+      ).resolves.toBe(true);
+      if (expected === "switch")
+        expect(deps.switchSession).toHaveBeenCalledExactlyOnceWith(
+          "safe",
+          client,
+        );
+      else expect(deps.switchSession).not.toHaveBeenCalled();
+      if (expected === "detach")
+        expect(deps.detachClient).toHaveBeenCalledExactlyOnceWith(client);
+      else expect(deps.detachClient).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([
     { type: "multiple", targetExists: true, expected: false },
     { type: "error", targetExists: true, expected: false },
     { type: "multiple", targetExists: false, expected: true },

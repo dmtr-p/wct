@@ -1,4 +1,5 @@
 import { ConfigProvider, Console, Effect, Stdio } from "effect";
+import { TestConsole } from "effect/testing";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { JsonFlag } from "../src/cli/json-flag";
 import * as logger from "../src/utils/logger";
@@ -18,21 +19,15 @@ function captureLogger(
     Pick<Stdio.Stdio, "stdoutIsTerminal" | "stderrIsTerminal">
   >,
 ) {
-  const stdout: string[] = [];
-  const stderr: string[] = [];
-  const capturedConsole: Console.Console = {
-    ...console,
-    log: (message) => stdout.push(String(message)),
-    error: (message) => stderr.push(String(message)),
-  };
-
-  Effect.runSync(
-    program.pipe(
-      Effect.provideService(Console.Console, capturedConsole),
-      Effect.provide(Stdio.layerTest(terminals)),
-    ),
+  return Effect.runSync(
+    Effect.gen(function* () {
+      yield* program;
+      return {
+        stdout: yield* TestConsole.logLines,
+        stderr: yield* TestConsole.errorLines,
+      };
+    }).pipe(Effect.provide([TestConsole.layer, Stdio.layerTest(terminals)])),
   );
-  return { stdout, stderr };
 }
 
 const logMessages = Effect.gen(function* () {

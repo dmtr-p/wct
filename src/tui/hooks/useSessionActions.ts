@@ -384,7 +384,9 @@ export function createExecuteClose(deps: SessionActionDeps) {
     confirmation?: WorkspaceConfirmation,
   ) => {
     deps.clearActionError();
-    const restoredMode = deps.confirmCloseReturnModeRef.current;
+    // Concurrent closes can both return to Navigate. Give each handoff an
+    // identity so an earlier close cannot open its force prompt over a later one.
+    const restoredMode = { ...deps.confirmCloseReturnModeRef.current };
 
     await runLifecycleOperation<WorkspaceCloseResult>({
       claims: deps.lifecycleClaims,
@@ -414,6 +416,7 @@ export function createExecuteClose(deps: SessionActionDeps) {
 
         if (!agentItemId)
           deps.restoreTreeReturnPosition("close", "owning-worktree");
+        deps.modeRef.current = restoredMode;
         deps.setMode(restoredMode);
 
         return tuiRuntime.runPromise(
@@ -464,6 +467,7 @@ export function createExecuteClose(deps: SessionActionDeps) {
         );
         if (forceMode.type === "ConfirmCloseForce")
           forceMode.previousClose = result;
+        deps.confirmCloseReturnModeRef.current = restoredMode;
         // Quit can arrive before React commits the deferred confirmation.
         deps.modeRef.current = forceMode;
         deps.setMode(forceMode);

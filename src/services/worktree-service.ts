@@ -347,24 +347,27 @@ export const liveWorktreeService: WorktreeServiceImplementation = {
         return mainWorktreePath;
       }
 
-      const [topLevelPath, gitCommonDir] = yield* Effect.all([
-        Effect.orElseSucceed(
-          execProcess(
-            "git",
-            ["rev-parse", "--show-toplevel"],
-            cwd ? { cwd } : undefined,
-          ).pipe(Effect.map((result) => result.stdout.trim())),
-          () => null,
-        ),
-        Effect.orElseSucceed(
-          execProcess(
-            "git",
-            ["rev-parse", "--git-common-dir"],
-            cwd ? { cwd } : undefined,
-          ).pipe(Effect.map((result) => result.stdout.trim())),
-          () => null,
-        ),
-      ]);
+      const [topLevelPath, gitCommonDir] = yield* Effect.all(
+        [
+          Effect.orElseSucceed(
+            execProcess(
+              "git",
+              ["rev-parse", "--show-toplevel"],
+              cwd ? { cwd } : undefined,
+            ).pipe(Effect.map((result) => result.stdout.trim())),
+            () => null,
+          ),
+          Effect.orElseSucceed(
+            execProcess(
+              "git",
+              ["rev-parse", "--git-common-dir"],
+              cwd ? { cwd } : undefined,
+            ).pipe(Effect.map((result) => result.stdout.trim())),
+            () => null,
+          ),
+        ],
+        { concurrency: 1 },
+      );
 
       return resolveMainRepoPathFromGitDirs(topLevelPath, gitCommonDir);
     }),

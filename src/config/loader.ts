@@ -139,10 +139,13 @@ export function loadWorkspaceConfig(
     const projectConfigPath = join(projectDir, CONFIG_FILENAME);
     const globalConfigPath = getGlobalConfigPath();
 
-    const [projectResult, globalResult] = yield* Effect.all([
-      captureConfigFile(projectConfigPath),
-      captureConfigFile(globalConfigPath),
-    ]);
+    const [projectResult, globalResult] = yield* Effect.all(
+      [
+        captureConfigFile(projectConfigPath),
+        captureConfigFile(globalConfigPath),
+      ],
+      { concurrency: 1 },
+    );
 
     if (!projectResult.ok || !globalResult.ok) {
       const loadErrors = [projectResult, globalResult]

@@ -357,7 +357,7 @@ function reconcileWorkspaces(
                   ),
                   undefined,
                 ),
-              { discard: true },
+              { concurrency: 1, discard: true },
             );
             if (!isCurrent()) return false;
             if (!repo.error)
@@ -692,6 +692,7 @@ export const makePrRefreshService = Effect.gen(function* () {
             .pipe(
               Effect.flatMap((pending) =>
                 Effect.forEach(pending, (fiber) => Fiber.await(fiber), {
+                  concurrency: 1,
                   discard: true,
                 }),
               ),

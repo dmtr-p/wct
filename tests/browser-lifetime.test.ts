@@ -752,16 +752,15 @@ test("shutdown retains closing callbacks after child exit until observation sett
     if (!pid) throw new Error("Missing owned child");
     holding = true;
     ws.send(
-      encodeFrame(
-        {
-          ref: a.ref,
-          streamId: ticket.streamId,
-          kind: "input",
-          sequence: 0,
-          byteLength: 1,
-        },
-        new Uint8Array([65]),
-      ),
+      JSON.stringify({
+        ref: a.ref,
+        streamId: ticket.streamId,
+        target: a.target,
+        kind: "resize",
+        dimensions: { cols: 100, rows: 30 },
+        controlSequence: 0,
+        throughInput: null,
+      }),
     );
     await vi.waitFor(() => expect(observing).toBe(true));
     ws.close();

@@ -46,10 +46,13 @@ export function listCommand(opts?: {
       return;
     }
 
-    const [sessionsList, mainRepoPath] = yield* Effect.all([
-      TmuxService.use((service) => service.listSessions),
-      WorktreeService.use((service) => service.getMainWorktreePath()),
-    ]);
+    const [sessionsList, mainRepoPath] = yield* Effect.all(
+      [
+        TmuxService.use((service) => service.listSessions),
+        WorktreeService.use((service) => service.getMainWorktreePath()),
+      ],
+      { concurrency: 1 },
+    );
     const sessions = sessionsList ?? [];
     const defaultBranch = mainRepoPath
       ? yield* WorktreeService.use((service) =>
@@ -59,38 +62,48 @@ export function listCommand(opts?: {
 
     const cwd = process.cwd();
     const worktreeData = yield* Effect.mapError(
-      Effect.forEach(nonBareWorktrees, (wt) =>
-        Effect.gen(function* () {
-          const branch = wt.branch || "(unknown)";
-          const target = yield* canonicalSessionTarget(
-            workspaceSessionTarget(
-              mainRepoPath ?? worktrees[0]?.path ?? wt.path,
-              wt,
-            ),
-          );
-          const session = findWorkspaceSession(sessions, target);
-          const sessionName = session?.name ?? workspaceSessionName(target);
-          const statusOptions = json ? { logWarnings: false } : undefined;
-          const [changesCount, syncStatus] = yield* Effect.all([
-            WorktreeService.use((service) =>
-              service.getChangedFileCount(wt.path, statusOptions),
-            ),
-            defaultBranch
-              ? WorktreeService.use((service) =>
-                  service.getAheadBehind(wt.path, defaultBranch, statusOptions),
-                )
-              : Effect.succeed(null),
-          ]);
+      Effect.forEach(
+        nonBareWorktrees,
+        (wt) =>
+          Effect.gen(function* () {
+            const branch = wt.branch || "(unknown)";
+            const target = yield* canonicalSessionTarget(
+              workspaceSessionTarget(
+                mainRepoPath ?? worktrees[0]?.path ?? wt.path,
+                wt,
+              ),
+            );
+            const session = findWorkspaceSession(sessions, target);
+            const sessionName = session?.name ?? workspaceSessionName(target);
+            const statusOptions = json ? { logWarnings: false } : undefined;
+            const [changesCount, syncStatus] = yield* Effect.all(
+              [
+                WorktreeService.use((service) =>
+                  service.getChangedFileCount(wt.path, statusOptions),
+                ),
+                defaultBranch
+                  ? WorktreeService.use((service) =>
+                      service.getAheadBehind(
+                        wt.path,
+                        defaultBranch,
+                        statusOptions,
+                      ),
+                    )
+                  : Effect.succeed(null),
+              ],
+              { concurrency: 1 },
+            );
 
-          return {
-            branch,
-            path: relative(cwd, wt.path) || ".",
-            session,
-            sessionName,
-            changesCount,
-            syncStatus,
-          };
-        }),
+            return {
+              branch,
+              path: relative(cwd, wt.path) || ".",
+              session,
+              sessionName,
+              changesCount,
+              syncStatus,
+            };
+          }),
+        { concurrency: 1 },
       ),
       (error) =>
         commandError(

@@ -91,10 +91,13 @@ export function createExecuteRemoveProject(deps: ProjectActionDeps) {
         );
       }
 
-      const resolved = yield* Effect.forEach(repo.worktrees, (worktree) =>
-        TmuxService.use((service) =>
-          service.resolveSession(workspaceSessionTarget(repoPath, worktree)),
-        ),
+      const resolved = yield* Effect.forEach(
+        repo.worktrees,
+        (worktree) =>
+          TmuxService.use((service) =>
+            service.resolveSession(workspaceSessionTarget(repoPath, worktree)),
+          ),
+        { concurrency: 1 },
       );
       const sessionNames = resolved.flatMap((session) =>
         session ? [session.name] : [],

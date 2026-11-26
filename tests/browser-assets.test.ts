@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
 import { describe, expect } from "vitest";
+import { dependencies } from "../package.json";
 import { test } from "./helpers/temp-dir";
 
 const root = resolve(import.meta.dirname, "..");
@@ -82,20 +83,17 @@ console.log(JSON.stringify(bodies));`,
       expect(asset.headers["x-content-type-options"]).toBe("nosniff");
     }
     const notices = assets["/third-party-licenses.txt"]?.body;
-    expect(notices).toContain("@xterm/xterm 6.0.0");
-    expect(notices).toContain("@xterm/addon-fit 0.11.0");
-    expect(notices).toContain("effect 4.1.2");
     expect(notices).toBe(
       [
-        `@xterm/xterm 6.0.0\n\n${await Bun.file(join(root, "docs/licenses/xterm-MIT.txt")).text()}`,
-        `@xterm/addon-fit 0.11.0\n\n${await Bun.file(join(root, "docs/licenses/xterm-addon-fit-MIT.txt")).text()}`,
-        `effect 4.1.2\n\n${await Bun.file(join(root, "docs/licenses/effect-MIT.txt")).text()}`,
+        `@xterm/xterm ${dependencies["@xterm/xterm"]}\n\n${await Bun.file(join(root, "docs/licenses/xterm-MIT.txt")).text()}`,
+        `@xterm/addon-fit ${dependencies["@xterm/addon-fit"]}\n\n${await Bun.file(join(root, "docs/licenses/xterm-addon-fit-MIT.txt")).text()}`,
+        `effect ${dependencies.effect}\n\n${await Bun.file(join(root, "docs/licenses/effect-MIT.txt")).text()}`,
       ].join("\n\n"),
     );
     const info = JSON.parse(assets["/build-info.json"]?.body ?? "{}");
     expect(info.bun).toBe(Bun.version);
     expect(info.dependencies["@xterm/xterm"]).toEqual({
-      version: "6.0.0",
+      version: dependencies["@xterm/xterm"],
       license: "MIT",
     });
     expect(info.inputs["src/browser/client/main.ts"]).toMatch(/^[a-f0-9]{64}$/);

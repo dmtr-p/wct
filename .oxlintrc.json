@@ -35,14 +35,18 @@
     "effecttsgo/crypto-random-uuid-in-effect": "error",
     "effecttsgo/effect-do-notation": "error",
     "effecttsgo/extends-native-error": "warn",
+    "effecttsgo/for-loop-push-to-for-each": "warn",
     "effecttsgo/global-console-in-effect": "error",
     "effecttsgo/global-date-in-effect": "error",
     "effecttsgo/global-fetch-in-effect": "error",
     "effecttsgo/global-random-in-effect": "error",
     "effecttsgo/global-timers-in-effect": "error",
     "effecttsgo/instance-of-schema": "error",
+    "effecttsgo/missing-concurrency-option": "warn",
     "effecttsgo/nested-effect-gen-yield": "error",
     "effecttsgo/process-env-in-effect": "error",
+    "effecttsgo/promise-all-in-effect": "warn",
+    "effecttsgo/promise-race-in-effect": "warn",
     "effecttsgo/unsafe-effect-type-assertion": "warn"
   },
   "overrides": [

@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { TestConsole } from "effect/testing";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { maybeAttachSession } from "../src/commands/session";
 import { runBunPromise } from "../src/effect/runtime";
@@ -45,7 +46,6 @@ describe("automatic session attachment", { concurrent: false }, () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     if (stdinDescriptor)
       Object.defineProperty(process.stdin, "isTTY", stdinDescriptor);
@@ -81,22 +81,22 @@ describe("automatic session attachment", { concurrent: false }, () => {
   ])(
     "warns without failing or attaching for $name",
     async ({ resolve, warning }) => {
-      const logs = vi.spyOn(console, "log").mockImplementation(() => {});
       const attach = vi.fn(() => Effect.void);
       const switchSession = vi.fn(() => Effect.void);
-      await expect(
-        runBunPromise(
-          withTestServices(maybeAttachSession(session.name, false, env), {
-            tmux: {
-              ...noopTmuxService,
-              resolveSession: resolve,
-              attachSession: attach,
-              switchSession,
-            },
-          }),
+      const logs = await runBunPromise(
+        withTestServices(maybeAttachSession(session.name, false, env), {
+          tmux: {
+            ...noopTmuxService,
+            resolveSession: resolve,
+            attachSession: attach,
+            switchSession,
+          },
+        }).pipe(
+          Effect.andThen(TestConsole.logLines),
+          Effect.provide(TestConsole.layer),
         ),
-      ).resolves.toBeUndefined();
-      const output = logs.mock.calls.map((args) => String(args[0])).join("\n");
+      );
+      const output = logs.join("\n");
       expect(output).toContain(warning);
       expect(output).toContain(
         "Inspect the tmux sessions and retry once Workspace ownership is verified.",
@@ -111,7 +111,6 @@ describe("automatic session attachment", { concurrent: false }, () => {
     "uses the verified session ID with TMUX=%s",
     async (tmux) => {
       vi.stubEnv("TMUX", tmux);
-      vi.spyOn(console, "log").mockImplementation(() => {});
       const attach = vi.fn(() => Effect.void);
       const switchSession = vi.fn(() => Effect.void);
       await runBunPromise(
@@ -122,7 +121,7 @@ describe("automatic session attachment", { concurrent: false }, () => {
             attachSession: attach,
             switchSession,
           },
-        }),
+        }).pipe(Effect.provide(TestConsole.layer)),
       );
       expect(tmux ? switchSession : attach).toHaveBeenCalledWith(session.id);
       expect(tmux ? attach : switchSession).not.toHaveBeenCalled();

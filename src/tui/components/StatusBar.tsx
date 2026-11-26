@@ -34,11 +34,11 @@ function getHints(
           "→:details",
           "p:PR actions",
           "enter:open PR",
-          hasClient && "space:switch",
+          hasClient ? "space:start/switch" : "space:start",
           "o:open",
           "a:add",
         ),
-        join("u:up", hasClient && "d:down", "c:close", "/:search", "q:quit"),
+        join("u:up", "d:down", "c:close", "/:search", "q:quit"),
       ];
     case "Search":
       return ["type to filter", "esc:cancel  enter:done"];
@@ -53,8 +53,8 @@ function getHints(
             "↑↓:navigate",
             canCollapse && "←:collapse",
             hasClient && "space:jump",
-            hasClient && "z:zoom",
-            hasClient && "x:kill",
+            "z:zoom",
+            "x:kill",
           ),
           join("/:search", "q:quit"),
         ];
@@ -65,11 +65,11 @@ function getHints(
           canCollapse && "←:collapse",
           "p:PR actions",
           "enter:open PR",
-          hasClient && "space:action",
+          "space:action",
           "o:open",
           "a:add",
         ),
-        join("u:up", hasClient && "d:down", "c:close", "/:search", "q:quit"),
+        join("u:up", "d:down", "c:close", "/:search", "q:quit"),
       ];
     case "ConfirmKill":
     case "ConfirmAgentKill":

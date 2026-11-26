@@ -19,8 +19,10 @@ mouse targets aligned with the list.
 
 Projects stay expanded. Use Up/Down to navigate, Right to show Workspace
 details, and Left to hide them. Multiple Workspaces can remain expanded.
-Pane rows support jumping to a pane, toggling its zoom, and killing it with
-confirmation.
+Use `z` to toggle zoom on the selected pane, or press `x` and then Enter to
+close it. Space starts a Workspace without a session or opens the selected PR
+link. These actions work without an attached tmux client. Jumping to a pane
+or switching to an existing session requires a selected client.
 
 Open validation expands discovered Workspaces, including after a later phase
 fails. Existing worktree actions show progress under the checkout path they

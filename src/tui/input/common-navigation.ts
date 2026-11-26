@@ -1,5 +1,4 @@
 import type { Key } from "ink";
-import type { TmuxClient } from "../../services/tmux";
 import type { RepoInfo } from "../hooks/useRegistry";
 import { Mode, type TreeItem } from "../types";
 
@@ -7,7 +6,6 @@ export interface CommonNavigationContext {
   treeItems: TreeItem[];
   filteredRepos: RepoInfo[];
   selectedIndex: number;
-  tmuxClient: TmuxClient | null;
   setMode: (m: Mode) => void;
   setSearchQuery: (q: string) => void;
   prepareOpenModal: () => void;
@@ -35,7 +33,7 @@ export function handleCommonNavigationInput(
     return true;
   }
 
-  if (input === " " && ctx.tmuxClient) {
+  if (input === " ") {
     ctx.handleSpaceSwitch();
     return true;
   }

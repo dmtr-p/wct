@@ -97,7 +97,7 @@ export function handleExpandedInput(
     return;
   }
 
-  if (input === "z" && ctx.tmuxClient) {
+  if (input === "z") {
     const selectedPane = resolveSelectedPane({
       repos: ctx.filteredRepos,
       items: ctx.treeItems,
@@ -113,7 +113,7 @@ export function handleExpandedInput(
     return;
   }
 
-  if (input === "x" && ctx.tmuxClient) {
+  if (input === "x") {
     const selectedPane = resolveSelectedPane({
       repos: ctx.filteredRepos,
       items: ctx.treeItems,

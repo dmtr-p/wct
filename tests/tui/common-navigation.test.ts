@@ -38,7 +38,6 @@ function makeCtx(overrides?: Partial<ExpandedContext>): ExpandedContext {
     treeItems: [],
     filteredRepos: [],
     selectedIndex: 0,
-    tmuxClient: { tty: "/dev/pts/1", session: "test" },
     lifecycle: new Map(),
     setMode: vi.fn(),
     setSearchQuery: vi.fn(),
@@ -171,7 +170,7 @@ describe.each([
     ["d", "handleDownSelectedWorktree"],
     ["a", "prepareAddProjectModal"],
   ] as const)("%s invokes %s once without a tmux client", (input, action) => {
-    const ctx = makeCtx({ tmuxClient: null });
+    const ctx = makeCtx();
 
     handleInput(ctx, input, noKey);
 
@@ -198,14 +197,11 @@ describe.each([
     expect(ctx.setSearchQuery).toHaveBeenCalledExactlyOnceWith("");
   });
 
-  test.each([true, false])(
-    "space respects tmux client availability: %s",
-    (hasClient) => {
-      const ctx = makeCtx(hasClient ? {} : { tmuxClient: null });
+  test("space routes the selected row action once", () => {
+    const ctx = makeCtx();
 
-      handleInput(ctx, " ", noKey);
+    handleInput(ctx, " ", noKey);
 
-      expect(ctx.handleSpaceSwitch).toHaveBeenCalledTimes(hasClient ? 1 : 0);
-    },
-  );
+    expect(ctx.handleSpaceSwitch).toHaveBeenCalledOnce();
+  });
 });

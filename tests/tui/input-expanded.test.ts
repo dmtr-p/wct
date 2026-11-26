@@ -51,7 +51,6 @@ function makeNavCtx(overrides?: Partial<NavigateContext>): NavigateContext {
     treeItems: [],
     filteredRepos: [],
     selectedIndex: 0,
-    tmuxClient: { tty: "/dev/pts/1", session: "test" },
     lifecycle: new Map(),
     setMode: vi.fn(),
     setSearchQuery: vi.fn(),
@@ -275,7 +274,7 @@ describe("handleExpandedInput", () => {
     expect(ctx.expandWorktree).not.toHaveBeenCalled();
   });
 
-  test("space with tmuxClient calls handleSpaceSwitch", () => {
+  test("space calls handleSpaceSwitch", () => {
     const ctx = makeExpCtx();
     handleExpandedInput(ctx, " ", noKey);
     expect(ctx.handleSpaceSwitch).toHaveBeenCalled();
@@ -287,16 +286,10 @@ describe("handleExpandedInput", () => {
     expect(ctx.prepareOpenModal).toHaveBeenCalled();
   });
 
-  test("d with tmuxClient calls handleDownSelectedWorktree", () => {
+  test("d calls handleDownSelectedWorktree", () => {
     const ctx = makeExpCtx();
     handleExpandedInput(ctx, "d", noKey);
     expect(ctx.handleDownSelectedWorktree).toHaveBeenCalled();
-  });
-
-  test("d without tmuxClient calls handleDownSelectedWorktree", () => {
-    const ctx = makeExpCtx({ tmuxClient: null });
-    handleExpandedInput(ctx, "d", noKey);
-    expect(ctx.handleDownSelectedWorktree).toHaveBeenCalledOnce();
   });
 
   test("u calls prepareUpModal", () => {
@@ -318,7 +311,7 @@ describe("handleExpandedInput", () => {
     expect(ctx.setSearchQuery).toHaveBeenCalledWith("");
   });
 
-  test("z with tmuxClient and valid pane calls zoomPane then refreshSessions", async () => {
+  test("z with a selected pane calls zoomPane then refreshSessions", async () => {
     vi.mocked(resolveSelectedPane).mockReturnValue({
       pane: {
         paneId: "%5",
@@ -339,13 +332,13 @@ describe("handleExpandedInput", () => {
     });
   });
 
-  test("z with tmuxClient:null is a no-op", () => {
-    const ctx = makeExpCtx({ tmuxClient: null });
+  test("z without a selected pane is a no-op", () => {
+    const ctx = makeExpCtx();
     handleExpandedInput(ctx, "z", noKey);
     expect(ctx.zoomPane).not.toHaveBeenCalled();
   });
 
-  test("x with tmuxClient and valid pane sets ConfirmKill mode", () => {
+  test("x with a selected pane sets ConfirmKill mode without a client", () => {
     vi.mocked(resolveSelectedPane).mockReturnValue({
       pane: {
         paneId: "%5",
@@ -372,8 +365,8 @@ describe("handleExpandedInput", () => {
     expect(ctx.prepareAddProjectModal).toHaveBeenCalled();
   });
 
-  test("x with tmuxClient:null is a no-op", () => {
-    const ctx = makeExpCtx({ tmuxClient: null });
+  test("x without a selected pane is a no-op", () => {
+    const ctx = makeExpCtx();
     handleExpandedInput(ctx, "x", noKey);
     expect(ctx.captureTreeReturnPosition).not.toHaveBeenCalled();
     expect(ctx.setMode).not.toHaveBeenCalled();

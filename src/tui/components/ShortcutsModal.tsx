@@ -13,7 +13,7 @@ const SHORTCUTS = [
   ["← / →", "collapse / show details"],
   ["enter", "open selected PR in GitHub"],
   ["p", "PR actions"],
-  ["space", "switch or activate"],
+  ["space", "start session, switch, or open link"],
   ["o", "open worktree"],
   ["u", "start session"],
   ["d", "stop session"],
@@ -24,7 +24,7 @@ const SHORTCUTS = [
   ["/", "search"],
   ["r", "refresh pull requests"],
   ["z", "zoom selected pane"],
-  ["x", "kill selected pane"],
+  ["x", "kill selected pane (confirm)"],
   ["q", "quit"],
 ] as const;
 

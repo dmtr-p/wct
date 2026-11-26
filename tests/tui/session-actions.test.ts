@@ -75,6 +75,7 @@ function makeDeps(
     treeItems: [],
     filteredRepos: [],
     sessions: [],
+    tmuxClient: { tty: "/dev/pts/0", session: "other" },
     selectedIndex: 0,
     mode: Mode.Navigate,
     lifecycle: new Map(),
@@ -411,7 +412,7 @@ describe("createHandleSpaceSwitch", () => {
     },
   );
 
-  test("fires detail item action when selected", () => {
+  test("opens a PR detail action without a tmux client", () => {
     const action = vi.fn();
     const items: TreeItem[] = [
       {
@@ -427,6 +428,7 @@ describe("createHandleSpaceSwitch", () => {
     const deps = makeDeps({
       treeItems: items,
       selectedIndex: 0,
+      tmuxClient: null,
     });
     const handleSpace = createHandleSpaceSwitch(deps);
 
@@ -434,7 +436,7 @@ describe("createHandleSpaceSwitch", () => {
     expect(action).toHaveBeenCalled();
   });
 
-  test("switches to existing tmux session", () => {
+  test("switches to an existing tmux session only with a selected client", () => {
     const items: TreeItem[] = [
       { type: "worktree", repoIndex: 0, worktreeIndex: 0 },
     ];
@@ -468,9 +470,12 @@ describe("createHandleSpaceSwitch", () => {
       ],
       switchSession: vi.fn().mockResolvedValue(true),
     });
-    const handleSpace = createHandleSpaceSwitch(deps);
 
-    handleSpace();
+    createHandleSpaceSwitch({ ...deps, tmuxClient: null })();
+    expect(deps.switchSession).not.toHaveBeenCalled();
+    expect(deps.setLifecycle).not.toHaveBeenCalled();
+
+    createHandleSpaceSwitch(deps)();
     expect(deps.clearActionError).toHaveBeenCalled();
     expect(deps.switchSession).toHaveBeenCalledWith("main", undefined, {
       mainRepoPath: "/repo",
@@ -479,10 +484,18 @@ describe("createHandleSpaceSwitch", () => {
     });
   });
 
-  test("starts new session through the shared up lifecycle when none exists", async () => {
+  test("starts a workspace without a tmux client", async () => {
     const { tuiRuntime } = await import("../../src/tui/runtime");
 
-    const upResult = makeWorkspaceUpResult();
+    const upResult = makeWorkspaceUpResult({
+      attempts: {
+        tmux: {
+          attempted: true,
+          ok: true,
+          value: { _tag: "Created", sessionName: "wt-feat" },
+        },
+      },
+    });
     (tuiRuntime.runPromise as Mock).mockResolvedValue(upResult);
 
     const items: TreeItem[] = [
@@ -505,33 +518,33 @@ describe("createHandleSpaceSwitch", () => {
         ],
       },
     ];
+    const lifetime = createTuiLifetime(async () => {});
     const setLifecycle = vi.fn();
     const deps = makeDeps({
       treeItems: items,
       filteredRepos: repos,
       selectedIndex: 0,
       sessions: [],
+      tmuxClient: null,
+      lifecycleClaims: createLifecycleClaims(lifetime),
       setLifecycle,
     });
     const handleSpace = createHandleSpaceSwitch(deps);
 
     handleSpace();
+    await lifetime.quit();
 
     expect(deps.clearActionError).toHaveBeenCalled();
     expect(setLifecycle).toHaveBeenCalled();
-    await vi.waitFor(() => {
-      expect(workspaceUse).toHaveBeenCalled();
-      expect(workspaceUp).toHaveBeenCalledWith({
-        path: "/repo/feat",
-        reporter: expect.anything(),
-      });
-      expect(tuiRuntime.runPromise).toHaveBeenCalledWith(
-        "mock-workspace-effect",
-      );
+    expect(workspaceUse).toHaveBeenCalled();
+    expect(workspaceUp).toHaveBeenCalledWith({
+      path: "/repo/feat",
+      reporter: expect.anything(),
     });
-    await vi.waitFor(() => {
-      expect(deps.refreshAll).toHaveBeenCalled();
-    });
+    expect(tuiRuntime.runPromise).toHaveBeenCalledWith("mock-workspace-effect");
+    expect(deps.refreshAll).toHaveBeenCalled();
+    expect(deps.waitForLifecyclePresentationCleanup).not.toHaveBeenCalled();
+    expect(deps.switchSession).not.toHaveBeenCalled();
   });
 
   test("preserves successful WorkspaceService.up tmux result for auto-switch", async () => {

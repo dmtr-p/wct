@@ -37,7 +37,6 @@ function makeCtx(overrides?: Partial<NavigateContext>): NavigateContext {
     treeItems: [],
     filteredRepos: [],
     selectedIndex: 0,
-    tmuxClient: { tty: "/dev/pts/1", session: "test" },
     lifecycle: new Map(),
     setMode: vi.fn(),
     setSearchQuery: vi.fn(),
@@ -69,28 +68,16 @@ describe("handleNavigateInput", () => {
     expect(ctx.prepareOpenModal).toHaveBeenCalled();
   });
 
-  test("space calls handleSpaceSwitch when tmuxClient is set", () => {
+  test("space calls handleSpaceSwitch", () => {
     const ctx = makeCtx();
     handleNavigateInput(ctx, " ", noKey);
     expect(ctx.handleSpaceSwitch).toHaveBeenCalled();
   });
 
-  test("space does NOT call handleSpaceSwitch when tmuxClient is null", () => {
-    const ctx = makeCtx({ tmuxClient: null });
-    handleNavigateInput(ctx, " ", noKey);
-    expect(ctx.handleSpaceSwitch).not.toHaveBeenCalled();
-  });
-
-  test("d calls handleDownSelectedWorktree when tmuxClient is set", () => {
+  test("d calls handleDownSelectedWorktree", () => {
     const ctx = makeCtx();
     handleNavigateInput(ctx, "d", noKey);
     expect(ctx.handleDownSelectedWorktree).toHaveBeenCalled();
-  });
-
-  test("d calls handleDownSelectedWorktree when tmuxClient is null", () => {
-    const ctx = makeCtx({ tmuxClient: null });
-    handleNavigateInput(ctx, "d", noKey);
-    expect(ctx.handleDownSelectedWorktree).toHaveBeenCalledOnce();
   });
 
   test("a calls prepareAddProjectModal", () => {

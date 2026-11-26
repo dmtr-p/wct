@@ -104,6 +104,7 @@ function makeDeps(overrides: Partial<SessionActionDeps> = {}) {
     treeItems: [],
     filteredRepos: [],
     sessions: [],
+    tmuxClient: null,
     selectedIndex: 0,
     mode: Mode.Navigate,
     lifecycle: new Map(),

@@ -51,6 +51,7 @@ export interface SessionActionDeps extends SessionHandoffDeps {
   treeItems: TreeItem[];
   filteredRepos: RepoInfo[];
   sessions: TmuxSessionInfo[];
+  tmuxClient: TmuxClient | null;
   selectedIndex: number;
   mode: Mode;
   lifecycle: LifecycleState;
@@ -222,6 +223,7 @@ export function createHandleSpaceSwitch(deps: SessionActionDeps) {
       target: sessionTarget,
     } = resolveWorktreeSession(deps.sessions, repo.repoPath, wt);
     if (session) {
+      if (!deps.tmuxClient) return;
       deps.clearActionError();
       const run = () =>
         deps
@@ -248,7 +250,7 @@ export function createHandleSpaceSwitch(deps: SessionActionDeps) {
         repoPath: repo.repoPath,
         project: repo.project,
         branch: wt.branch,
-        autoSwitch: true,
+        autoSwitch: deps.tmuxClient !== null,
       });
     }
   };

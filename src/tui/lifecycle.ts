@@ -29,7 +29,7 @@ export interface LifecycleTarget {
 
 export interface LifecycleEntry extends LifecycleTarget {
   operation: WorkspaceOperation;
-  shutdownSession?: Pick<WorkspaceSession, "name" | "id" | "server">;
+  shutdownSession?: Pick<WorkspaceSession, "name" | "id" | "server"> | null;
   /** Display name only — not part of the Workspace Identity. */
   project: string;
   phase: LifecyclePhase;

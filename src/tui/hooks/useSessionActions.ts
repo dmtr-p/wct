@@ -137,7 +137,7 @@ export function createSwitchClientAwayFromSessions(deps: SessionActionDeps) {
               id === confirmed.id && server === confirmed.server,
           );
           if (listed) excludedFallbacks.add(listed.name);
-        } else if (!owned) {
+        } else if (!owned && confirmed !== null) {
           excludedFallbacks.add(
             confirmed?.name ?? workspaceSessionName(target),
           );
@@ -311,7 +311,9 @@ export function createExecuteDown(deps: SessionActionDeps) {
       resultWarnings: (result) => result.warnings.map(formatWorkspaceWarning),
       entry: {
         operation: "down",
-        shutdownSession: confirmation?.session ?? { name: sessionName },
+        shutdownSession: confirmation
+          ? confirmation.session
+          : { name: sessionName },
         repoPath,
         project,
         branch,
@@ -375,11 +377,13 @@ export function createHandleCloseWorktree(deps: SessionActionDeps) {
       wt.path,
     );
     if (!agentItemId) deps.captureTreeReturnPosition("close");
-    deps.confirmCloseReturnModeRef.current = agentItemId
-      ? deps.mode
-      : deps.mode.type === "Expanded"
-        ? Mode.Expanded(workspaceKey)
-        : Mode.Navigate;
+    const currentMode = deps.mode;
+    deps.confirmCloseReturnModeRef.current =
+      agentItemId || currentMode.type === "Navigate"
+        ? currentMode
+        : currentMode.type === "Expanded"
+          ? Mode.Expanded(workspaceKey)
+          : Mode.Navigate;
     const mode = Mode.ConfirmClose(
       sessionName,
       wt.branch,
@@ -431,7 +435,9 @@ export function createExecuteClose(deps: SessionActionDeps) {
       resultWarnings: (result) => result.warnings.map(formatWorkspaceWarning),
       entry: {
         operation: "close",
-        shutdownSession: confirmation?.session ?? { name: sessionName },
+        shutdownSession: confirmation
+          ? confirmation.session
+          : { name: sessionName },
         repoPath,
         project,
         branch,

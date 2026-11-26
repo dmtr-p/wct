@@ -6,12 +6,14 @@ import {
   RegistrationId,
   type WorkspaceIdentityKey,
 } from "../../src/services/identities";
+import { workspaceSessionName } from "../../src/services/session-identity";
 import {
   type WorkspaceCloseResult,
   type WorkspacePhase,
   type WorkspaceReporter,
   type WorkspaceUpResult,
 } from "../../src/services/workspace-service";
+import type { WorkspaceConfirmation } from "../../src/services/workspace-target";
 import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
 import type { SessionActionDeps } from "../../src/tui/hooks/useSessionActions";
 import {
@@ -55,6 +57,14 @@ const workspaceUse = vi.hoisted(() =>
     f({ up: workspaceUp, down: workspaceDown, close: workspaceClose }),
   ),
 );
+
+const confirmationWithSession = {
+  target: { mainRepoPath: "/repo", branch: "feat", worktreePath: "/tmp/wt" },
+  checkout: null,
+  registration: null,
+  configFiles: "",
+  session: { name: "target-session", id: "$1", server: "test-server" },
+} satisfies WorkspaceConfirmation;
 
 vi.mock("../../src/tui/runtime", () => ({
   tuiRuntime: {
@@ -256,6 +266,35 @@ describe("createSwitchClientAwayFromSessions", () => {
     ).resolves.toBe(true);
     expect(deps.detachClient).toHaveBeenCalledWith(client);
     expect(deps.switchSession).not.toHaveBeenCalled();
+  });
+
+  test("can use a matching name when another shutdown confirmed no session", async () => {
+    const fallback = workspaceSessionName(confirmationWithSession.target);
+    const client = { tty: "/dev/pts/0", session: "target" };
+    const deps = makeDeps({
+      discoverClient: vi.fn().mockResolvedValue({ type: "single", client }),
+      refreshSessions: vi.fn().mockResolvedValue([
+        { name: "target", attached: true },
+        { name: fallback, attached: false },
+      ]),
+    });
+    expect(
+      deps.lifecycleClaims.claim({
+        operation: "close",
+        repoPath: "/repo",
+        branch: "feat",
+        worktreePath: "/tmp/wt",
+        shutdownSession: null,
+        project: "proj",
+        phase: { _tag: "Preparing" },
+      }),
+    ).toBe(true);
+
+    await expect(
+      createSwitchClientAwayFromSessions(deps)(["target"]),
+    ).resolves.toBe(true);
+    expect(deps.switchSession).toHaveBeenCalledWith(fallback, client);
+    expect(deps.detachClient).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -798,17 +837,20 @@ describe("createExecuteClose", () => {
       "/repo",
       "proj",
       false,
+      undefined,
+      undefined,
+      confirmationWithSession,
     );
 
     expect(
-      lifecycle.has(
+      lifecycle.get(
         lifecycleIdentityKey({
           repoPath: "/repo",
           branch: "feat",
           worktreePath: "/tmp/wt",
         }),
-      ),
-    ).toBe(true);
+      )?.shutdownSession,
+    ).toEqual(confirmationWithSession.session);
     await executeClose(
       "target-session",
       "feat",
@@ -1152,17 +1194,18 @@ describe("createExecuteDown", () => {
       "/tmp/wt",
       "/repo",
       "proj",
+      confirmationWithSession,
     );
 
     expect(
-      lifecycle.has(
+      lifecycle.get(
         lifecycleIdentityKey({
           repoPath: "/repo",
           branch: "feat",
           worktreePath: "/tmp/wt",
         }),
-      ),
-    ).toBe(true);
+      )?.shutdownSession,
+    ).toEqual(confirmationWithSession.session);
     await executeDown("target-session", "feat", "/tmp/wt", "/repo", "proj");
     expect(deps.showActionError).toHaveBeenCalledWith(
       expect.stringContaining("'feat' is busy"),

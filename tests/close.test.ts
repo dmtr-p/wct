@@ -257,14 +257,12 @@ describe("closeCommand", () => {
         worktree: mocks.worktree,
       },
     );
-    // 3 branch confirmations + 1 force-remove confirmation
     expect(mocks.confirmSpy).toHaveBeenCalledTimes(4);
     expect(mocks.confirmSpy).toHaveBeenCalledWith(
       "Worktree has uncommitted changes. Force remove anyway?",
     );
     expect(forceRemoveCalled).toBe(true);
     expect(mocks.tmuxCalls).toEqual(["$1", "$2", "$3"]);
-    // feature-a, feature-b (blocked), feature-b (force), feature-c
     expect(mocks.worktreeCalls).toHaveLength(4);
   });
 

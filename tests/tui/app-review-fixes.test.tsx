@@ -67,7 +67,7 @@ describe("App.tsx review fixes (real App)", () => {
       // A lone ESC sits in Ink's pending-escape buffer for 20ms (it could be
       // the start of a CSI sequence) before it is flushed as the escape key —
       // wait past that flush, not just event-loop ticks.
-      await sendKeys(rendered.stdin, "\x1b"); // esc: cancel back to Navigate
+      await sendKeys(rendered.stdin, "\x1b");
       await new Promise((resolve) => setTimeout(resolve, 60));
       await tick(5);
 
@@ -310,7 +310,7 @@ describe("App.tsx review fixes (real App)", () => {
     try {
       await waitForWorktreeList(rendered);
 
-      await sendKeys(rendered.stdin, "/"); // enter Search
+      await sendKeys(rendered.stdin, "/");
       // X10 press/release at col 5, row 12. Payloads must not enter Search.
       await sendKeys(rendered.stdin, "\x1b[M %,\x1b[M#%,");
       await sendKeys(rendered.stdin, "f");
@@ -330,7 +330,7 @@ describe("App.tsx review fixes (real App)", () => {
     try {
       await waitForWorktreeList(rendered);
 
-      await sendKeys(rendered.stdin, "/"); // enter Search
+      await sendKeys(rendered.stdin, "/");
       // Coordinates 163/137 encode as C3 A9 (é). The adapter must count three
       // raw payload bytes, even though UTF-8 decoding would produce two chars.
       await sendKeys(rendered.stdin, "\x1b[M é\x1b[M#é");
@@ -351,7 +351,7 @@ describe("App.tsx review fixes (real App)", () => {
     try {
       await waitForWorktreeList(rendered);
 
-      await sendKeys(rendered.stdin, "/"); // enter Search
+      await sendKeys(rendered.stdin, "/");
       // Col 100 encodes as the invalid UTF-8 byte 0x84. Write raw bytes:
       // a string would re-encode the value.
       rendered.stdin.write(
@@ -388,7 +388,7 @@ describe("App.tsx review fixes (real App)", () => {
     try {
       await waitForWorktreeList(rendered);
 
-      await sendKeys(rendered.stdin, "/"); // enter Search
+      await sendKeys(rendered.stdin, "/");
       // Ink's paste channel delivers the text as one edit. Search remains
       // one row even when the clipboard contains a newline.
       await sendKeys(rendered.stdin, "\x1b[200~feat\nure\x1b[201~");

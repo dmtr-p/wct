@@ -139,11 +139,11 @@ export function AddProjectModal({
       }
       if (key.return && !key.ctrl && currentField === "path") {
         autoFillName();
-        setFocusIndex(1); // advance to name
+        setFocusIndex(1);
         return;
       }
       if (key.return && !key.ctrl && currentField === "name") {
-        setFocusIndex(2); // advance to submit
+        setFocusIndex(2);
         return;
       }
     },

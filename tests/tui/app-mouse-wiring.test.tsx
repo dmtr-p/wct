@@ -96,9 +96,9 @@ describe("App mouse selection and viewport behavior", () => {
         // Rows after auto-expand: repo-1(0), main(1), feature/a(2),
         // feature/b(3). Select feature/a with the keyboard, then expand it
         // with the real right-arrow handler (handleNavigateInput).
-        await sendKeys(rendered.stdin, "\x1b[B"); // down: repo -> main
-        await sendKeys(rendered.stdin, "\x1b[B"); // down: main -> feature/a
-        await sendKeys(rendered.stdin, "\x1b[C"); // right: expand feature/a
+        await sendKeys(rendered.stdin, "\x1b[B");
+        await sendKeys(rendered.stdin, "\x1b[B");
+        await sendKeys(rendered.stdin, "\x1b[C");
 
         expect(selectedLine(rendered.lines())).toContain("feature/a");
 
@@ -143,16 +143,16 @@ describe("App mouse selection and viewport behavior", () => {
         await tick(20);
         expect(rendered.output()).toContain("feature/a");
 
-        await sendKeys(rendered.stdin, "\x1b[B"); // repo -> main
-        await sendKeys(rendered.stdin, "\x1b[B"); // main -> feature/a
-        await sendKeys(rendered.stdin, "\x1b[C"); // expand feature/a
+        await sendKeys(rendered.stdin, "\x1b[B");
+        await sendKeys(rendered.stdin, "\x1b[B");
+        await sendKeys(rendered.stdin, "\x1b[C");
 
         // "r" is Navigate-only, so collapse out of Expanded before refreshing
         // the fixture PRs through the keyboard action, then re-expand.
-        await sendKeys(rendered.stdin, "\x1b[D"); // left: collapse to Navigate
-        await sendKeys(rendered.stdin, "r"); // refresh PRs for repo "alpha"
+        await sendKeys(rendered.stdin, "\x1b[D");
+        await sendKeys(rendered.stdin, "r");
         await tick(15);
-        await sendKeys(rendered.stdin, "\x1b[C"); // right: re-expand feature/a
+        await sendKeys(rendered.stdin, "\x1b[C");
 
         // Rows while Expanded: repo-1(0), main(1), feature/a(2), PR-detail(3),
         // feature/b(4). Confirm the PR detail row actually rendered before
@@ -198,19 +198,19 @@ describe("App mouse selection and viewport behavior", () => {
         await tick(20);
         expect(rendered.output()).toContain("feature/c");
 
-        await sendKeys(rendered.stdin, "\x1b[B"); // repo -> main
-        await sendKeys(rendered.stdin, "\x1b[B"); // main -> feature/a
-        await sendKeys(rendered.stdin, "r"); // fetch PRs (Navigate-only key)
+        await sendKeys(rendered.stdin, "\x1b[B");
+        await sendKeys(rendered.stdin, "\x1b[B");
+        await sendKeys(rendered.stdin, "r");
         await tick(15);
-        await sendKeys(rendered.stdin, "\x1b[C"); // right: expand feature/a
+        await sendKeys(rendered.stdin, "\x1b[C");
         expect(rendered.output()).toContain("#7");
 
         // Items while Expanded: repo-1(0), main(1), feature/a(2),
         // PR-detail(3), feature/b(4), feature/c(5). Walk the cursor PAST the
         // detail block onto feature/b — Expanded ↑/↓ navigates the whole
         // tree without exiting the mode.
-        await sendKeys(rendered.stdin, "\x1b[B"); // feature/a -> PR detail
-        await sendKeys(rendered.stdin, "\x1b[B"); // PR detail -> feature/b
+        await sendKeys(rendered.stdin, "\x1b[B");
+        await sendKeys(rendered.stdin, "\x1b[B");
         expect(selectedLine(rendered.lines())).toContain("feature/b");
 
         // Click feature/c at item 5. Selection recovery must retain the
@@ -327,7 +327,7 @@ describe("App mouse selection and viewport behavior", () => {
         await tick(20);
         await vi.waitFor(() => expect(rendered.output()).toContain("main"));
 
-        await sendKeys(rendered.stdin, "/"); // enter Search
+        await sendKeys(rendered.stdin, "/");
         // A real click always emits press + release; write both in one stdin
         // chunk. Ink 8 discards both sequences; the adapter must deliver the
         // press separately without letting either half reach the query.
@@ -516,14 +516,14 @@ describe("App mouse selection and viewport behavior", () => {
         // Expanded: repo-1(0), main(1), feature/0(2), PR-detail(3),
         // feature/1(4), … — Expanded ↑/↓ then walks the whole tree without
         // exiting the mode, so the detail row stays rendered.
-        await sendKeys(rendered.stdin, "\x1b[B"); // repo -> main
-        await sendKeys(rendered.stdin, "\x1b[B"); // main -> feature/0
-        await sendKeys(rendered.stdin, "r"); // fetch PRs for repo "alpha"
+        await sendKeys(rendered.stdin, "\x1b[B");
+        await sendKeys(rendered.stdin, "\x1b[B");
+        await sendKeys(rendered.stdin, "r");
         await tick(15);
-        await sendKeys(rendered.stdin, "\x1b[C"); // right: expand feature/0
+        await sendKeys(rendered.stdin, "\x1b[C");
         expect(rendered.output()).toContain("#7");
-        await sendKeys(rendered.stdin, "\x1b[B"); // select PR row
-        await sendKeys(rendered.stdin, "\x1b[C"); // show full title and facts
+        await sendKeys(rendered.stdin, "\x1b[B");
+        await sendKeys(rendered.stdin, "\x1b[C");
 
         // Walk past the expanded PR facts to pin feature/11 to the bottom.
         for (
@@ -568,14 +568,14 @@ describe("App mouse selection and viewport behavior", () => {
         await tick(20);
         await vi.waitFor(() => expect(rendered.output()).toContain("main"));
 
-        await sendKeys(rendered.stdin, "\x1b[B"); // repo -> main
-        await sendKeys(rendered.stdin, "\x1b[B"); // main -> feature/0
-        await sendKeys(rendered.stdin, "r"); // fetch PRs for repo "alpha"
+        await sendKeys(rendered.stdin, "\x1b[B");
+        await sendKeys(rendered.stdin, "\x1b[B");
+        await sendKeys(rendered.stdin, "r");
         await tick(15);
-        await sendKeys(rendered.stdin, "\x1b[C"); // right: expand feature/0
+        await sendKeys(rendered.stdin, "\x1b[C");
         expect(rendered.output()).toContain("#7");
-        await sendKeys(rendered.stdin, "\x1b[B"); // select PR row
-        await sendKeys(rendered.stdin, "\x1b[C"); // show full title and facts
+        await sendKeys(rendered.stdin, "\x1b[B");
+        await sendKeys(rendered.stdin, "\x1b[C");
 
         // Select below the PR title so reflow shifts its visual row, then scroll
         // the selection off-screen before resizing.

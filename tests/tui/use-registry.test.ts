@@ -815,7 +815,6 @@ describe("useRegistry refresh", () => {
     const hook = await renderUseRegistry();
     const loaded = await hook.value.refresh();
     expect(loaded).toHaveLength(1);
-    // `refresh` resolves before React re-renders with the accepted snapshot.
     await vi.waitFor(() => expect(hook.value.repos).toEqual(loaded));
 
     registryFixtures.listRepos.mockRejectedValue(new Error("registry gone"));

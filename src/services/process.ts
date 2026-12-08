@@ -39,7 +39,6 @@ export class ProcessExitError extends Data.TaggedError("ProcessExitError")<{
   args: ReadonlyArray<string>;
   stdout: string;
   stderr: string;
-  /** `null` when the process failed to run or was killed by a signal. */
   exitCode: number | null;
   signal?: string;
   cause?: unknown;
@@ -104,8 +103,6 @@ function collectOutput(
               maxBytes: options.maxOutputBytes,
               onLimit: () => new ProcessOutputLimitError(),
             };
-      // `exitStatus` reports a terminating signal as a value, while `exitCode`
-      // fails on it and loses the collected output.
       const [stdout, stderr, status] = yield* Effect.all(
         [
           decodeText(handle.stdout, limit),
@@ -115,8 +112,7 @@ function collectOutput(
         { concurrency: "unbounded" },
       );
 
-      // A signaled shell may leave descendants running, so it must still fail
-      // collection: leases treat that as uncertain completion, not a known exit.
+      // A signaled shell may leave descendants running; leases must see failure.
       if (status._tag === "Signaled") {
         return yield* new ProcessExitError({
           command,

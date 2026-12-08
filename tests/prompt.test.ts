@@ -28,8 +28,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-// JSON mode scripts no input, so any attempt to prompt fails with
-// Terminal.QuitError instead of resolving.
 function runConfirmation(key: string, json = false) {
   return runBunPromise(
     Effect.gen(function* () {

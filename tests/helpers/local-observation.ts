@@ -35,6 +35,12 @@ export const measureObservationOverlap = Effect.gen(function* () {
           exitCode: Deferred.await(release).pipe(
             Effect.as(ChildProcessSpawner.ExitCode(0)),
           ),
+          exitStatus: Deferred.await(release).pipe(
+            Effect.as({
+              _tag: "Exited" as const,
+              code: ChildProcessSpawner.ExitCode(0),
+            }),
+          ),
           isRunning: Effect.succeed(true),
           kill: () => Effect.void,
           stdin: Sink.drain,

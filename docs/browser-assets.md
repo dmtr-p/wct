@@ -45,7 +45,7 @@ initialize Ink.
 | ------------------ | ------- | ------- | ---------------------------------------- |
 | `@xterm/xterm`     | 6.0.0   | MIT     | Browser terminal renderer and stylesheet |
 | `@xterm/addon-fit` | 0.11.0  | MIT     | Size terminal to its containing element  |
-| `effect`           | 4.1.5   | MIT     | Shared strict boundary schemas           |
+| `effect`           | 4.2.1   | MIT     | Shared strict boundary schemas           |
 
 The complete notices are tracked in `docs/licenses/xterm-MIT.txt`,
 `docs/licenses/xterm-addon-fit-MIT.txt`, and `docs/licenses/effect-MIT.txt`.

@@ -316,8 +316,6 @@ describe("App.tsx review fixes (real App)", () => {
       await sendKeys(rendered.stdin, "f");
       await tick(5);
 
-      // The query must be exactly "f": still matching feature/* rows, with
-      // the query line rendered as "/f" with its insertion marker.
       expect(rendered.lines().some((l) => /^\/f▎?$/.test(l.trim()))).toBe(true);
       expect(selectedLine(rendered.lines())).toBeDefined();
     } finally {
@@ -339,8 +337,6 @@ describe("App.tsx review fixes (real App)", () => {
       await sendKeys(rendered.stdin, "f");
       await tick(5);
 
-      // The "f" typed after the click must reach the query,
-      // and no payload characters may leak in.
       expect(rendered.lines().some((l) => /^\/f▎?$/.test(l.trim()))).toBe(true);
       expect(selectedLine(rendered.lines())).toBeDefined();
     } finally {
@@ -357,7 +353,7 @@ describe("App.tsx review fixes (real App)", () => {
 
       await sendKeys(rendered.stdin, "/"); // enter Search
       // Col 100 encodes as the invalid UTF-8 byte 0x84. Write raw bytes:
-      // a string would re-encode the value and miss this regression.
+      // a string would re-encode the value.
       rendered.stdin.write(
         Buffer.from([
           0x1b,
@@ -399,9 +395,7 @@ describe("App.tsx review fixes (real App)", () => {
       await tick(5);
 
       const lines = rendered.lines();
-      // The newline is collapsed to a space on a single query row...
       expect(lines.some((l) => /^\/feat ure▎?$/.test(l.trim()))).toBe(true);
-      // ...and no second line carries the paste's tail.
       expect(lines.some((l) => l.trim() === "ure")).toBe(false);
     } finally {
       rendered.unmount();

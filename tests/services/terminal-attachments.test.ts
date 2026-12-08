@@ -179,7 +179,7 @@ test.skipIf(!tmuxPath)(
         tempDir,
       );
       const tmux = await runBunPromise(makeTmuxService());
-      // Real resolution must establish the existing #332 ownership contract.
+      // Real resolution must establish the existing ownership contract.
       await expect(
         runBunPromise(tmux.prepareAttachment(target, "browser")),
       ).rejects.toThrow();

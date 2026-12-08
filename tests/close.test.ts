@@ -482,7 +482,6 @@ describe("closeCommand", () => {
           return { _tag: "Removed" as const, path };
         }),
     };
-    // Accept first two confirmations, decline the force-remove prompt
     mocks.confirmSpy
       .mockImplementationOnce(() => Effect.succeed(true))
       .mockImplementationOnce(() => Effect.succeed(true))

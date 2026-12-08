@@ -163,7 +163,6 @@ describe("App mouse selection and viewport behavior", () => {
         await sendKeys(rendered.stdin, sgrPress(3, sgrRow));
         await sendKeys(rendered.stdin, sgrRelease(3, sgrRow));
 
-        // Selecting the sibling preserves feature/a's expansion and PR row.
         expect(rendered.lines().join("\n")).toContain("#7");
         const line = selectedLine(rendered.lines());
         expect(line).toContain("feature/b");
@@ -247,11 +246,7 @@ describe("App mouse selection and viewport behavior", () => {
         await tick(5);
 
         const beforeRefresh = rendered.lines();
-        // The selected row (repo-1, still index 0) must have scrolled out of
-        // the visible window.
         expect(selectedLine(beforeRefresh)).toBeUndefined();
-        // Capture which worktree branches are visible right before the
-        // simulated background refresh.
         const visibleBefore = beforeRefresh.filter((l) =>
           /feature\/\d+/.test(l),
         );
@@ -454,7 +449,6 @@ describe("App mouse selection and viewport behavior", () => {
         await tick(20);
         await vi.waitFor(() => expect(rendered.output()).toContain("main"));
 
-        // Scroll the selection off-screen before resizing.
         for (let i = 0; i < 15; i++) {
           await sendKeys(rendered.stdin, sgrWheel(1), 1);
         }

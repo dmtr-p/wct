@@ -185,7 +185,7 @@ export function parseSgrMouse(input: string): MouseEvent | null {
     return { kind: "wheel", dir: (cb & 1) === 0 ? -1 : 1 };
   }
   if (cb & 32) return { kind: "move", col, row };
-  if (isRelease) return null; // act on press only
+  if (isRelease) return null;
   // Additional buttons (8+: back/forward on multi-button mice) set bit 7 and
   // would otherwise misdecode as a left press via `(cb & 3) === 0`. Ignore them.
   if (cb & 0x80) return null;

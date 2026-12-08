@@ -33,7 +33,7 @@ export function useRegistry() {
         if (request.accept()) setRepos(sorted);
         return sorted;
       } catch {
-        // Swallow — previous repos preserved, next poll/watch will retry
+        // Previous repos stay displayed; the next poll or watch event retries.
         return null;
       } finally {
         if (request.accept()) setLoading(false);

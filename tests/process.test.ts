@@ -4,6 +4,7 @@ import { runBunPromise } from "../src/effect/runtime";
 import { WctCommandError } from "../src/errors";
 import {
   execProcess,
+  execShell,
   ProcessExitError,
   ProcessOutputLimitError,
   runProcess,
@@ -92,6 +93,19 @@ describe("process", () => {
     expect(silent.message).toBe(
       `Command terminated by signal SIGTERM: ${process.execPath} -e process.kill(process.pid, "SIGTERM")`,
     );
+  });
+
+  test("signal termination does not wait for descendants holding the pipes", async () => {
+    const started = Date.now();
+    const failure = await runBunPromise(
+      Effect.flip(execShell("echo before; sleep 30 & kill -KILL $$")),
+    );
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(failure).toMatchObject({
+      stdout: "before\n",
+      exitCode: null,
+      signal: "SIGKILL",
+    });
   });
 
   test("spawnInteractive uses Bun.spawn with inherited stdio", async () => {

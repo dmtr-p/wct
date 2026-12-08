@@ -1,7 +1,7 @@
-import { Context, Data, Effect, Semaphore } from "effect";
+import { Context, Data, Effect, Fiber, Semaphore, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { commandError, WctCommandError } from "../errors";
-import { decodeText } from "./process-output";
+import { decodeTextStream } from "./process-output";
 import {
   CurrentRepositoryLease,
   CurrentWorkspaceLease,
@@ -10,6 +10,8 @@ import {
 export const ObservationProcessBudget = Context.Reference<
   Semaphore.Semaphore | undefined
 >("wct/ObservationProcessBudget", { defaultValue: () => undefined });
+
+const SIGNALED_OUTPUT_DRAIN = "250 millis";
 
 // Child processes inherit the full environment, independent of Config overrides.
 export const processEnvironment = Effect.sync(() => ({ ...process.env }));
@@ -103,26 +105,42 @@ function collectOutput(
               maxBytes: options.maxOutputBytes,
               onLimit: () => new ProcessOutputLimitError(),
             };
-      const [stdout, stderr, status] = yield* Effect.all(
-        [
-          decodeText(handle.stdout, limit),
-          decodeText(handle.stderr, limit),
-          handle.exitStatus,
-        ],
-        { concurrency: "unbounded" },
+      const output = { stdout: "", stderr: "" };
+      const readers = yield* Effect.forkChild(
+        Effect.all(
+          (["stdout", "stderr"] as const).map((name) =>
+            Stream.runForEach(decodeTextStream(handle[name], limit), (text) =>
+              Effect.sync(() => {
+                output[name] += text;
+              }),
+            ),
+          ),
+          { concurrency: "unbounded" },
+        ),
+      );
+      // A failed reader stops draining its pipe, so the child may never exit.
+      const status = yield* Effect.raceFirst(
+        handle.exitStatus,
+        Effect.andThen(Fiber.join(readers), handle.exitStatus),
       );
 
-      // A signaled shell may leave descendants running; leases must see failure.
+      // Descendants of a signaled shell can hold its pipes open indefinitely,
+      // and leases must see the failure.
       if (status._tag === "Signaled") {
+        yield* Effect.ignore(
+          Effect.timeout(Fiber.join(readers), SIGNALED_OUTPUT_DRAIN),
+        );
+        yield* Fiber.interrupt(readers);
         return yield* new ProcessExitError({
           command,
           args,
-          stdout,
-          stderr,
+          ...output,
           exitCode: null,
           signal: status.signal,
         });
       }
+      yield* Fiber.join(readers);
+      const { stdout, stderr } = output;
       return { stdout, stderr, exitCode: Number(status.code) };
     }),
   );

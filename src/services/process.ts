@@ -39,16 +39,22 @@ export class ProcessExitError extends Data.TaggedError("ProcessExitError")<{
   args: ReadonlyArray<string>;
   stdout: string;
   stderr: string;
+  /** `null` when the process failed to run or was killed by a signal. */
   exitCode: number | null;
+  /** Signal that terminated the process, such as `SIGKILL`. */
+  signal?: string;
   cause?: unknown;
 }> {
   override get message(): string {
+    const command = formatCommand(this.command, this.args);
     return (
       this.stderr.trim() ||
       this.stdout.trim() ||
-      (this.exitCode === null
-        ? `Failed to run ${formatCommand(this.command, this.args)}`
-        : `Command exited with code ${this.exitCode}: ${formatCommand(this.command, this.args)}`)
+      (this.signal !== undefined
+        ? `Command terminated by signal ${this.signal}: ${command}`
+        : this.exitCode === null
+          ? `Failed to run ${command}`
+          : `Command exited with code ${this.exitCode}: ${command}`)
     );
   }
 }
@@ -99,20 +105,30 @@ function collectOutput(
               maxBytes: options.maxOutputBytes,
               onLimit: () => new ProcessOutputLimitError(),
             };
-      const [stdout, stderr, exitCode] = yield* Effect.all(
+      // `exitStatus` reports a terminating signal as a value, while `exitCode`
+      // fails on it and loses the collected output.
+      const [stdout, stderr, status] = yield* Effect.all(
         [
           decodeText(handle.stdout, limit),
           decodeText(handle.stderr, limit),
-          Effect.map(handle.exitCode, (exitCode) => Number(exitCode)),
+          handle.exitStatus,
         ],
         { concurrency: "unbounded" },
       );
 
-      return {
-        stdout,
-        stderr,
-        exitCode,
-      };
+      // A signaled shell may leave descendants running, so it must still fail
+      // collection: leases treat that as uncertain completion, not a known exit.
+      if (status._tag === "Signaled") {
+        return yield* new ProcessExitError({
+          command,
+          args,
+          stdout,
+          stderr,
+          exitCode: null,
+          signal: status.signal,
+        });
+      }
+      return { stdout, stderr, exitCode: Number(status.code) };
     }),
   );
   return Effect.gen(function* () {
@@ -138,15 +154,14 @@ export function execProcess(
   options?: ProcessOptions,
 ) {
   return Effect.mapError(
-    Effect.filterOrFail(
-      collectOutput(command, args, options),
-      (output) => output.exitCode === 0,
-      (output) =>
-        new ProcessExitError({
-          command,
-          args,
-          ...output,
-        }),
+    Effect.flatMap(collectOutput(command, args, options), (output) =>
+      output.exitCode === 0
+        ? Effect.succeed({
+            stdout: output.stdout,
+            stderr: output.stderr,
+            exitCode: 0,
+          })
+        : Effect.fail(new ProcessExitError({ command, args, ...output })),
     ),
     (error) =>
       error instanceof ProcessExitError ||

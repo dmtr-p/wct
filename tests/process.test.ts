@@ -66,6 +66,34 @@ describe("process", () => {
     });
   });
 
+  test("signal termination preserves output and reports the signal", async () => {
+    const script =
+      'process.stdout.write("out"); process.kill(process.pid, "SIGKILL")';
+    const failure = await runBunPromise(
+      Effect.flip(execProcess(process.execPath, ["-e", script])),
+    );
+    expect(failure).toBeInstanceOf(ProcessExitError);
+    expect(failure).toMatchObject({
+      stdout: "out",
+      exitCode: null,
+      signal: "SIGKILL",
+    });
+    expect(failure).not.toHaveProperty("cause");
+
+    const silent = await runBunPromise(
+      Effect.flip(
+        execProcess(process.execPath, [
+          "-e",
+          'process.kill(process.pid, "SIGTERM")',
+        ]),
+      ),
+    );
+    expect(silent).toMatchObject({ exitCode: null, signal: "SIGTERM" });
+    expect(silent.message).toBe(
+      `Command terminated by signal SIGTERM: ${process.execPath} -e process.kill(process.pid, "SIGTERM")`,
+    );
+  });
+
   test("spawnInteractive uses Bun.spawn with inherited stdio", async () => {
     const kill = vi.fn();
     const spawn = vi.spyOn(Bun, "spawn").mockReturnValue({

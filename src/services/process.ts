@@ -41,7 +41,6 @@ export class ProcessExitError extends Data.TaggedError("ProcessExitError")<{
   stderr: string;
   /** `null` when the process failed to run or was killed by a signal. */
   exitCode: number | null;
-  /** Signal that terminated the process, such as `SIGKILL`. */
   signal?: string;
   cause?: unknown;
 }> {

@@ -22,7 +22,7 @@
     "prepare": "bun run --bun effect-tsgo patch --typescript --oxlint && bun run build:browser"
   },
   "devDependencies": {
-    "@effect/tsgo": "0.73.4",
+    "@effect/tsgo": "0.76.0",
     "@effect/vitest": "4.2.1",
     "@types/bun": "1.4.5",
     "@types/react": "19.3.0",

@@ -40,16 +40,26 @@ const tuiServices = Layer.mergeAll(
  */
 export const TuiLayer = CommandsLayer.pipe(Layer.provideMerge(tuiServices));
 
+/** Renderer options; any nonempty WCT_DISABLE_MOUSE turns mouse reporting off. */
+export const rendererOptions = Effect.map(
+  loadRuntimeConfig(
+    Config.String("WCT_DISABLE_MOUSE").pipe(Config.withDefault("")),
+  ),
+  (disableMouse) => ({
+    exitOnCtrlC: false,
+    screenMode: "alternate-screen" as const,
+    useMouse: !disableMouse,
+    enableMouseMovement: !disableMouse,
+  }),
+);
+
 /**
  * Run the TUI until it quits. Quit drains mutations before destroying the
  * renderer, so reports print after the terminal is restored.
  */
 export const startTui = Effect.gen(function* () {
   const reports: string[] = [];
-  // Any nonempty value disables mouse reporting.
-  const useMouse = !(yield* loadRuntimeConfig(
-    Config.String("WCT_DISABLE_MOUSE").pipe(Config.withDefault("")),
-  ));
+  const renderer = yield* rendererOptions;
   yield* OpenTuiHost.run(
     App,
     {
@@ -60,12 +70,7 @@ export const startTui = Effect.gen(function* () {
       onEmit: (event) => {
         reports.push(event.message);
       },
-      renderer: {
-        exitOnCtrlC: false,
-        screenMode: "alternate-screen",
-        useMouse,
-        enableMouseMovement: useMouse,
-      },
+      renderer,
     },
   );
   for (const message of reports) yield* Console.error(message);

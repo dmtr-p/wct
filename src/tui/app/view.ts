@@ -15,6 +15,7 @@ import {
   copyFor,
 } from "../confirm";
 import { getHeaderLayout } from "../header";
+import { wheelDirection } from "../input/mouse";
 import {
   lifecyclePhaseLabel,
   lifecycleProgressContent,
@@ -597,13 +598,12 @@ function treeView(h: H, model: AppModel, derived: Derived) {
   }
   return h.box
     .style({ flexDirection: "column", flexShrink: 0 })
-    .on("mousescroll", (payload) =>
-      payload.scroll
-        ? AppMessage.ScrolledTree({
-            delta: payload.scroll.direction === "up" ? -1 : 1,
-          })
-        : undefined,
-    )
+    .on("mousescroll", (payload) => {
+      const delta = wheelDirection(payload.scroll);
+      return delta === undefined
+        ? undefined
+        : AppMessage.ScrolledTree({ delta });
+    })
     .children(...elements);
 }
 
@@ -737,13 +737,12 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
   }
   return h.box
     .style({ flexDirection: "column", flexShrink: 0 })
-    .on("mousescroll", (payload) =>
-      payload.scroll
-        ? AppMessage.ScrolledAgents({
-            delta: payload.scroll.direction === "up" ? -1 : 1,
-          })
-        : undefined,
-    )
+    .on("mousescroll", (payload) => {
+      const delta = wheelDirection(payload.scroll);
+      return delta === undefined
+        ? undefined
+        : AppMessage.ScrolledAgents({ delta });
+    })
     .children(...elements, ...waitRows);
 }
 

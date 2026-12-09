@@ -37,7 +37,7 @@ type Mounted = OpenTuiTest.MountedApp<
 
 const NO_CLIENT = "No tmux client found";
 
-function testLayer(repos: RepoInfo[]) {
+function testLayer(repos: RepoInfo[], refreshes: unknown[][] = []) {
   const observation = Layer.succeed(
     TuiObservation,
     TuiObservation.of({
@@ -57,7 +57,7 @@ function testLayer(repos: RepoInfo[]) {
     PrHub.of({
       state: Stream.concat(Stream.make(emptyPrState()), Stream.never),
       updateRepositories: () => Effect.void,
-      refresh: () => Effect.void,
+      refresh: (...args) => Effect.sync(() => void refreshes.push(args)),
       setExplicit: () => Effect.void,
       clearExplicit: () => Effect.void,
     }),
@@ -77,7 +77,12 @@ function testLayer(repos: RepoInfo[]) {
 }
 
 function run<A>(
-  options: { repos: RepoInfo[]; width?: number; height?: number },
+  options: {
+    repos: RepoInfo[];
+    width?: number;
+    height?: number;
+    refreshes?: unknown[][];
+  },
   body: (app: Mounted) => Effect.Effect<A>,
 ) {
   const size = { width: options.width ?? 60, height: options.height ?? 14 };
@@ -87,7 +92,10 @@ function run<A>(
         const app = yield* OpenTuiTest.mount(App, size, size);
         yield* app.settle;
         return yield* body(app);
-      }).pipe(Effect.scoped, Effect.provide(testLayer(options.repos))),
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(testLayer(options.repos, options.refreshes)),
+      ),
     ),
   );
 }
@@ -200,6 +208,20 @@ describe("tree rows on screen", () => {
     expect(frame.join("\n")).not.toContain(" demo");
     expect(frame.join("\n")).not.toContain("○ main");
     expect(frame[HEADER_OFFSET]).toContain("○ feature/1");
+  });
+
+  test("a horizontal wheel leaves the tree where it is", async () => {
+    const offset = await run({ repos: [features(30)] }, (app) =>
+      Effect.gen(function* () {
+        for (const direction of ["left", "right"] as const)
+          yield* Effect.promise(() =>
+            app.setup.mockMouse.scroll(5, 5, direction),
+          );
+        yield* app.settle;
+        return derive(model(app)).scrollOffset;
+      }),
+    );
+    expect(offset).toBe(0);
   });
 
   test("expanded rows show git stats, the compact PR row, and panes", async () => {
@@ -478,5 +500,34 @@ describe("inline confirmations on screen", () => {
     // The submitted close ran; the test services cannot resolve its target.
     expect(result.confirmed.mode.type).toBe("Navigate");
     expect(result.confirmed.actionError?.message).toContain("Main Repository");
+  });
+});
+
+describe("PR menu on screen", () => {
+  test("p on a PR row opens the menu and clicking an option runs it", async () => {
+    const refreshes: unknown[][] = [];
+    const result = await run(
+      { repos: [repo(["main", "feature"])], height: 20, refreshes },
+      (app) =>
+        Effect.gen(function* () {
+          yield* send(
+            app,
+            AppMessage.ChangedPrState({
+              state: prState("feature", prFacts({ number: 7 })),
+            }),
+          );
+          yield* presses(app, "down", "down", "right", "down", "p");
+          const menu = lines(app);
+          const y = menu.findIndex((line) => line.includes("Refresh"));
+          yield* app.click(6, y);
+          return { menu, after: lines(app), mode: model(app).mode.type };
+        }),
+    );
+    const menu = result.menu.join("\n");
+    expect(menu).toContain("Open in GitHub");
+    expect(menu).toContain("esc:close");
+    expect(refreshes).toEqual([["manual", REPO]]);
+    expect(result.mode).toBe("Expanded");
+    expect(result.after.join("\n")).not.toContain("Open in GitHub");
   });
 });

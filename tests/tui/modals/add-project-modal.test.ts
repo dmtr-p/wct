@@ -362,6 +362,45 @@ describe("AddProjectModal terminal", () => {
     }).pipe(Effect.provide(BunServices.layer), Effect.scoped),
   );
 
+  it.live("arrows choose a completion; only a plain Right accepts it", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const dir = mkdtempSync(join(tmpdir(), "wct-add-project-"));
+          mkdirSync(join(dir, "alpha"));
+          mkdirSync(join(dir, "alpine"));
+          return dir;
+        }),
+        (dir) =>
+          Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+      );
+      const app = yield* OpenTuiTest.mount(
+        Host,
+        {},
+        { width: 100, height: 24 },
+      );
+      yield* app.pressKey(BACKSPACE);
+      yield* app.pressKey(BACKSPACE);
+      yield* app.typeText(`${root}/al`);
+      yield* waitForReads(app);
+      assert.include(app.captureFrame(), "▸ alpha/");
+
+      yield* app.pressArrow("down");
+      assert.include(app.captureFrame(), "▸ alpine/");
+
+      // Ghostty sends Command+Right as Ctrl+E; Kitty reports super.
+      yield* app.pressKey("\x05");
+      app.setup.mockInput.pressArrow("right", { super: true });
+      app.setup.mockInput.pressArrow("right", { meta: true });
+      yield* waitForReads(app);
+      assert.notInclude(app.captureFrame(), `${root}/alpine/`);
+
+      yield* app.pressArrow("right");
+      yield* waitForReads(app);
+      assert.include(app.captureFrame(), `${root}/alpine/`);
+    }).pipe(Effect.provide(BunServices.layer), Effect.scoped),
+  );
+
   it.live("Esc emits Cancelled", () =>
     Effect.gen(function* () {
       const app = yield* OpenTuiTest.mount(

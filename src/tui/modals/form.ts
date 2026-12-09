@@ -2,6 +2,7 @@
 import type { OpenTui } from "@effect/ui-opentui";
 import { TextAttributes } from "@opentui/core";
 import { Schema } from "effect";
+import { wheelDirection } from "../input/mouse";
 
 export const ACCENT = "cyan";
 export const MUTED = "gray";
@@ -344,13 +345,14 @@ export const FilterBox = <M>(
     footer: options.footer,
     focused: options.focused,
   })
-    .on("mousescroll", ({ scroll }) =>
-      options.onScroll === undefined || scroll === undefined
+    .on("mousescroll", ({ scroll }) => {
+      const direction = wheelDirection(scroll);
+      return options.onScroll === undefined ||
+        scroll === undefined ||
+        direction === undefined
         ? undefined
-        : options.onScroll(
-            scroll.direction === "up" ? -scroll.delta : scroll.delta,
-          ),
-    )
+        : options.onScroll(direction * scroll.delta);
+    })
     .children(
       h.box
         .style({
@@ -379,6 +381,23 @@ export const FilterBox = <M>(
         ),
     );
 
+/** Thumb rows of a list's scrollbar, or null when every item fits. */
+export function scrollbarThumb(
+  totalItems: number,
+  visibleItems: number,
+  windowStart: number,
+): { start: number; end: number } | null {
+  if (totalItems <= visibleItems || visibleItems <= 0) return null;
+  const size = Math.max(
+    1,
+    Math.round((visibleItems / totalItems) * visibleItems),
+  );
+  const maxThumbStart = visibleItems - size;
+  const maxWindowStart = totalItems - visibleItems;
+  const start = Math.round((windowStart / maxWindowStart) * maxThumbStart);
+  return { start, end: start + size };
+}
+
 export function positionFooter(index: number, count: number): string {
   return count > 0 ? `${clampIndex(index, count) + 1} of ${count}` : "0 of 0";
 }
@@ -403,9 +422,12 @@ export const ListRows = <M>(
   // is used as is: re-revealing here would undo wheel scrolling.
   const scroll = clampScroll(options.list.scroll, count, maxVisible);
   const visible = options.items.slice(scroll, scroll + maxVisible);
+  const thumb = scrollbarThumb(count, maxVisible, scroll);
   const rows = visible.map((item, offset) => {
     const rowIndex = scroll + offset;
     const selected = rowIndex === index;
+    const onThumb =
+      thumb !== null && offset >= thumb.start && offset < thumb.end;
     return h.box
       .key(`${rowIndex}:${item.value}`)
       .style({ flexDirection: "row", height: 1, flexShrink: 0 })
@@ -434,6 +456,12 @@ export const ListRows = <M>(
                 flexShrink: 100,
               })
               .children(` ${item.description}`)
+          : null,
+        // Drawn over the enclosing box's right border.
+        onThumb
+          ? h.box
+              .style({ position: "absolute", right: -1, width: 1, height: 1 })
+              .children(h.text.style({ fg: ACCENT }).children("█"))
           : null,
       );
   });

@@ -55,6 +55,9 @@ hit-testing.
   Views give alternative containers distinct keys so they remount.
 - Native `input` elements do not report their cursor. The Add Project path
   completion reads it through a ref Command.
+- Key payloads omit the super and hyper modifiers, so the Add Project path
+  reads them from the escape sequence. Wheel payloads include horizontal
+  directions, which every wheel handler ignores.
 - A Workspace handoff waits briefly before switching the client, since the
   host exposes no signal for a flushed frame.
 - Confirmation capture reads Workspace configuration synchronously in

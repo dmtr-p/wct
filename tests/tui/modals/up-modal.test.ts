@@ -242,6 +242,54 @@ describe("UpModal mouse", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live("the scrollbar thumb follows the wheel on the list border", () =>
+    Effect.gen(function* () {
+      const app = yield* OpenTuiTest.mount(
+        Host,
+        { profileNames: sevenProfiles },
+        { width: 60, height: 20 },
+      );
+      const thumbRows = () =>
+        app
+          .captureFrame()
+          .split("\n")
+          .flatMap((line, row) => (line.includes("█") ? [row] : []));
+      const top = thumbRows();
+      const first = app
+        .captureFrame()
+        .split("\n")
+        .findIndex((line) => line.includes("(default)"));
+      assert.strictEqual(top[0], first);
+      for (let i = 0; i < 3; i++)
+        yield* Effect.promise(() =>
+          app.setup.mockMouse.scroll(10, first, "down"),
+        );
+      yield* app.settle;
+      const bottom = thumbRows();
+      const last = app
+        .captureFrame()
+        .split("\n")
+        .findIndex((line) => line.includes("p7"));
+      assert.strictEqual(bottom.at(-1), last);
+      assert.isAbove(bottom[0] ?? 0, top[0] ?? 0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("a horizontal wheel leaves the profile list where it is", () =>
+    Effect.gen(function* () {
+      const app = yield* OpenTuiTest.mount(
+        Host,
+        { profileNames: sevenProfiles },
+        { width: 60, height: 20 },
+      );
+      const frame = app.captureFrame();
+      const row = frame.split("\n").findIndex((line) => line.includes("p2"));
+      yield* Effect.promise(() => app.setup.mockMouse.scroll(10, row, "right"));
+      yield* app.settle;
+      assert.include(app.captureFrame(), "(default)");
+    }).pipe(Effect.scoped),
+  );
+
   it.live("clicking a profile option selects it", () =>
     Effect.gen(function* () {
       const app = yield* OpenTuiTest.mount(

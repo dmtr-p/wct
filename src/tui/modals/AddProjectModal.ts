@@ -4,6 +4,7 @@ import { OpenTui, OpenTuiSubscription } from "@effect/ui-opentui";
 import type { InputRenderable } from "@opentui/core";
 import { Effect, FileSystem, Layer, Option, Predicate, Schema } from "effect";
 import { Command, Component, Renderer, UiSchema } from "effect/ui";
+import { wheelDirection } from "../input/mouse";
 import {
   clampIndex,
   cycleField,
@@ -285,6 +286,18 @@ const selectedCompletion = (model: AddProjectModalModel) => {
   return matches[clampIndex(model.completion.index, matches.length)];
 };
 
+/**
+ * The key payload omits super and hyper, so a modified Right such as Kitty's
+ * Command+Right is recognized by the modifier parameter in its sequence.
+ */
+const isPlainRight = (key: OpenTui.KeyPayload) =>
+  key.key === "right" &&
+  !key.ctrl &&
+  !key.shift &&
+  !key.meta &&
+  !key.option &&
+  !(key.sequence.startsWith("\x1b[1;") && key.sequence.endsWith("C"));
+
 /** Maps a key to a message; keys without one reach the focused input. */
 const keyMessage =
   (model: AddProjectModalModel) =>
@@ -303,8 +316,7 @@ const keyMessage =
           direction: key.key === "up" ? -1 : 1,
         });
       }
-      const plain = !key.ctrl && !key.shift && !key.meta && !key.option;
-      if (key.key === "right" && plain) {
+      if (isPlainRight(key)) {
         return AddProjectModalMessage.PressedRightInPath();
       }
     }
@@ -416,13 +428,14 @@ export const AddProjectModalNoDeps = AddProjectModalDef.make({
       })
         .key("path")
         .on("mousedown", AddProjectModalMessage.ClickedPath())
-        .on("mousescroll", ({ scroll }) =>
-          scroll === undefined
+        .on("mousescroll", ({ scroll }) => {
+          const direction = wheelDirection(scroll);
+          return scroll === undefined || direction === undefined
             ? undefined
             : AddProjectModalMessage.ScrolledCompletions({
-                delta: scroll.direction === "up" ? -scroll.delta : scroll.delta,
-              }),
-        )
+                delta: direction * scroll.delta,
+              });
+        })
         .children(
           h.input
             .ref(PathInput)

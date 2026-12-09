@@ -11,6 +11,7 @@ import type { TmuxPaneInfo } from "../../../src/services/tmux";
 import type { WorkspaceServiceImplementation } from "../../../src/services/workspace-service";
 import { App } from "../../../src/tui/app/App";
 import { CommandsLayer } from "../../../src/tui/app/commands";
+import { derive } from "../../../src/tui/app/derive";
 import { AppMessage } from "../../../src/tui/app/messages";
 import type { AppModel } from "../../../src/tui/app/model";
 import {
@@ -205,6 +206,67 @@ describe("periodic and secondary messages", () => {
     expect(send(onPane.model, AppMessage.CompletedPaneZoom()).model.work).toBe(
       0,
     );
+  });
+
+  test("x kills the selected pane after confirmation and returns to its Workspace", () => {
+    const base = repo();
+    const feature = base.worktrees[1];
+    if (!feature) throw new Error("fixture");
+    const session = verifiedSession(workspaceSessionTarget(REPO, feature));
+    const pane: TmuxPaneInfo = {
+      paneId: "%7",
+      paneIndex: 0,
+      command: "vim",
+      window: "1",
+      zoomed: false,
+      active: true,
+    };
+    const model = loaded([base], {
+      sessions: [session],
+      panes: new Map([[session.name, [pane]]]),
+      sessionsSeq: 1,
+    });
+    const onPane = send(
+      model,
+      ...keys("down", "down", "right", "down", "down"),
+    ).model;
+    const confirming = send(onPane, key("x")).model;
+    expect(confirming.mode.type).toBe("ConfirmKill");
+    expect(send(confirming, key("escape")).model.mode.type).toBe("Expanded");
+
+    const submitted = send(confirming, key("enter"));
+    const { attempt, paneId } = commandArgs<{
+      attempt: number;
+      paneId: string;
+    }>(submitted, "wct/tui/KillPane");
+    expect(paneId).toBe("%7");
+    expect(submitted.model.work).toBe(1);
+
+    const failed = send(
+      submitted.model,
+      AppMessage.CompletedPaneKill({ attempt, outcome: "failed" }),
+    ).model;
+    expect(failed.actionError?.message).toBe("Failed to kill pane");
+    expect(failed.work).toBe(0);
+
+    const killed = send(
+      submitted.model,
+      AppMessage.CompletedPaneKill({ attempt, outcome: "killed" }),
+    ).model;
+    expect(killed.mode.type).toBe("Expanded");
+    expect(killed.work).toBe(0);
+    const selected = derive(killed).treeItems[killed.nav.selectedIndex];
+    expect(selected).toMatchObject({ type: "worktree", worktreeIndex: 1 });
+    // A stale completion for an earlier attempt changes nothing.
+    expect(
+      send(
+        killed,
+        AppMessage.CompletedPaneKill({
+          attempt: attempt - 1,
+          outcome: "failed",
+        }),
+      ).model.actionError,
+    ).toBeNull();
   });
 
   test("the shortcuts close action and header hover only apply in their modes", () => {

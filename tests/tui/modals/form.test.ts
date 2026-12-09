@@ -10,6 +10,7 @@ import {
   positionFooter,
   resolveField,
   resolveSessionSubmit,
+  scrollbarThumb,
   scrollList,
   selectListIndex,
   type SessionOptions,
@@ -130,5 +131,22 @@ describe("field focus", () => {
     expect(cycleField(fields, "profile" as never, -1)).toBe("submit");
     expect(resolveField(fields, "profile" as never)).toBe("branch");
     expect(resolveField(fields, "submit")).toBe("submit");
+  });
+});
+
+describe("list scrollbar", () => {
+  test("hides when every item fits", () => {
+    expect(scrollbarThumb(5, 5, 0)).toBeNull();
+    expect(scrollbarThumb(3, 5, 0)).toBeNull();
+  });
+
+  test("sits at the start and end of an overflowing list", () => {
+    expect(scrollbarThumb(10, 5, 0)).toEqual({ start: 0, end: 3 });
+    expect(scrollbarThumb(10, 5, 5)).toEqual({ start: 2, end: 5 });
+  });
+
+  test("keeps a one-row thumb for very long lists", () => {
+    expect(scrollbarThumb(1000, 5, 0)).toEqual({ start: 0, end: 1 });
+    expect(scrollbarThumb(1000, 5, 995)).toEqual({ start: 4, end: 5 });
   });
 });

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { BunServices } from "@effect/platform-bun";
-import { Config, Context, Effect, FileSystem } from "effect";
+import { Config, Context, Effect, FileSystem, Schema } from "effect";
 import {
   loadConfig,
   loadWorkspaceConfig,
@@ -16,7 +16,7 @@ import {
 } from "../effect/service-context";
 import { commandError, toWctError, type WctError } from "../errors";
 import type { WctEnv } from "../types/env";
-import { type CommandResult, runShellCommands } from "./command-runner";
+import { CommandResult, runShellCommands } from "./command-runner";
 import { copyEntries, copyFiles, type CopyResult } from "./copy";
 import {
   GitHubService,
@@ -50,35 +50,56 @@ import {
   assertWorkspaceTarget,
   inspectWorkspaceTarget,
   type WorkspaceConfirmation,
-  type WorkspaceTargetEvidence,
+  WorkspaceTargetEvidence,
 } from "./workspace-target";
 import { resolveWorktreeInclude } from "./worktree-include";
 import {
   type CreateWorktreeResult,
-  type RemoveWorktreeResult,
+  RemoveWorktreeResult,
   WorktreeService,
   type WorktreeService as WorktreeServiceApi,
 } from "./worktree-service";
 
-export interface WorkspaceError {
-  code: string;
-  message: string;
-}
+export const WorkspaceError = Schema.Struct({
+  code: Schema.String,
+  message: Schema.String,
+});
+export type WorkspaceError = typeof WorkspaceError.Type;
 
-export type WorkspaceOperation = "open" | "up" | "down" | "close";
+export const WorkspaceOperation = Schema.Literals([
+  "open",
+  "up",
+  "down",
+  "close",
+]);
+export type WorkspaceOperation = typeof WorkspaceOperation.Type;
 
+export const WorkspaceAttempt = <S extends Schema.Top>(value: S) =>
+  Schema.Union([
+    Schema.Struct({ attempted: Schema.Literal(false), reason: Schema.String }),
+    Schema.Struct({
+      attempted: Schema.Literal(true),
+      ok: Schema.Literal(true),
+      value,
+    }),
+    Schema.Struct({
+      attempted: Schema.Literal(true),
+      ok: Schema.Literal(false),
+      error: WorkspaceError,
+    }),
+  ]);
 export type WorkspaceAttempt<T> =
   | { attempted: false; reason: string }
   | { attempted: true; ok: true; value: T }
   | { attempted: true; ok: false; error: WorkspaceError };
 
-export type WorkspaceDownWarning = {
-  _tag: "DownFailed";
-  operation: "down" | "close";
-  name: string;
-  optional: true;
-  error: WorkspaceError;
-};
+export const WorkspaceDownWarning = Schema.TaggedStruct("DownFailed", {
+  operation: Schema.Literals(["down", "close"]),
+  name: Schema.String,
+  optional: Schema.Literal(true),
+  error: WorkspaceError,
+});
+export type WorkspaceDownWarning = typeof WorkspaceDownWarning.Type;
 
 export type WorkspaceWarning =
   | WorkspaceDownWarning
@@ -95,16 +116,21 @@ export type WorkspaceWarning =
       error: WorkspaceError;
     };
 
-export type WorkspacePhase =
-  | { _tag: "Preparing" }
-  | { _tag: "Waiting"; mainRepoPath: string; branch: string }
-  | { _tag: "CreatingWorktree" }
-  | { _tag: "CopyingFiles" }
-  | { _tag: "RunningSetup"; name: string }
-  | { _tag: "RunningDown"; name: string }
-  | { _tag: "StartingTmuxSession" }
-  | { _tag: "StoppingTmuxSession" }
-  | { _tag: "RemovingWorktree" };
+export const WorkspacePhase = Schema.Union([
+  Schema.TaggedStruct("Preparing", {}),
+  Schema.TaggedStruct("Waiting", {
+    mainRepoPath: Schema.String,
+    branch: Schema.String,
+  }),
+  Schema.TaggedStruct("CreatingWorktree", {}),
+  Schema.TaggedStruct("CopyingFiles", {}),
+  Schema.TaggedStruct("RunningSetup", { name: Schema.String }),
+  Schema.TaggedStruct("RunningDown", { name: Schema.String }),
+  Schema.TaggedStruct("StartingTmuxSession", {}),
+  Schema.TaggedStruct("StoppingTmuxSession", {}),
+  Schema.TaggedStruct("RemovingWorktree", {}),
+]);
+export type WorkspacePhase = typeof WorkspacePhase.Type;
 
 export type WorkspaceReporterEvent =
   | {
@@ -267,20 +293,21 @@ export interface WorkspaceDownResult {
   warnings: WorkspaceDownWarning[];
 }
 
-export interface WorkspaceCloseResult {
-  removalTarget?: WorkspaceTargetEvidence;
-  operation: "close";
-  worktreePath: string;
-  sessionName: string;
-  existed: boolean;
-  status: "removed" | "blocked_by_changes";
-  attempts: {
-    kill: WorkspaceAttempt<null>;
-    down: WorkspaceAttempt<CommandResult[]>;
-    remove: WorkspaceAttempt<RemoveWorktreeResult>;
-  };
-  warnings: WorkspaceDownWarning[];
-}
+export const WorkspaceCloseResult = Schema.Struct({
+  removalTarget: Schema.optional(WorkspaceTargetEvidence),
+  operation: Schema.Literal("close"),
+  worktreePath: Schema.String,
+  sessionName: Schema.String,
+  existed: Schema.Boolean,
+  status: Schema.Literals(["removed", "blocked_by_changes"]),
+  attempts: Schema.Struct({
+    kill: WorkspaceAttempt(Schema.Null),
+    down: WorkspaceAttempt(Schema.mutable(Schema.Array(CommandResult))),
+    remove: WorkspaceAttempt(RemoveWorktreeResult),
+  }),
+  warnings: Schema.mutable(Schema.Array(WorkspaceDownWarning)),
+});
+export type WorkspaceCloseResult = typeof WorkspaceCloseResult.Type;
 
 export interface WorkspaceService {
   open: (

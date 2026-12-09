@@ -28,7 +28,11 @@ to the root as events; the root runs every mutation.
 - TUI-scoped services in `src/tui/app/services.ts` hold state that must outlive
   one Command: scan sequence numbers, wait-cancellation signals, the PR refresh
   session, and the last agent snapshot.
-- Model and message values that never leave the process use `opaque` Schemas.
+- Command arguments and message payloads use Schemas defined with their
+  domain types, which derive from those Schemas. effect/ui does not decode
+  them on dispatch; they describe the values for its logging and replay
+  tooling. The Model, which holds in-process state only, stays an `opaque`
+  Schema.
 
 ## Rationale
 
@@ -60,7 +64,8 @@ hit-testing.
   directions, which every wheel handler ignores.
 - A Workspace handoff waits briefly before switching the client, since the
   host exposes no signal for a flushed frame.
-- Confirmation capture reads Workspace configuration synchronously in
-  `update` when a dialog opens.
+- A Down or Close dialog opens at once and reads what it confirms in a
+  Command; submitting waits for that capture so the operation can revalidate
+  it.
 
 This supersedes [ADR 0002](0002-share-guarded-terminal-input.md).

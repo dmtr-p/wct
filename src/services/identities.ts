@@ -1,4 +1,4 @@
-import { Brand } from "effect";
+import { Brand, Schema } from "effect";
 
 export type WorkspaceIdentityKey = string & Brand.Brand<"WorkspaceIdentityKey">;
 export type PrIdentity = string & Brand.Brand<"PrIdentity">;
@@ -9,6 +9,13 @@ const PrIdentity = Brand.nominal<PrIdentity>();
 
 /** Brand an existing ID only at trusted registration creation/hydration boundaries. */
 export const RegistrationId = Brand.nominal<RegistrationId>();
+
+export const WorkspaceIdentityKeySchema = Schema.String.pipe(
+  Schema.brand("WorkspaceIdentityKey"),
+);
+export const RegistrationIdSchema = Schema.String.pipe(
+  Schema.brand("RegistrationId"),
+);
 
 // NUL cannot appear in a filesystem path or a git ref, unlike `#` or `/`, so
 // the two halves of the identity can never be confused with each other.

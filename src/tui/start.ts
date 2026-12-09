@@ -1,6 +1,6 @@
 import { BunServices } from "@effect/platform-bun";
 import { OpenTuiHost } from "@effect/ui-opentui";
-import { Config, Console, Effect, Layer } from "effect";
+import { Config, Console, Effect, Layer, Terminal } from "effect";
 import { loadRuntimeConfig } from "../effect/config";
 import { WctServicesLayer } from "../effect/services";
 import { AgentService, makeAgentService } from "../services/agent-service";
@@ -60,12 +60,13 @@ export const rendererOptions = Effect.map(
 export const startTui = Effect.gen(function* () {
   const reports: string[] = [];
   const renderer = yield* rendererOptions;
+  const terminal = yield* Terminal.Terminal;
+  // A terminal that reports no size gets the conventional 80×24.
+  const width = (yield* terminal.columns) || 80;
+  const height = (yield* terminal.rows) || 24;
   yield* OpenTuiHost.run(
     App,
-    {
-      width: process.stdout.columns || 80,
-      height: process.stdout.rows || 24,
-    },
+    { width, height },
     {
       onEmit: (event) => {
         reports.push(event.message);

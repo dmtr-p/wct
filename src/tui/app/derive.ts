@@ -383,7 +383,7 @@ function compute(model: AppModel): Derived {
 function deriveAgentView(
   model: AppModel,
   agents: WorkspaceAgentSnapshot,
-  panes: Map<string, PaneInfo[]>,
+  panes: ReadonlyMap<string, PaneInfo[]>,
   viewportRows: number,
   confirmation: ConfirmMode | null,
   confirmationItemId: string | undefined,

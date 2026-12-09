@@ -1,31 +1,34 @@
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { commandError } from "../errors";
 import { execProcess } from "./process";
 import type { WorkspaceSessionTarget } from "./session-identity";
 import type { TmuxSession } from "./tmux";
 
-export type AttachmentKind = "browser" | "observer";
+export const AttachmentKind = Schema.Literals(["browser", "observer"]);
+export type AttachmentKind = typeof AttachmentKind.Type;
 
-export interface TerminalAttachment {
-  id: string;
-  generation: string;
-  kind: AttachmentKind;
-  server: string;
-}
+export const TerminalAttachment = Schema.Struct({
+  id: Schema.String,
+  generation: Schema.String,
+  kind: AttachmentKind,
+  server: Schema.String,
+});
+export type TerminalAttachment = typeof TerminalAttachment.Type;
 
-export interface TmuxClient {
-  tty: string;
-  session: string;
-  name?: string;
-  pid?: string;
-  created?: string;
-  server?: string;
-  sessionId?: string;
-  connectionMarker?: string;
+export const TmuxClient = Schema.Struct({
+  tty: Schema.String,
+  session: Schema.String,
+  name: Schema.optional(Schema.String),
+  pid: Schema.optional(Schema.String),
+  created: Schema.optional(Schema.String),
+  server: Schema.optional(Schema.String),
+  sessionId: Schema.optional(Schema.String),
+  connectionMarker: Schema.optional(Schema.String),
   /** Present only after the live client and its server record agree. */
-  attachment?: TerminalAttachment;
-}
+  attachment: Schema.optional(TerminalAttachment),
+});
+export type TmuxClient = typeof TmuxClient.Type;
 
 interface ObservedClient extends TmuxClient {
   marker?: string;

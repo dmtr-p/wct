@@ -1,4 +1,7 @@
+import { Schema } from "effect";
 import type { WorkspaceIdentityKey } from "../services/identities";
+import { TmuxClient } from "../services/terminal-attachments";
+import { TmuxSession } from "../services/tmux";
 export type Mode =
   | { type: "Navigate" }
   | { type: "Search" }
@@ -243,20 +246,21 @@ export type {
   WorktreeInfo,
 } from "../services/local-observation-service";
 
-export type TmuxSessionInfo = Omit<
-  import("../services/tmux").TmuxSession,
-  "windows"
-> & {
-  windows?: number;
-};
+export const TmuxSessionInfo = Schema.Struct({
+  ...TmuxSession.fields,
+  windows: Schema.optional(Schema.Finite),
+});
+export type TmuxSessionInfo = typeof TmuxSessionInfo.Type;
 
 export type TmuxSwitchResult = boolean | "inactive";
 
-export type TmuxClientDiscovery =
-  | { type: "none" }
-  | { type: "single"; client: import("../services/tmux").TmuxClient }
-  | { type: "multiple" }
-  | { type: "error" };
+export const TmuxClientDiscovery = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("none") }),
+  Schema.Struct({ type: Schema.Literal("single"), client: TmuxClient }),
+  Schema.Struct({ type: Schema.Literal("multiple") }),
+  Schema.Struct({ type: Schema.Literal("error") }),
+]);
+export type TmuxClientDiscovery = typeof TmuxClientDiscovery.Type;
 
 /** Plain-data intent for activating a detail row; `update` turns it into a Command. */
 export type DetailActivation =

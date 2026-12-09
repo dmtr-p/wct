@@ -120,10 +120,14 @@ describe("treeItemId", () => {
   });
 
   test("identifies detached worktrees by path across reordering", () => {
-    const before = fakeRepo("repo-a", ["detached-a", "detached-b"]);
-    for (const checkout of before.worktrees) {
-      checkout.branch = "(detached)";
-    }
+    const fake = fakeRepo("repo-a", ["detached-a", "detached-b"]);
+    const before = {
+      ...fake,
+      worktrees: fake.worktrees.map((checkout) => ({
+        ...checkout,
+        branch: "(detached)",
+      })),
+    };
     const after = { ...before, worktrees: [...before.worktrees].reverse() };
     const first = worktree(0, 0);
     const second = worktree(0, 1);

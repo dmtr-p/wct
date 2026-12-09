@@ -42,10 +42,10 @@ export interface PrRefreshRepository {
 export type RefreshKind = "poll" | "manual" | "action";
 type Update<A> = (update: (previous: A) => A) => void;
 export interface PrRefreshObserver {
-  associations: Update<Map<WorkspaceIdentityKey, WorkspacePrEntry>>;
-  openPrs: Update<Map<string, OpenPrChoice[]>>;
-  errors: Update<Map<string, string>>;
-  refreshing: Update<Set<string>>;
+  associations: Update<ReadonlyMap<WorkspaceIdentityKey, WorkspacePrEntry>>;
+  openPrs: Update<ReadonlyMap<string, readonly OpenPrChoice[]>>;
+  errors: Update<ReadonlyMap<string, string>>;
+  refreshing: Update<ReadonlySet<string>>;
 }
 export interface PrRefreshSession {
   updateRepositories: (

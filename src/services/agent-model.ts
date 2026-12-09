@@ -1,25 +1,42 @@
+import { Schema } from "effect";
 import { type AgentGate, agentRules } from "./agent-rules";
 
-export type AgentName = "claude" | "codex";
-export type AgentState = "idle" | "working" | "blocked" | "unknown";
-export type AgentFreshness = "fresh" | "stale" | "unavailable";
-export interface AgentClassification {
-  state: AgentState;
-  rule: string;
-  source: "screen" | "title" | "none";
-  skip?: boolean;
-  strong?: boolean;
-}
-export interface AgentObservation {
-  agent: AgentName;
-  generation: string;
-  state: AgentState;
-  freshness: AgentFreshness;
-  reason: string;
-  observedAt: number;
-  lastValid?: { classification: AgentClassification; at: number };
-  pendingIdle?: boolean;
-}
+export const AgentName = Schema.Literals(["claude", "codex"]);
+export type AgentName = typeof AgentName.Type;
+export const AgentState = Schema.Literals([
+  "idle",
+  "working",
+  "blocked",
+  "unknown",
+]);
+export type AgentState = typeof AgentState.Type;
+export const AgentFreshness = Schema.Literals([
+  "fresh",
+  "stale",
+  "unavailable",
+]);
+export type AgentFreshness = typeof AgentFreshness.Type;
+export const AgentClassification = Schema.Struct({
+  state: AgentState,
+  rule: Schema.String,
+  source: Schema.Literals(["screen", "title", "none"]),
+  skip: Schema.optional(Schema.Boolean),
+  strong: Schema.optional(Schema.Boolean),
+});
+export type AgentClassification = typeof AgentClassification.Type;
+export const AgentObservation = Schema.Struct({
+  agent: AgentName,
+  generation: Schema.String,
+  state: AgentState,
+  freshness: AgentFreshness,
+  reason: Schema.String,
+  observedAt: Schema.Finite,
+  lastValid: Schema.optional(
+    Schema.Struct({ classification: AgentClassification, at: Schema.Finite }),
+  ),
+  pendingIdle: Schema.optional(Schema.Boolean),
+});
+export type AgentObservation = typeof AgentObservation.Type;
 export const AGENT_FRESHNESS_MS = 5000;
 
 export function identifyAgent(command: string): AgentName | undefined {

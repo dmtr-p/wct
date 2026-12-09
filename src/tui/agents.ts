@@ -87,7 +87,7 @@ export function projectWorkspaceAgents(
   sessions: readonly TmuxSessionInfo[],
   snapshot: AgentSnapshot,
 ): AgentSnapshot {
-  const memberships = new Map<string, Set<string>>();
+  const memberships = new Map<string, ReadonlySet<string>>();
   for (const repo of repos)
     for (const worktree of repo.worktrees) {
       const target = workspaceSessionTarget(repo.repoPath, worktree);

@@ -2,6 +2,7 @@ import type { Command, Component } from "effect/ui";
 import type {
   CancelAllWaits,
   CancelWait,
+  CaptureConfirmation,
   DiscoverClients,
   FetchMergeSnapshot,
   HandOffSession,
@@ -26,6 +27,7 @@ import type { AppModel } from "../model";
 export type AppCommandServices =
   | CancelAllWaits
   | CancelWait
+  | CaptureConfirmation
   | DiscoverClients
   | FetchMergeSnapshot
   | HandOffSession

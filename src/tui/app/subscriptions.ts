@@ -1,9 +1,7 @@
-import { watch } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { OpenTuiSubscription } from "@effect/ui-opentui";
-import { Clock, Effect, Queue, Stream } from "effect";
+import { Clock, Effect, FileSystem, Stream } from "effect";
 import { Subscription } from "effect/ui";
+import { getWctDir } from "../../services/db";
 import { nextAgentExpiry } from "../agents";
 import { AppMessage } from "./messages";
 import type { AppModel } from "./model";
@@ -19,24 +17,16 @@ const WATCH_DEBOUNCE = "150 millis";
  * cover changes.
  */
 export const registryChanges = (directory: string) =>
-  Stream.callback<void>((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        try {
-          return watch(directory, (_event, filename) => {
-            if (
-              filename &&
-              (filename.endsWith(".db") || filename.endsWith("-wal"))
-            )
-              Queue.offerUnsafe(queue, undefined);
-          });
-        } catch {
-          return null;
-        }
-      }),
-      (watcher) => Effect.sync(() => watcher?.close()),
-    ),
-  ).pipe(Stream.debounce(WATCH_DEBOUNCE));
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      return fs.watch(directory);
+    }),
+  ).pipe(
+    Stream.filter(({ path }) => path.endsWith(".db") || path.endsWith("-wal")),
+    Stream.catch(() => Stream.empty),
+    Stream.debounce(WATCH_DEBOUNCE),
+  );
 
 export function subscriptions({ model }: { readonly model: AppModel }) {
   const sessionsKey = JSON.stringify(
@@ -68,7 +58,7 @@ export function subscriptions({ model }: { readonly model: AppModel }) {
     !model.quitIssued &&
       Subscription.make(
         "registry-watch",
-        registryChanges(join(homedir(), ".wct")).pipe(
+        registryChanges(getWctDir()).pipe(
           Stream.as(AppMessage.RequestedRefresh()),
         ),
       ),

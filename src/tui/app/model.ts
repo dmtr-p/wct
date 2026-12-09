@@ -71,7 +71,7 @@ export interface AppModel {
   readonly repos: RepoInfo[];
   readonly reposSeq: number;
   readonly sessions: TmuxSessionInfo[];
-  readonly panes: Map<string, TmuxPaneInfo[]>;
+  readonly panes: ReadonlyMap<string, TmuxPaneInfo[]>;
   readonly sessionsSeq: number;
   readonly client: TmuxClient | null;
   readonly clientSeq: number;

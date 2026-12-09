@@ -1,38 +1,53 @@
+import { Schema } from "effect";
+
 export { prIdentity } from "./identities";
 
-export type PrLifecycle = "OPEN" | "MERGED" | "CLOSED";
-export type CheckOutcome =
-  "passed" | "failed" | "pending" | "cancelled" | "unknown";
+export const PrLifecycle = Schema.Literals(["OPEN", "MERGED", "CLOSED"]);
+export type PrLifecycle = typeof PrLifecycle.Type;
+export const CheckOutcome = Schema.Literals([
+  "passed",
+  "failed",
+  "pending",
+  "cancelled",
+  "unknown",
+]);
+export type CheckOutcome = typeof CheckOutcome.Type;
 
-export interface PrCheck {
-  name: string;
-  outcome: CheckOutcome;
-  required: boolean | null;
-}
+export const PrCheck = Schema.Struct({
+  name: Schema.String,
+  outcome: CheckOutcome,
+  required: Schema.NullOr(Schema.Boolean),
+});
+export type PrCheck = typeof PrCheck.Type;
 
-export interface PrFacts {
-  baseRepository: string;
-  number: number;
-  id: string;
-  url: string;
-  title: string;
-  state: PrLifecycle;
-  isDraft: boolean | null;
-  headRepository: string | null;
-  headRefName: string;
-  headOid: string | null;
-  baseRefName: string | null;
-  reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
-  mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
-  mergeStateStatus: string | null;
-  isMergeQueueEnabled: boolean | null;
-  isQueued: boolean | null;
-  updatedAt: string | null;
-  checks: PrCheck[] | null;
-  checksComplete: boolean;
-  fetchedAt: number;
-  lastError: string | null;
-}
+export const PrFacts = Schema.Struct({
+  baseRepository: Schema.String,
+  number: Schema.Finite,
+  id: Schema.String,
+  url: Schema.String,
+  title: Schema.String,
+  state: PrLifecycle,
+  isDraft: Schema.NullOr(Schema.Boolean),
+  headRepository: Schema.NullOr(Schema.String),
+  headRefName: Schema.String,
+  headOid: Schema.NullOr(Schema.String),
+  baseRefName: Schema.NullOr(Schema.String),
+  reviewDecision: Schema.NullOr(
+    Schema.Literals(["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"]),
+  ),
+  mergeable: Schema.NullOr(
+    Schema.Literals(["MERGEABLE", "CONFLICTING", "UNKNOWN"]),
+  ),
+  mergeStateStatus: Schema.NullOr(Schema.String),
+  isMergeQueueEnabled: Schema.NullOr(Schema.Boolean),
+  isQueued: Schema.NullOr(Schema.Boolean),
+  updatedAt: Schema.NullOr(Schema.String),
+  checks: Schema.NullOr(Schema.mutable(Schema.Array(PrCheck))),
+  checksComplete: Schema.Boolean,
+  fetchedAt: Schema.Finite,
+  lastError: Schema.NullOr(Schema.String),
+});
+export type PrFacts = typeof PrFacts.Type;
 
 export function normalizeReviewDecision(
   value: unknown,
@@ -50,10 +65,13 @@ export function normalizeMergeable(value: unknown): PrFacts["mergeable"] {
     : null;
 }
 
-export type OpenPrChoice = Pick<
-  PrFacts,
-  "number" | "title" | "state" | "headRefName"
->;
+export const OpenPrChoice = Schema.Struct({
+  number: PrFacts.fields.number,
+  title: PrFacts.fields.title,
+  state: PrFacts.fields.state,
+  headRefName: PrFacts.fields.headRefName,
+});
+export type OpenPrChoice = typeof OpenPrChoice.Type;
 
 export interface CheckCounts {
   passed: number;

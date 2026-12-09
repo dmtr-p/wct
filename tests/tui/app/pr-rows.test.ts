@@ -175,3 +175,15 @@ describe("candidate PR rows", () => {
     expect(labels(back)).toEqual(["2 candidate PRs"]);
   });
 });
+
+test("a failed browser open is reported", () => {
+  const model = onFirstDetail(withAssociation({ pr: PR }));
+  const failed = send(
+    model,
+    AppMessage.CompletedPrOpen({ error: "Failed to open PR #7: no browser" }),
+  ).model;
+  expect(failed.actionError?.message).toBe("Failed to open PR #7: no browser");
+  expect(
+    send(model, AppMessage.CompletedPrOpen({ error: null })).model.actionError,
+  ).toBeNull();
+});

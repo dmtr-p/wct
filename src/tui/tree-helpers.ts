@@ -85,16 +85,6 @@ export function detachedPathsWithSharedNames(
   return paths;
 }
 
-export function openPrInBrowser(
-  repoPath: string,
-  number: number,
-  url?: string,
-): void {
-  Bun.spawn(["gh", "pr", "view", "--web", url || String(number)], {
-    cwd: repoPath,
-  });
-}
-
 export function prExpansionKey(
   workspaceKey: WorkspaceIdentityKey,
   pr: PrFacts,
@@ -156,14 +146,14 @@ export function isWorktreeLifecycleActive(
 }
 
 interface BuildTreeOptions {
-  agents?: Map<string, AgentObservation>;
+  agents?: ReadonlyMap<string, AgentObservation>;
   repos: RepoInfo[];
   expandedWorkspaceKeys?: Set<WorkspaceIdentityKey>;
   lifecycle?: LifecycleState;
   prData: Map<WorkspaceIdentityKey, PrFacts>;
-  associations?: Map<WorkspaceIdentityKey, WorkspacePrEntry>;
+  associations?: ReadonlyMap<WorkspaceIdentityKey, WorkspacePrEntry>;
   expandedPrKeys?: Set<string>;
-  panes: Map<string, PaneInfo[]>;
+  panes: ReadonlyMap<string, PaneInfo[]>;
 }
 
 interface BuildTreeRowsOptions {
@@ -269,7 +259,7 @@ export function scrollRangeToKeepVisible(
 interface ResolveSelectedPaneOptions {
   repos: RepoInfo[];
   items: TreeItem[];
-  panes: Map<string, PaneInfo[]>;
+  panes: ReadonlyMap<string, PaneInfo[]>;
   selectedIndex: number;
 }
 

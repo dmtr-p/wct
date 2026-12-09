@@ -1,13 +1,14 @@
 import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
-import type { MergeSnapshot } from "../../services/pr-merge-service";
-import type { TmuxClient } from "../../services/tmux";
-import type { WorkspaceCloseResult } from "../../services/workspace-service";
-import type { LifecyclePhase } from "../lifecycle";
-import type { OpenModalResult } from "../modals/OpenModal";
-import type { RepoInfo } from "../types";
-import { opaque } from "./opaque";
-import type {
+import { RepoInfo } from "../../services/local-observation-service";
+import { MergeSnapshot } from "../../services/pr-merge-service";
+import { WorkspaceSessionTarget } from "../../services/session-identity";
+import { TmuxClient } from "../../services/terminal-attachments";
+import { WorkspaceCloseResult } from "../../services/workspace-service";
+import { WorkspaceConfirmation } from "../../services/workspace-target";
+import { LifecyclePhase } from "../lifecycle";
+import { OpenModalResult } from "../modals/OpenModal";
+import {
   AgentObservation,
   ObservedClients,
   ObservedRepos,
@@ -16,21 +17,22 @@ import type {
 } from "./services";
 
 /** What a finished Workspace Operation still needs after its entry ends. */
-export type LifecycleFollowUp =
-  | {
-      readonly type: "handoff";
-      readonly sessionName: string;
-      readonly target: {
-        mainRepoPath: string;
-        worktreePath: string;
-        branch: string;
-      };
-      readonly wording: {
-        readonly action: "open" | "start";
-        readonly completed: "Opened" | "Started";
-      };
-    }
-  | { readonly type: "close-blocked"; readonly result: WorkspaceCloseResult };
+export const LifecycleFollowUp = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("handoff"),
+    sessionName: Schema.String,
+    target: WorkspaceSessionTarget,
+    wording: Schema.Struct({
+      action: Schema.Literals(["open", "start"]),
+      completed: Schema.Literals(["Opened", "Started"]),
+    }),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("close-blocked"),
+    result: WorkspaceCloseResult,
+  }),
+]);
+export type LifecycleFollowUp = typeof LifecycleFollowUp.Type;
 
 const KeyFields = {
   key: Schema.String,
@@ -69,34 +71,40 @@ export const AppMessage = UiSchema.TaggedEnum({
   // Observation
   RequestedRefresh: {},
   RequestedPrPoll: {},
-  ReceivedRepos: { observed: opaque<ObservedRepos>("ObservedRepos") },
-  ReceivedSessions: { observed: opaque<ObservedSessions>("ObservedSessions") },
-  ReceivedClients: { observed: opaque<ObservedClients>("ObservedClients") },
+  ReceivedRepos: { observed: ObservedRepos },
+  ReceivedSessions: { observed: ObservedSessions },
+  ReceivedClients: { observed: ObservedClients },
   SwitchedClient: {
     seq: Schema.Int,
-    client: Schema.NullOr(opaque<TmuxClient>("TmuxClient")),
+    client: Schema.NullOr(TmuxClient),
   },
-  ChangedPrState: { state: opaque<PrState>("PrState") },
-  ObservedAgents: { observation: opaque<AgentObservation>("AgentObservation") },
+  ChangedPrState: { state: PrState },
+  ObservedAgents: { observation: AgentObservation },
   AgedAgents: { now: Schema.Int },
   ExpiredActionError: { id: Schema.Int },
+  CapturedConfirmation: {
+    modeId: Schema.Int,
+    confirmation: Schema.NullOr(WorkspaceConfirmation),
+    error: Schema.NullOr(Schema.String),
+  },
 
   // Workspace Operations
   ChangedLifecyclePhase: {
     key: Schema.String,
-    phase: opaque<LifecyclePhase>("LifecyclePhase"),
+    phase: LifecyclePhase,
   },
   MovedClientAway: { key: Schema.String },
   FinishedLifecycle: {
     key: Schema.String,
     messages: Schema.Array(Schema.String),
-    validated: Schema.NullOr(opaque<RepoInfo[]>("Repos")),
-    followUp: Schema.NullOr(opaque<LifecycleFollowUp>("LifecycleFollowUp")),
+    validated: Schema.NullOr(Schema.mutable(Schema.Array(RepoInfo))),
+    followUp: Schema.NullOr(LifecycleFollowUp),
   },
   CompletedHandoff: { messages: Schema.Array(Schema.String) },
   CompletedSessionSwitch: { error: Schema.NullOr(Schema.String) },
   CompletedPaneJump: { ok: Schema.Boolean, report: Schema.Boolean },
   CompletedPaneZoom: {},
+  CompletedPrOpen: { error: Schema.NullOr(Schema.String) },
   CompletedPaneKill: {
     attempt: Schema.Int,
     outcome: Schema.Literals(["killed", "failed", "changed"]),
@@ -113,7 +121,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
 
   // Modals
-  SubmittedOpenModal: { result: opaque<OpenModalResult>("OpenModalResult") },
+  SubmittedOpenModal: { result: OpenModalResult },
   CancelledOpenModal: {},
   RequestedOpenModalPrRefresh: { full: Schema.Boolean },
   SubmittedUpModal: {
@@ -131,12 +139,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   // PR actions
   LoadedMergeSnapshot: {
     token: Schema.Int,
-    snapshot: Schema.NullOr(opaque<MergeSnapshot>("MergeSnapshot")),
+    snapshot: Schema.NullOr(MergeSnapshot),
     error: Schema.NullOr(Schema.String),
   },
   CheckedMergeConfirmation: {
     token: Schema.Int,
-    snapshot: Schema.NullOr(opaque<MergeSnapshot>("MergeSnapshot")),
+    snapshot: Schema.NullOr(MergeSnapshot),
     error: Schema.NullOr(Schema.String),
   },
   CompletedMerge: {

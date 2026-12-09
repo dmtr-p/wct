@@ -1,4 +1,4 @@
-import { Cause, Console, Effect, Queue, Stream } from "effect";
+import { Cause, Console, Effect, Queue, Schema, Stream } from "effect";
 import { toWctError } from "../../errors";
 import { PrCacheService } from "../../services/pr-cache-service";
 import { registerProject } from "../../services/project-registration";
@@ -15,16 +15,15 @@ import {
   TmuxService,
 } from "../../services/tmux";
 import {
-  type WorkspaceCloseResult,
+  WorkspaceCloseResult,
   type WorkspaceOperation,
   type WorkspaceReporter,
   WorkspaceService,
   type WorkspaceUpResult,
 } from "../../services/workspace-service";
-import type { WorkspaceConfirmation } from "../../services/workspace-target";
-import type { LifecycleEntry } from "../lifecycle";
-import { lifecycleValidationWarning } from "../lifecycle";
-import type { OpenModalResult } from "../modals/OpenModal";
+import { WorkspaceConfirmation } from "../../services/workspace-target";
+import { LifecycleEntry, lifecycleValidationWarning } from "../lifecycle";
+import { OpenModalResult } from "../modals/OpenModal";
 import {
   resolveSessionsHandoff,
   resolveStartActionMessage,
@@ -36,37 +35,39 @@ import { TuiObservation, WaitCancellations } from "./services";
 
 type Emit = (message: AppMessage) => void;
 
-export type OperationRequest =
-  | {
-      readonly kind: "up";
-      readonly entry: LifecycleEntry;
-      readonly worktreePath: string;
-      readonly profile?: string;
-      readonly autoSwitch: boolean;
-    }
-  | {
-      readonly kind: "down";
-      readonly entry: LifecycleEntry;
-      readonly sessionName: string;
-      readonly worktreePath: string;
-      readonly confirmation?: WorkspaceConfirmation;
-      readonly activeEntries: readonly LifecycleEntry[];
-    }
-  | {
-      readonly kind: "close";
-      readonly entry: LifecycleEntry;
-      readonly sessionName: string;
-      readonly worktreePath: string;
-      readonly force: boolean;
-      readonly previousClose?: WorkspaceCloseResult;
-      readonly confirmation?: WorkspaceConfirmation;
-      readonly activeEntries: readonly LifecycleEntry[];
-    }
-  | {
-      readonly kind: "open";
-      readonly entry: LifecycleEntry;
-      readonly result: OpenModalResult;
-    };
+export const OperationRequest = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("up"),
+    entry: LifecycleEntry,
+    worktreePath: Schema.String,
+    profile: Schema.optional(Schema.String),
+    autoSwitch: Schema.Boolean,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("down"),
+    entry: LifecycleEntry,
+    sessionName: Schema.String,
+    worktreePath: Schema.String,
+    confirmation: Schema.optional(WorkspaceConfirmation),
+    activeEntries: Schema.Array(LifecycleEntry),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("close"),
+    entry: LifecycleEntry,
+    sessionName: Schema.String,
+    worktreePath: Schema.String,
+    force: Schema.Boolean,
+    previousClose: Schema.optional(WorkspaceCloseResult),
+    confirmation: Schema.optional(WorkspaceConfirmation),
+    activeEntries: Schema.Array(LifecycleEntry),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("open"),
+    entry: LifecycleEntry,
+    result: OpenModalResult,
+  }),
+]);
+export type OperationRequest = typeof OperationRequest.Type;
 
 const commandError = (message: string) => toWctError(new Error(message));
 

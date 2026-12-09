@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { RegistrationId } from "../../src/services/identities";
 import type { PrFacts } from "../../src/services/pr-model";
 import { workspaceIdentityKey } from "../../src/tui/lifecycle";
@@ -12,7 +12,6 @@ import {
   buildTreeItems,
   buildTreeRows,
   firstRowForItem,
-  openPrInBrowser,
   prExpansionKey,
   resolveRecoveredSelectionIndex,
   treeItemId,
@@ -362,21 +361,6 @@ function repo(): RepoInfo {
 }
 
 describe("PR tree rows", () => {
-  test("opens PR URLs through GitHub CLI on every platform", () => {
-    const spawn = vi.spyOn(Bun, "spawn").mockReturnValue({
-      exited: Promise.resolve(0),
-    } as unknown as ReturnType<typeof Bun.spawn>);
-    try {
-      openPrInBrowser("/repo", 150, "https://github.com/base/repo/pull/150");
-      expect(spawn).toHaveBeenCalledWith(
-        ["gh", "pr", "view", "--web", "https://github.com/base/repo/pull/150"],
-        { cwd: "/repo" },
-      );
-    } finally {
-      spawn.mockRestore();
-    }
-  });
-
   test("wrapped Unicode title remains one selectable item across visual rows", () => {
     const pr = facts({ title: "修正 session cleanup 🧪 ".repeat(6) });
     const identity = workspaceIdentityKey("/repo", "feature");
@@ -537,10 +521,16 @@ describe("PR tree rows", () => {
   });
 
   test("selection recovery does not infer detail type from a branch name", () => {
-    const namedRepo = repo();
-    const firstWorktree = namedRepo.worktrees[0];
+    const baseRepo = repo();
+    const firstWorktree = baseRepo.worktrees[0];
     if (!firstWorktree) throw new Error("Missing fixture worktree");
-    firstWorktree.branch = "feat/pr/login";
+    const namedRepo = {
+      ...baseRepo,
+      worktrees: [
+        { ...firstWorktree, branch: "feat/pr/login" },
+        ...baseRepo.worktrees.slice(1),
+      ],
+    };
     namedRepo.worktrees.push({
       branch: "other",
       path: "/repo-other",

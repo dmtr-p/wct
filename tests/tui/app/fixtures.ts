@@ -1,4 +1,5 @@
 import { RegistrationId } from "../../../src/services/identities";
+import type { WorkspaceConfirmation } from "../../../src/services/workspace-target";
 import { AppMessage } from "../../../src/tui/app/messages";
 import { type AppModel, initialModel } from "../../../src/tui/app/model";
 import { update } from "../../../src/tui/app/update";
@@ -45,10 +46,54 @@ function settle(model: AppModel): AppModel {
     .model;
 }
 
+const CAPTURE = "wct/tui/CaptureConfirmation";
+
+/**
+ * Answers a dialog's confirmation capture at once, as the runtime does within
+ * milliseconds, and leaves it out of the returned commands.
+ */
+function answerCapture(transition: Transition): Transition {
+  let next = transition;
+  for (const command of transition.commands) {
+    if (command.name !== CAPTURE) continue;
+    const { modeId, target, session } = (
+      command as unknown as {
+        args: {
+          modeId: number;
+          target: WorkspaceConfirmation["target"];
+          session: { name: string; id?: string; server?: string } | null;
+        };
+      }
+    ).args;
+    const answered = update(
+      next.model,
+      AppMessage.CapturedConfirmation({
+        modeId,
+        confirmation: {
+          target,
+          checkout: "checkout",
+          registration: null,
+          configFiles: "config",
+          session,
+        },
+        error: null,
+      }),
+    );
+    next = {
+      model: answered.model,
+      commands: [...next.commands, ...answered.commands],
+    };
+  }
+  return {
+    model: next.model,
+    commands: next.commands.filter((command) => command.name !== CAPTURE),
+  };
+}
+
 export function send(model: AppModel, ...messages: AppMessage[]): Transition {
   let transition: Transition = { model, commands: [] };
   for (const message of messages) {
-    const next = update(transition.model, message);
+    const next = answerCapture(update(transition.model, message));
     transition = {
       model: next.model,
       commands: [...transition.commands, ...next.commands],

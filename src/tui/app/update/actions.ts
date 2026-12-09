@@ -1,6 +1,4 @@
-import { toWctError } from "../../../errors";
 import type { WorkspaceIdentityKey } from "../../../services/identities";
-import { captureWorkspaceConfirmation } from "../../../services/workspace-target";
 import { type ConfirmMode, isConfirmMode } from "../../confirm";
 import {
   closeRetentionMessage,
@@ -22,6 +20,7 @@ import {
 } from "../../types";
 import {
   CancelWait,
+  CaptureConfirmation,
   DiscoverClients,
   HandOffSession,
   JumpToPane,
@@ -179,19 +178,30 @@ export function handleSpaceSwitch(model: AppModel): Transition {
   });
 }
 
-function captureConfirmation(
+/**
+ * Opens a Down or Close dialog and records what it confirms, so submitting
+ * can detect changes made while the dialog is open.
+ */
+function openConfirmation(
   model: AppModel,
+  mode: Mode,
   repo: RepoInfo,
   worktree: WorktreeInfo,
-) {
+): Transition {
   const { session, target } = resolveWorktreeSession(
     model.sessions,
     repo.repoPath,
     worktree,
   );
-  // Reads the Workspace's down configuration so confirmation can detect
-  // changes made while the dialog is open.
-  return captureWorkspaceConfirmation(target, session ?? null);
+  const next = withMode(model, mode);
+  return to(
+    next,
+    CaptureConfirmation.make({
+      modeId: next.modeId,
+      target,
+      session: session ?? null,
+    }),
+  );
 }
 
 export function handleDownSelectedWorktree(model: AppModel): Transition {
@@ -215,30 +225,27 @@ export function handleDownSelectedWorktree(model: AppModel): Transition {
     worktree.branch,
     worktree.path,
   );
-  try {
-    const confirmation = captureConfirmation(model, repo, worktree);
-    const captured = withReturnMode(
-      capturePosition(model, "down"),
-      "confirmDown",
-      model.mode.type === "Expanded"
-        ? Mode.Expanded(workspaceKey)
-        : Mode.Navigate,
-    );
-    return to(
-      withMode(captured, {
-        type: "ConfirmDown",
-        confirmation,
-        sessionName: name,
-        branch: worktree.branch,
-        worktreePath: worktree.path,
-        workspaceKey,
-        repoPath: repo.repoPath,
-        project: repo.project,
-      }),
-    );
-  } catch (error) {
-    return to(withError(model, toWctError(error).message));
-  }
+  const captured = withReturnMode(
+    capturePosition(model, "down"),
+    "confirmDown",
+    model.mode.type === "Expanded"
+      ? Mode.Expanded(workspaceKey)
+      : Mode.Navigate,
+  );
+  return openConfirmation(
+    captured,
+    {
+      type: "ConfirmDown",
+      sessionName: name,
+      branch: worktree.branch,
+      worktreePath: worktree.path,
+      workspaceKey,
+      repoPath: repo.repoPath,
+      project: repo.project,
+    },
+    repo,
+    worktree,
+  );
 }
 
 function handleCloseWorktree(
@@ -260,34 +267,31 @@ function handleCloseWorktree(
     worktree.path,
   );
   const current = model.mode;
-  try {
-    const confirmation = captureConfirmation(model, repo, worktree);
-    const captured = withReturnMode(
-      agentItemId ? model : capturePosition(model, "close"),
-      "confirmClose",
-      agentItemId || current.type === "Navigate"
-        ? current
-        : current.type === "Expanded"
-          ? Mode.Expanded(workspaceKey)
-          : Mode.Navigate,
-    );
-    return to(
-      withMode(captured, {
-        type: "ConfirmClose",
-        confirmation,
-        ...(agentItemId ? { agentItemId } : {}),
-        sessionName: name,
-        branch: worktree.branch,
-        worktreePath: worktree.path,
-        workspaceKey,
-        repoPath: repo.repoPath,
-        project: repo.project,
-        changedFiles: worktree.changedFiles,
-      }),
-    );
-  } catch (error) {
-    return to(withError(model, toWctError(error).message));
-  }
+  const captured = withReturnMode(
+    agentItemId ? model : capturePosition(model, "close"),
+    "confirmClose",
+    agentItemId || current.type === "Navigate"
+      ? current
+      : current.type === "Expanded"
+        ? Mode.Expanded(workspaceKey)
+        : Mode.Navigate,
+  );
+  return openConfirmation(
+    captured,
+    {
+      type: "ConfirmClose",
+      ...(agentItemId ? { agentItemId } : {}),
+      sessionName: name,
+      branch: worktree.branch,
+      worktreePath: worktree.path,
+      workspaceKey,
+      repoPath: repo.repoPath,
+      project: repo.project,
+      changedFiles: worktree.changedFiles,
+    },
+    repo,
+    worktree,
+  );
 }
 
 export function handleCloseSelectedWorktree(model: AppModel): Transition {
@@ -481,6 +485,12 @@ export function cancelConfirm(model: AppModel): Transition {
 export function submitConfirm(model: AppModel): Transition {
   const { mode } = model;
   if (!isConfirmMode(mode) || model.confirmPending === mode || model.quitting)
+    return to(model);
+  // Until the capture lands there is nothing to revalidate against.
+  if (
+    (mode.type === "ConfirmDown" || mode.type === "ConfirmClose") &&
+    !mode.confirmation
+  )
     return to(model);
   const derived = derive(model);
   const stale =
@@ -773,6 +783,19 @@ function completedPaneKill(
 }
 
 export const actionHandlers = {
+  CapturedConfirmation: (model, { modeId, confirmation, error }) => {
+    const { mode } = model;
+    if (
+      model.modeId !== modeId ||
+      (mode.type !== "ConfirmDown" && mode.type !== "ConfirmClose")
+    )
+      return model;
+    if (confirmation) return { ...model, mode: { ...mode, confirmation } };
+    return withError(
+      returnFromConfirmation(model, mode),
+      error ?? "Cannot read the Workspace configuration",
+    );
+  },
   ChangedLifecyclePhase: (model, { key, phase }) =>
     setLifecyclePhase(model, key, phase),
   MovedClientAway: (model, { key }) => movedClientAway(model, key),
@@ -786,6 +809,8 @@ export const actionHandlers = {
       ? withError(endWork(model), "Could not switch to agent pane")
       : endWork(model),
   CompletedPaneZoom: (model) => endWork(model),
+  CompletedPrOpen: (model, { error }) =>
+    error ? withError(model, error) : model,
   CompletedPaneKill: (model, { attempt, outcome }) =>
     completedPaneKill(model, attempt, outcome),
   CompletedProjectRegistration: (model, { path, error }) => {

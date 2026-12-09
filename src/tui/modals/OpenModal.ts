@@ -3,9 +3,8 @@ import { OpenTui, OpenTuiSubscription } from "@effect/ui-opentui";
 import { TextAttributes } from "@opentui/core";
 import { Effect, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
-import type { OpenPrChoice } from "../../services/pr-model";
+import { OpenPrChoice } from "../../services/pr-model";
 import { WorktreeService } from "../../services/worktree-service";
-import { opaque } from "../app/opaque";
 import {
   ACCENT,
   clampIndex,
@@ -55,7 +54,7 @@ export const OpenModalProps = Schema.Struct({
   defaultBase: Schema.String,
   profileNames: Schema.Array(Schema.String),
   repoPath: Schema.String,
-  prList: opaque<readonly OpenPrChoice[]>("OpenPrChoices"),
+  prList: Schema.Array(OpenPrChoice),
   isRefreshing: Schema.Boolean,
 });
 export type OpenModalProps = typeof OpenModalProps.Type;

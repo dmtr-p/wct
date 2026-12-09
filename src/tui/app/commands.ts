@@ -1,25 +1,28 @@
 import { Effect, Layer, Schema, Stream } from "effect";
 import { Command } from "effect/ui";
 import { toWctError } from "../../errors";
+import { GitHubService } from "../../services/github-service";
+import { RepoInfo } from "../../services/local-observation-service";
 import {
   fetchMergeSnapshot,
-  type MergeMethod,
-  type MergeSnapshot,
+  MergeMethod,
+  MergeSnapshot,
   submitPrMerge,
 } from "../../services/pr-merge-service";
-import type { PrFacts } from "../../services/pr-model";
-import type { WorkspaceSessionTarget } from "../../services/session-identity";
-import type { TmuxClient } from "../../services/tmux";
-import type { LifecycleEntry } from "../lifecycle";
-import { openPrInBrowser } from "../tree-helpers";
-import type { RepoInfo } from "../types";
-import { AppMessage, type LifecycleFollowUp } from "./messages";
-import { opaque } from "./opaque";
+import { PrFacts } from "../../services/pr-model";
+import {
+  WorkspaceSession,
+  WorkspaceSessionTarget,
+} from "../../services/session-identity";
+import { TmuxClient } from "../../services/terminal-attachments";
+import { captureWorkspaceConfirmation } from "../../services/workspace-target";
+import { LifecycleEntry } from "../lifecycle";
+import { AppMessage, LifecycleFollowUp } from "./messages";
 import {
   handOffSession,
   jumpToPane,
   killPane,
-  type OperationRequest,
+  OperationRequest,
   registerProjectPath,
   removeProject,
   runWorkspaceOperation,
@@ -90,7 +93,7 @@ export class RunWorkspaceOperation extends Command.Service<RunWorkspaceOperation
   {
     args: {
       key: Schema.String,
-      request: opaque<OperationRequest>("OperationRequest"),
+      request: OperationRequest,
     },
     success: AppMessage,
     stream: true,
@@ -103,14 +106,13 @@ export class RunWorkspaceOperation extends Command.Service<RunWorkspaceOperation
   );
 }
 
+const HandoffFollowUp = LifecycleFollowUp.members[0];
+
 export class HandOffSession extends Command.Service<HandOffSession>()(
   "wct/tui/HandOffSession",
   {
     args: {
-      followUp:
-        opaque<Extract<LifecycleFollowUp, { type: "handoff" }>>(
-          "HandoffFollowUp",
-        ),
+      followUp: HandoffFollowUp,
       messages: Schema.Array(Schema.String),
     },
     success: AppMessage,
@@ -134,9 +136,9 @@ export class SwitchToSession extends Command.Service<SwitchToSession>()(
   "wct/tui/SwitchToSession",
   {
     args: {
-      client: opaque<TmuxClient>("TmuxClient"),
+      client: TmuxClient,
       sessionName: Schema.String,
-      target: opaque<WorkspaceSessionTarget>("WorkspaceSessionTarget"),
+      target: WorkspaceSessionTarget,
     },
     success: AppMessage,
     stream: true,
@@ -161,7 +163,7 @@ export class JumpToPane extends Command.Service<JumpToPane>()(
   "wct/tui/JumpToPane",
   {
     args: {
-      client: opaque<TmuxClient>("TmuxClient"),
+      client: TmuxClient,
       paneId: Schema.String,
       report: Schema.Boolean,
     },
@@ -194,16 +196,17 @@ export class ZoomPane extends Command.Service<ZoomPane>()("wct/tui/ZoomPane", {
   );
 }
 
-export interface KillVerification {
-  readonly repos: readonly RepoInfo[];
-  readonly generation: string;
-}
+export const KillVerification = Schema.Struct({
+  repos: Schema.Array(RepoInfo),
+  generation: Schema.String,
+});
+export type KillVerification = typeof KillVerification.Type;
 
 export class KillPane extends Command.Service<KillPane>()("wct/tui/KillPane", {
   args: {
     paneId: Schema.String,
     attempt: Schema.Int,
-    verify: Schema.NullOr(opaque<KillVerification>("KillVerification")),
+    verify: Schema.NullOr(KillVerification),
   },
   success: AppMessage,
   stream: true,
@@ -253,9 +256,9 @@ export class RemoveProject extends Command.Service<RemoveProject>()(
   "wct/tui/RemoveProject",
   {
     args: {
-      repo: opaque<RepoInfo>("RepoInfo"),
+      repo: RepoInfo,
       keys: Schema.Array(Schema.String),
-      activeEntries: opaque<readonly LifecycleEntry[]>("LifecycleEntries"),
+      activeEntries: Schema.Array(LifecycleEntry),
     },
     success: AppMessage,
     stream: true,
@@ -299,7 +302,7 @@ export class CancelAllWaits extends Command.Service<CancelAllWaits>()(
 
 export class UpdatePrRepositories extends Command.Service<UpdatePrRepositories>()(
   "wct/tui/UpdatePrRepositories",
-  { args: { repos: opaque<readonly RepoInfo[]>("Repos") }, mode: "switch" },
+  { args: { repos: Schema.Array(RepoInfo) }, mode: "switch" },
 ) {
   static readonly layer = this.toLayer(
     PrHub.useSync(
@@ -328,24 +331,26 @@ export class RefreshPrs extends Command.Service<RefreshPrs>()(
   );
 }
 
-export type AssociationWrite =
-  | {
-      readonly type: "set";
-      readonly repoPath: string;
-      readonly branch: string;
-      readonly pr: PrFacts;
-    }
-  | {
-      readonly type: "clear";
-      readonly repoPath: string;
-      readonly branch: string;
-    };
+export const AssociationWrite = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("set"),
+    repoPath: Schema.String,
+    branch: Schema.String,
+    pr: PrFacts,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("clear"),
+    repoPath: Schema.String,
+    branch: Schema.String,
+  }),
+]);
+export type AssociationWrite = typeof AssociationWrite.Type;
 
 export class WritePrAssociation extends Command.Service<WritePrAssociation>()(
   "wct/tui/WritePrAssociation",
   {
     args: {
-      write: opaque<AssociationWrite>("AssociationWrite"),
+      write: AssociationWrite,
       outcome: Schema.String,
     },
     success: AppMessage,
@@ -432,8 +437,8 @@ export class SubmitMerge extends Command.Service<SubmitMerge>()(
     args: {
       token: Schema.Int,
       repoPath: Schema.String,
-      snapshot: opaque<MergeSnapshot>("MergeSnapshot"),
-      method: Schema.optional(Schema.Literals(["SQUASH", "REBASE", "MERGE"])),
+      snapshot: MergeSnapshot,
+      method: Schema.optional(MergeMethod),
     },
     success: AppMessage,
   },
@@ -476,6 +481,41 @@ export class SubmitMerge extends Command.Service<SubmitMerge>()(
   );
 }
 
+/** Records what a confirmation dialog confirms, for revalidation on submit. */
+export class CaptureConfirmation extends Command.Service<CaptureConfirmation>()(
+  "wct/tui/CaptureConfirmation",
+  {
+    args: {
+      modeId: Schema.Int,
+      target: WorkspaceSessionTarget,
+      session: Schema.NullOr(WorkspaceSession),
+    },
+    success: AppMessage,
+  },
+) {
+  static readonly layer = this.toLayer(({ modeId, target, session }) =>
+    Effect.try({
+      try: () => captureWorkspaceConfirmation(target, session),
+      catch: (error) => toWctError(error),
+    }).pipe(
+      Effect.match({
+        onSuccess: (confirmation) =>
+          AppMessage.CapturedConfirmation({
+            modeId,
+            confirmation,
+            error: null,
+          }),
+        onFailure: (error) =>
+          AppMessage.CapturedConfirmation({
+            modeId,
+            confirmation: null,
+            error: error.message,
+          }),
+      }),
+    ),
+  );
+}
+
 export class OpenPrInBrowser extends Command.Service<OpenPrInBrowser>()(
   "wct/tui/OpenPrInBrowser",
   {
@@ -484,14 +524,34 @@ export class OpenPrInBrowser extends Command.Service<OpenPrInBrowser>()(
       number: Schema.Int,
       url: Schema.optional(Schema.String),
     },
+    success: AppMessage,
   },
 ) {
-  static readonly layer = this.toLayer(({ repoPath, number, url }) =>
-    Effect.sync(() => openPrInBrowser(repoPath, number, url)),
+  static readonly layer = this.toLayer(
+    GitHubService.useSync(
+      (github) =>
+        ({
+          repoPath,
+          number,
+          url,
+        }: {
+          repoPath: string;
+          number: number;
+          url?: string | undefined;
+        }) =>
+          github.openPrInBrowser(repoPath, number, url).pipe(
+            Effect.match({
+              onSuccess: () => AppMessage.CompletedPrOpen({ error: null }),
+              onFailure: (error) =>
+                AppMessage.CompletedPrOpen({ error: error.message }),
+            }),
+          ),
+    ),
   );
 }
 
 export const CommandsLayer = Layer.mergeAll(
+  CaptureConfirmation.layer,
   ScanRepositories.layer,
   ScanSessions.layer,
   DiscoverClients.layer,

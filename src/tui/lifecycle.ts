@@ -1,10 +1,11 @@
+import { Schema } from "effect";
 import {
   type WorkspaceIdentityKey,
   workspaceIdentityKey,
   worktreeIdentityKey,
 } from "../services/identities";
-import type { WorkspaceSession } from "../services/session-identity";
-import type {
+import { WorkspaceSession } from "../services/session-identity";
+import {
   WorkspaceOperation,
   WorkspacePhase,
 } from "../services/workspace-service";
@@ -13,22 +14,37 @@ import { toSingleLine, truncateBranch } from "./utils/truncate";
 
 export { workspaceIdentityKey } from "../services/identities";
 
-export type LifecyclePhase = WorkspacePhase | { _tag: "Validating" };
+export const LifecyclePhase = Schema.Union([
+  WorkspacePhase,
+  Schema.TaggedStruct("Validating", {}),
+]);
+export type LifecyclePhase = typeof LifecyclePhase.Type;
 
-export interface LifecycleTarget {
-  repoPath: string;
-  branch: string;
+export const LifecycleTarget = Schema.Struct({
+  repoPath: Schema.String,
+  branch: Schema.String,
   /** An open can start before the checkout path is known. */
-  worktreePath?: string;
-}
+  worktreePath: Schema.optional(Schema.String),
+});
+export type LifecycleTarget = typeof LifecycleTarget.Type;
 
-export interface LifecycleEntry extends LifecycleTarget {
-  operation: WorkspaceOperation;
-  shutdownSession?: Pick<WorkspaceSession, "name" | "id" | "server"> | null;
+export const LifecycleEntry = Schema.Struct({
+  ...LifecycleTarget.fields,
+  operation: WorkspaceOperation,
+  shutdownSession: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        name: WorkspaceSession.fields.name,
+        id: WorkspaceSession.fields.id,
+        server: WorkspaceSession.fields.server,
+      }),
+    ),
+  ),
   /** Display name only — not part of the Workspace Identity. */
-  project: string;
-  phase: LifecyclePhase;
-}
+  project: Schema.String,
+  phase: LifecyclePhase,
+});
+export type LifecycleEntry = typeof LifecycleEntry.Type;
 
 export type LifecycleState = ReadonlyMap<WorkspaceIdentityKey, LifecycleEntry>;
 

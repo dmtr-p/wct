@@ -25,6 +25,7 @@ import {
   registryChanges,
   subscriptions,
 } from "../../../src/tui/app/subscriptions";
+import { update } from "../../../src/tui/app/update";
 import type { RepoInfo } from "../../../src/tui/types";
 import { verifiedSession, withTestServices } from "../../helpers/services";
 import { CTRL_ENTER } from "../modals/keys";
@@ -135,8 +136,8 @@ describe("registry changes", () => {
         Effect.timeoutOption("200 millis"),
       ),
     );
-    // The stream neither fails nor emits; it simply never ends.
-    expect(result._tag).toBe("None");
+    // The stream ends quietly instead of failing the subscription.
+    expect(result._tag === "Some" && [...result.value]).toEqual([]);
   });
 });
 
@@ -284,6 +285,76 @@ describe("periodic and secondary messages", () => {
       send(shortcuts, AppMessage.HoveredHeader({ target: "add" })).model
         .hoveredHeader,
     ).toBeNull();
+  });
+});
+
+describe("confirmation capture", () => {
+  const CAPTURE = "wct/tui/CaptureConfirmation";
+  /** Opens the Close dialog for the feature Workspace without answering it. */
+  const opened = () => {
+    let model = loaded();
+    for (const name of ["down", "down", "c"])
+      model = update(model, key(name)).model;
+    return model;
+  };
+
+  test("c opens the dialog at once and reads its Workspace in a Command", () => {
+    let model = loaded();
+    for (const name of ["down", "down"]) model = update(model, key(name)).model;
+    const opening = update(model, key("c"));
+    expect(opening.model.mode).toMatchObject({ type: "ConfirmClose" });
+    expect(commandArgs(opening, CAPTURE)).toMatchObject({
+      modeId: opening.model.modeId,
+      target: { worktreePath: `${REPO}-feature` },
+    });
+  });
+
+  test("Enter does nothing until the capture arrives", () => {
+    const dialog = opened();
+    const early = update(dialog, key("enter"));
+    expect(early.commands).toEqual([]);
+    expect(early.model.confirmPending).toBeNull();
+
+    const captured = update(
+      dialog,
+      AppMessage.CapturedConfirmation({
+        modeId: dialog.modeId,
+        confirmation: { configFiles: "config" } as never,
+        error: null,
+      }),
+    ).model;
+    expect(commandNames(update(captured, key("enter")))).toEqual([
+      "wct/tui/RunWorkspaceOperation",
+    ]);
+  });
+
+  test("a capture for a dialog that has since closed is ignored", () => {
+    const dialog = opened();
+    const cancelled = update(dialog, key("escape")).model;
+    const late = update(
+      cancelled,
+      AppMessage.CapturedConfirmation({
+        modeId: dialog.modeId,
+        confirmation: null,
+        error: "unreadable",
+      }),
+    ).model;
+    expect(late.mode.type).toBe("Navigate");
+    expect(late.actionError).toBeNull();
+  });
+
+  test("a failed capture closes the dialog and reports why", () => {
+    const dialog = opened();
+    const failed = update(
+      dialog,
+      AppMessage.CapturedConfirmation({
+        modeId: dialog.modeId,
+        confirmation: null,
+        error: "Permission denied",
+      }),
+    ).model;
+    expect(failed.mode.type).toBe("Navigate");
+    expect(failed.actionError?.message).toBe("Permission denied");
   });
 });
 

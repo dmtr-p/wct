@@ -1129,6 +1129,42 @@ describe("PR checkout support", () => {
     ).rejects.toMatchObject({ code: "pr_error", message });
   });
 
+  test("openPrInBrowser opens the PR URL through gh in the repository", async () => {
+    exec.mockReturnValueOnce(ok(""));
+    await runBunPromise(
+      liveGitHubService.openPrInBrowser(
+        "/repo",
+        150,
+        "https://github.com/base/repo/pull/150",
+      ),
+    );
+    expect(exec.mock.calls[0]).toEqual([
+      "gh",
+      ["pr", "view", "--web", "https://github.com/base/repo/pull/150"],
+      { cwd: "/repo" },
+    ]);
+  });
+
+  test("openPrInBrowser reports a gh failure", async () => {
+    exec.mockReturnValueOnce(
+      Effect.fail(
+        new ProcessExitError({
+          command: "gh",
+          args: [],
+          stdout: "",
+          stderr: "gh: not logged in",
+          exitCode: 1,
+        }),
+      ),
+    );
+    await expect(
+      runBunPromise(liveGitHubService.openPrInBrowser("/repo", 150)),
+    ).rejects.toMatchObject({
+      code: "pr_error",
+      message: expect.stringContaining("Failed to open PR #150"),
+    });
+  });
+
   test("fetchBranch fetches into the remote-tracking ref", async () => {
     exec.mockReturnValueOnce(ok(""));
     await runBunPromise(

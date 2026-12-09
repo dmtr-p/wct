@@ -1,32 +1,35 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { getGlobalConfigPath, loadConfig } from "../config/loader";
 import { commandError } from "../errors";
 import { gitCommonDirectory } from "./git-directory";
 import {
   canonicalSessionTarget,
-  type WorkspaceSession,
-  type WorkspaceSessionTarget,
+  WorkspaceSession,
+  WorkspaceSessionTarget,
 } from "./session-identity";
 import { TmuxService } from "./tmux";
 import { WorktreeService } from "./worktree-service";
 
 /** Retained across confirmation, lock waits and removal-only retries. */
-export interface WorkspaceTargetEvidence {
-  target: WorkspaceSessionTarget;
-  path: string;
-  repoPath: string;
-  coordinationBranch: string;
-  checkout: string | null;
-  registration: {
-    entry: string;
-    directory: string;
-    generation: string | null;
-  } | null;
-  config: string;
-  session: WorkspaceSession | null;
-}
+export const WorkspaceTargetEvidence = Schema.Struct({
+  target: WorkspaceSessionTarget,
+  path: Schema.String,
+  repoPath: Schema.String,
+  coordinationBranch: Schema.String,
+  checkout: Schema.NullOr(Schema.String),
+  registration: Schema.NullOr(
+    Schema.Struct({
+      entry: Schema.String,
+      directory: Schema.String,
+      generation: Schema.NullOr(Schema.String),
+    }),
+  ),
+  config: Schema.String,
+  session: Schema.NullOr(WorkspaceSession),
+});
+export type WorkspaceTargetEvidence = typeof WorkspaceTargetEvidence.Type;
 
 function stamp(path: string): string | null {
   try {
@@ -79,13 +82,20 @@ function registration(
   return { entry: id, directory: dir, generation: stamp(dir) };
 }
 
-export interface WorkspaceConfirmation {
-  target: WorkspaceSessionTarget;
-  checkout: string | null;
-  registration: WorkspaceTargetEvidence["registration"];
-  configFiles: string;
-  session: { name: string; id?: string; server?: string } | null;
-}
+export const WorkspaceConfirmation = Schema.Struct({
+  target: WorkspaceSessionTarget,
+  checkout: Schema.NullOr(Schema.String),
+  registration: WorkspaceTargetEvidence.fields.registration,
+  configFiles: Schema.String,
+  session: Schema.NullOr(
+    Schema.Struct({
+      name: Schema.String,
+      id: Schema.optional(Schema.String),
+      server: Schema.optional(Schema.String),
+    }),
+  ),
+});
+export type WorkspaceConfirmation = typeof WorkspaceConfirmation.Type;
 
 export function captureWorkspaceConfirmation(
   target: WorkspaceSessionTarget,

@@ -1,5 +1,5 @@
 import type { BunServices } from "@effect/platform-bun";
-import { Config, Context, Effect, PlatformError } from "effect";
+import { Config, Context, Effect, PlatformError, Schema } from "effect";
 import type { TmuxConfig, TmuxWindow } from "../config/schema";
 import { loadRuntimeConfig } from "../effect/config";
 import {
@@ -20,8 +20,8 @@ import {
   canonicalSessionTarget,
   selectWorkspaceSession,
   sessionIdentity,
-  type SessionOwnership,
-  type WorkspaceSession,
+  SessionOwnership,
+  WorkspaceSession,
   workspaceSessionName,
   type WorkspaceSessionTarget,
 } from "./session-identity";
@@ -41,23 +41,25 @@ import { CurrentWorkspaceLease } from "./workspace-coordination";
 export type { TmuxClient } from "./terminal-attachments";
 export { formatSessionName } from "./session-identity";
 
-export interface TmuxSession extends WorkspaceSession {
-  name: string;
-  attached: boolean;
-  windows: number;
+export const TmuxSession = Schema.Struct({
+  ...WorkspaceSession.fields,
+  attached: Schema.Boolean,
+  windows: Schema.Finite,
   /** Original environment snapshot for synchronous guards after canonical validation. */
-  ownershipEvidence?: SessionOwnership;
-}
+  ownershipEvidence: Schema.optional(SessionOwnership),
+});
+export type TmuxSession = typeof TmuxSession.Type;
 
-export interface TmuxPaneInfo {
-  paneId: string;
-  paneIndex: number;
-  command: string;
-  window: string;
-  title?: string;
-  zoomed: boolean;
-  active: boolean;
-}
+export const TmuxPaneInfo = Schema.Struct({
+  paneId: Schema.String,
+  paneIndex: Schema.Finite,
+  command: Schema.String,
+  window: Schema.String,
+  title: Schema.optional(Schema.String),
+  zoomed: Schema.Boolean,
+  active: Schema.Boolean,
+});
+export type TmuxPaneInfo = typeof TmuxPaneInfo.Type;
 
 /** Observation-only metadata; never part of the CLI JSON contract. */
 export interface AgentPaneMetadata {

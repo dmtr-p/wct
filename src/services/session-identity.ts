@@ -1,27 +1,30 @@
 import { basename, dirname, join, resolve } from "node:path";
-import { Effect, FileSystem, type PlatformError } from "effect";
+import { Effect, FileSystem, type PlatformError, Schema } from "effect";
 import { commandError } from "../errors";
 import { worktreeIdentityKey } from "./identities";
 
-export interface WorkspaceSessionTarget {
-  mainRepoPath: string;
-  branch: string;
-  worktreePath: string;
-}
+export const WorkspaceSessionTarget = Schema.Struct({
+  mainRepoPath: Schema.String,
+  branch: Schema.String,
+  worktreePath: Schema.String,
+});
+export type WorkspaceSessionTarget = typeof WorkspaceSessionTarget.Type;
 
-export interface SessionOwnership {
-  identity?: string;
-  mainRepoPath?: string;
-  branch?: string;
-  worktreePath?: string;
-}
+export const SessionOwnership = Schema.Struct({
+  identity: Schema.optional(Schema.String),
+  mainRepoPath: Schema.optional(Schema.String),
+  branch: Schema.optional(Schema.String),
+  worktreePath: Schema.optional(Schema.String),
+});
+export type SessionOwnership = typeof SessionOwnership.Type;
 
-export interface WorkspaceSession {
-  name: string;
-  id?: string;
-  server?: string;
-  ownership?: SessionOwnership;
-}
+export const WorkspaceSession = Schema.Struct({
+  name: Schema.String,
+  id: Schema.optional(Schema.String),
+  server: Schema.optional(Schema.String),
+  ownership: Schema.optional(SessionOwnership),
+});
+export type WorkspaceSession = typeof WorkspaceSession.Type;
 
 export function formatSessionName(dirName: string): string {
   return dirName.replace(/[^a-zA-Z0-9_-]/g, "-");

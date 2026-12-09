@@ -1,12 +1,13 @@
-import { Clock, Effect } from "effect";
+import { Clock, Effect, Schema } from "effect";
 import { commandError } from "../errors";
 import { GITHUB_PR_JSON_FIELDS } from "./github-service";
 import { fetchPrDetails } from "./pr-details";
 import { normalizeGhPr } from "./pr-discovery";
-import type { PrFacts } from "./pr-model";
+import { PrFacts } from "./pr-model";
 import { execProcess } from "./process";
 
-export type MergeMethod = "SQUASH" | "REBASE" | "MERGE";
+export const MergeMethod = Schema.Literals(["SQUASH", "REBASE", "MERGE"]);
+export type MergeMethod = typeof MergeMethod.Type;
 export const MERGE_METHODS: Record<
   MergeMethod,
   { label: string; explanation: string }
@@ -28,12 +29,13 @@ export const MERGE_METHODS: Record<
   },
 };
 
-export interface MergeSnapshot {
-  pr: PrFacts;
-  queueRequired: boolean | null;
-  methods: MergeMethod[] | null;
-  configurationError: string | null;
-}
+export const MergeSnapshot = Schema.Struct({
+  pr: PrFacts,
+  queueRequired: Schema.NullOr(Schema.Boolean),
+  methods: Schema.NullOr(Schema.mutable(Schema.Array(MergeMethod))),
+  configurationError: Schema.NullOr(Schema.String),
+});
+export type MergeSnapshot = typeof MergeSnapshot.Type;
 
 export type MergeEligibility =
   | { route: "direct"; methods: MergeMethod[] }

@@ -172,6 +172,7 @@ const github = GitHubService.of({
     }),
   addForkRemote: () => Effect.void,
   fetchBranch: () => Effect.void,
+  openPrInBrowser: () => Effect.void,
   findRemoteForRepo: () => Effect.succeed(null),
   resolveBaseRepo: baseRead,
   listRawPrs: list,
@@ -265,10 +266,12 @@ function repo(path = "/tmp/repo", branches: string[] = []): RepoInfo {
 
 function repoWithMainWorktree(branch = "feature"): RepoInfo {
   const result = repo("/tmp/repo", [branch, "second"]);
-  result.worktrees = result.worktrees.map((wt, index) =>
-    index === 0 ? { ...wt, path: result.repoPath, isMainWorktree: true } : wt,
-  );
-  return result;
+  return {
+    ...result,
+    worktrees: result.worktrees.map((wt, index) =>
+      index === 0 ? { ...wt, path: result.repoPath, isMainWorktree: true } : wt,
+    ),
+  };
 }
 
 function prData(state: PrState) {

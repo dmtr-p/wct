@@ -1,21 +1,34 @@
-import { Clock, Context, Effect, Layer, PubSub, Ref, Stream } from "effect";
+import {
+  Clock,
+  Context,
+  Effect,
+  Layer,
+  PubSub,
+  Ref,
+  Schema,
+  Stream,
+} from "effect";
 import type { WctError } from "../../errors";
 import { reconcileAgent } from "../../services/agent-model";
 import {
   AgentService,
-  type AgentSnapshot,
+  AgentSnapshot,
   emptyAgentSnapshot,
 } from "../../services/agent-service";
-import type {
-  RegistrationId,
-  WorkspaceIdentityKey,
+import {
+  type RegistrationId,
+  type WorkspaceIdentityKey,
+  WorkspaceIdentityKeySchema,
 } from "../../services/identities";
-import { LocalObservationService } from "../../services/local-observation-service";
+import {
+  LocalObservationService,
+  RepoInfo,
+} from "../../services/local-observation-service";
 import {
   PrCacheService,
-  type WorkspacePrEntry,
+  WorkspacePrEntry,
 } from "../../services/pr-cache-service";
-import type { OpenPrChoice, PrFacts } from "../../services/pr-model";
+import { OpenPrChoice, type PrFacts } from "../../services/pr-model";
 import {
   PrRefreshService,
   type RefreshKind,
@@ -24,30 +37,36 @@ import {
   findWorkspaceSession,
   workspaceSessionTarget,
 } from "../../services/session-identity";
-import { type TmuxPaneInfo, TmuxService } from "../../services/tmux";
+import { TmuxPaneInfo, TmuxService } from "../../services/tmux";
 import { workspaceIdentityKey } from "../lifecycle";
 import { compareWorktreeOrder } from "../tree-helpers";
-import type { RepoInfo, TmuxClientDiscovery, TmuxSessionInfo } from "../types";
+import { TmuxClientDiscovery, TmuxSessionInfo } from "../types";
 
 /**
  * Scans publish in request order. Each scan takes its sequence number when it
  * starts, so `update` can refuse a result older than the one it shows while
  * still handing a superseded snapshot to the lifecycle that requested it.
  */
-export interface ObservedRepos {
-  readonly seq: number;
-  readonly repos: RepoInfo[] | null;
-}
-export interface ObservedSessions {
-  readonly seq: number;
-  readonly sessions: TmuxSessionInfo[];
-  readonly panes: Map<string, TmuxPaneInfo[]>;
-  readonly failed: boolean;
-}
-export interface ObservedClients {
-  readonly seq: number;
-  readonly discovery: TmuxClientDiscovery;
-}
+export const ObservedRepos = Schema.Struct({
+  seq: Schema.Finite,
+  repos: Schema.NullOr(Schema.mutable(Schema.Array(RepoInfo))),
+});
+export type ObservedRepos = typeof ObservedRepos.Type;
+export const ObservedSessions = Schema.Struct({
+  seq: Schema.Finite,
+  sessions: Schema.mutable(Schema.Array(TmuxSessionInfo)),
+  panes: Schema.ReadonlyMap(
+    Schema.String,
+    Schema.mutable(Schema.Array(TmuxPaneInfo)),
+  ),
+  failed: Schema.Boolean,
+});
+export type ObservedSessions = typeof ObservedSessions.Type;
+export const ObservedClients = Schema.Struct({
+  seq: Schema.Finite,
+  discovery: TmuxClientDiscovery,
+});
+export type ObservedClients = typeof ObservedClients.Type;
 
 export interface TuiObservationApi {
   readonly nextSeq: Effect.Effect<number>;
@@ -157,12 +176,16 @@ export const WaitCancellationsLayer = Layer.sync(WaitCancellations, () => {
   });
 });
 
-export interface PrState {
-  readonly associations: Map<WorkspaceIdentityKey, WorkspacePrEntry>;
-  readonly openPrs: Map<string, OpenPrChoice[]>;
-  readonly errors: Map<string, string>;
-  readonly refreshing: Set<string>;
-}
+export const PrState = Schema.Struct({
+  associations: Schema.ReadonlyMap(
+    WorkspaceIdentityKeySchema,
+    WorkspacePrEntry,
+  ),
+  openPrs: Schema.ReadonlyMap(Schema.String, Schema.Array(OpenPrChoice)),
+  errors: Schema.ReadonlyMap(Schema.String, Schema.String),
+  refreshing: Schema.ReadonlySet(Schema.String),
+});
+export type PrState = typeof PrState.Type;
 
 export const emptyPrState = (): PrState => ({
   associations: new Map(),
@@ -311,10 +334,11 @@ export const PrHubLayer = Layer.effect(
   }),
 );
 
-export interface AgentObservation {
-  readonly snapshot: AgentSnapshot;
-  readonly now: number;
-}
+export const AgentObservation = Schema.Struct({
+  snapshot: AgentSnapshot,
+  now: Schema.Finite,
+});
+export type AgentObservation = typeof AgentObservation.Type;
 
 export interface AgentObserverApi {
   /** Observes `targets` about once a second, starting from the last snapshot. */

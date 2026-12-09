@@ -272,7 +272,6 @@ export async function startLocalTerminal(options: {
     });
   }
   function decodeHeader(value: unknown): LocalHeader {
-    // The shared frame codec validates this on the browser as well.
     return decode(LocalHeaderSchema, value);
   }
   function pump(a: Attachment) {

@@ -1,7 +1,7 @@
-import { Context, Data, Effect, Semaphore } from "effect";
+import { Context, Data, Effect, Fiber, Semaphore, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { commandError, WctCommandError } from "../errors";
-import { decodeText } from "./process-output";
+import { decodeTextStream } from "./process-output";
 import {
   CurrentRepositoryLease,
   CurrentWorkspaceLease,
@@ -10,6 +10,8 @@ import {
 export const ObservationProcessBudget = Context.Reference<
   Semaphore.Semaphore | undefined
 >("wct/ObservationProcessBudget", { defaultValue: () => undefined });
+
+const SIGNALED_OUTPUT_DRAIN = "250 millis";
 
 // Child processes inherit the full environment, independent of Config overrides.
 export const processEnvironment = Effect.sync(() => ({ ...process.env }));
@@ -40,15 +42,19 @@ export class ProcessExitError extends Data.TaggedError("ProcessExitError")<{
   stdout: string;
   stderr: string;
   exitCode: number | null;
+  signal?: string;
   cause?: unknown;
 }> {
   override get message(): string {
+    const command = formatCommand(this.command, this.args);
     return (
       this.stderr.trim() ||
       this.stdout.trim() ||
-      (this.exitCode === null
-        ? `Failed to run ${formatCommand(this.command, this.args)}`
-        : `Command exited with code ${this.exitCode}: ${formatCommand(this.command, this.args)}`)
+      (this.signal !== undefined
+        ? `Command terminated by signal ${this.signal}: ${command}`
+        : this.exitCode === null
+          ? `Failed to run ${command}`
+          : `Command exited with code ${this.exitCode}: ${command}`)
     );
   }
 }
@@ -99,20 +105,43 @@ function collectOutput(
               maxBytes: options.maxOutputBytes,
               onLimit: () => new ProcessOutputLimitError(),
             };
-      const [stdout, stderr, exitCode] = yield* Effect.all(
-        [
-          decodeText(handle.stdout, limit),
-          decodeText(handle.stderr, limit),
-          Effect.map(handle.exitCode, (exitCode) => Number(exitCode)),
-        ],
-        { concurrency: "unbounded" },
+      const output = { stdout: "", stderr: "" };
+      const readers = yield* Effect.forkChild(
+        Effect.all(
+          (["stdout", "stderr"] as const).map((name) =>
+            Stream.runForEach(decodeTextStream(handle[name], limit), (text) =>
+              Effect.sync(() => {
+                output[name] += text;
+              }),
+            ),
+          ),
+          { concurrency: "unbounded" },
+        ),
+      );
+      // A failed reader stops draining its pipe, so the child may never exit.
+      const status = yield* Effect.raceFirst(
+        handle.exitStatus,
+        Effect.andThen(Fiber.join(readers), handle.exitStatus),
       );
 
-      return {
-        stdout,
-        stderr,
-        exitCode,
-      };
+      // Descendants of a signaled shell can hold its pipes open indefinitely,
+      // and leases must see the failure.
+      if (status._tag === "Signaled") {
+        yield* Effect.ignore(
+          Effect.timeout(Fiber.join(readers), SIGNALED_OUTPUT_DRAIN),
+        );
+        yield* Fiber.interrupt(readers);
+        return yield* new ProcessExitError({
+          command,
+          args,
+          ...output,
+          exitCode: null,
+          signal: status.signal,
+        });
+      }
+      yield* Fiber.join(readers);
+      const { stdout, stderr } = output;
+      return { stdout, stderr, exitCode: Number(status.code) };
     }),
   );
   return Effect.gen(function* () {
@@ -138,15 +167,14 @@ export function execProcess(
   options?: ProcessOptions,
 ) {
   return Effect.mapError(
-    Effect.filterOrFail(
-      collectOutput(command, args, options),
-      (output) => output.exitCode === 0,
-      (output) =>
-        new ProcessExitError({
-          command,
-          args,
-          ...output,
-        }),
+    Effect.flatMap(collectOutput(command, args, options), (output) =>
+      output.exitCode === 0
+        ? Effect.succeed({
+            stdout: output.stdout,
+            stderr: output.stderr,
+            exitCode: 0,
+          })
+        : Effect.fail(new ProcessExitError({ command, args, ...output })),
     ),
     (error) =>
       error instanceof ProcessExitError ||

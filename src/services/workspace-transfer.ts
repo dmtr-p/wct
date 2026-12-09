@@ -33,8 +33,8 @@ function handoffError(message: string, cause?: unknown) {
   return commandError("workspace_coordination_error", message, cause);
 }
 
-/** Start irrevocably retires the
- * parent's mutation authority even when delivery or the adoption ACK is lost. */
+/** Start irrevocably retires the parent's mutation authority even when
+ * delivery or the adoption ACK is lost. */
 export function transferWorkspaceToWorker(
   lease: WorkspaceLease,
   command: readonly string[],

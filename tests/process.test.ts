@@ -4,6 +4,7 @@ import { runBunPromise } from "../src/effect/runtime";
 import { WctCommandError } from "../src/errors";
 import {
   execProcess,
+  execShell,
   ProcessExitError,
   ProcessOutputLimitError,
   runProcess,
@@ -63,6 +64,47 @@ describe("process", () => {
       stderr: " err\n",
       exitCode: 7,
       success: false,
+    });
+  });
+
+  test("signal termination preserves output and reports the signal", async () => {
+    const script =
+      'process.stdout.write("out"); process.kill(process.pid, "SIGKILL")';
+    const failure = await runBunPromise(
+      Effect.flip(execProcess(process.execPath, ["-e", script])),
+    );
+    expect(failure).toBeInstanceOf(ProcessExitError);
+    expect(failure).toMatchObject({
+      stdout: "out",
+      exitCode: null,
+      signal: "SIGKILL",
+    });
+    expect(failure).not.toHaveProperty("cause");
+
+    const silent = await runBunPromise(
+      Effect.flip(
+        execProcess(process.execPath, [
+          "-e",
+          'process.kill(process.pid, "SIGTERM")',
+        ]),
+      ),
+    );
+    expect(silent).toMatchObject({ exitCode: null, signal: "SIGTERM" });
+    expect(silent.message).toBe(
+      `Command terminated by signal SIGTERM: ${process.execPath} -e process.kill(process.pid, "SIGTERM")`,
+    );
+  });
+
+  test("signal termination does not wait for descendants holding the pipes", async () => {
+    const started = Date.now();
+    const failure = await runBunPromise(
+      Effect.flip(execShell("echo before; sleep 30 & kill -KILL $$")),
+    );
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(failure).toMatchObject({
+      stdout: "before\n",
+      exitCode: null,
+      signal: "SIGKILL",
     });
   });
 

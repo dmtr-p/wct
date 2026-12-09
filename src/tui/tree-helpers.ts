@@ -292,7 +292,6 @@ interface ResolveRecoveredSelectionIndexOptions {
   prevRepos: RepoInfo[];
   treeItems: TreeItem[];
   prevSelectionId: string | null;
-  /** Parent item identity of the previously selected detail row. */
   prevSelectionParentId?: string | null;
   /**
    * Pane recovery falls back to the worktree only during an active lifecycle;

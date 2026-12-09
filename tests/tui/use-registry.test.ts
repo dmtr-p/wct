@@ -815,9 +815,11 @@ describe("useRegistry refresh", () => {
     const hook = await renderUseRegistry();
     const loaded = await hook.value.refresh();
     expect(loaded).toHaveLength(1);
+    await vi.waitFor(() => expect(hook.value.repos).toEqual(loaded));
 
     registryFixtures.listRepos.mockRejectedValue(new Error("registry gone"));
     const failed = await hook.value.refresh();
+    for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
 
     expect(failed).toBeNull();
     expect(hook.value.repos).toEqual(loaded);

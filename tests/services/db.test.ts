@@ -70,7 +70,6 @@ describe("wct-db migration runner", () => {
   it("v1 migration statement is idempotent: applying manually then running migrations produces clean state", ({
     db,
   }) => {
-    // Apply the v1 SQL directly (simulating partial state)
     const v1Sql = MIGRATIONS[0];
     expect(v1Sql).toBeDefined();
     if (v1Sql === undefined) {

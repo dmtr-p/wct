@@ -574,7 +574,6 @@ describe("TUI close lifecycle", () => {
     const deps = makeDeps({ setLifecycle: tracker.setLifecycle });
     const run = await startClose(deps);
     expect(tracker.state.size).toBe(1);
-    // Snapshot the mid-flight lifecycle state before teardown clears it.
     const midFlight: LifecycleState = new Map(tracker.state);
 
     run.call.reject(new Error("worktree has untracked files"));

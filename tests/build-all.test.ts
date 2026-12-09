@@ -30,13 +30,13 @@ function fixture(failTarget?: string) {
         commands.push(command);
         active++;
         peak = Math.max(peak, active);
+        const code = ChildProcessSpawner.ExitCode(
+          command.args.includes(failTarget ?? "") ? 7 : 0,
+        );
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(commands.length),
-          exitCode: Effect.succeed(
-            ChildProcessSpawner.ExitCode(
-              command.args.includes(failTarget ?? "") ? 7 : 0,
-            ),
-          ),
+          exitCode: Effect.succeed(code),
+          exitStatus: Effect.succeed({ _tag: "Exited", code }),
           isRunning: Effect.succeed(true),
           kill: () => Effect.void,
           stdin: Sink.drain,

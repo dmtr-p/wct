@@ -630,7 +630,6 @@ describe("resolveMouseAction", () => {
   test("Expanded: outside-subtree click selects without collapsing", () => {
     const key = workspaceIdentityKey("/tmp/repo-1", "feature/a");
     const ctx = buildCtx(Mode.Expanded(key), key);
-    // Click the sibling worktree feature/b. Find its row index in rows.
     const rowIndex = ctx.rows.findIndex((r: TreeRow) => {
       if (r.itemIndex == null) return false;
       const item = ctx.treeItems[r.itemIndex];
@@ -691,7 +690,6 @@ describe("resolveMouseAction", () => {
       ),
     ).toEqual({ kind: "none" });
 
-    // A pane row directly below the header IS selectable by mouse.
     const paneItemIndex = ctx.treeItems.findIndex(
       (item) => item.type === "detail" && item.detailKind === "pane",
     );
@@ -753,7 +751,6 @@ describe("resolveMouseAction", () => {
     );
     expect(contRowIndex).toBeGreaterThan(-1);
     const prItemIndex = rows[contRowIndex]?.itemIndex as number;
-    // The primary title row precedes it and maps to the same item.
     expect(rows[contRowIndex - 1]).toMatchObject({
       kind: "detail",
       itemIndex: prItemIndex,

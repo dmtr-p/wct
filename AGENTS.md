@@ -79,7 +79,8 @@ lazy-loaded `wct tui` subcommand; non-TUI commands must not load it or its
 native library.
 
 The only dev dependencies are `oxlint`, `oxlint-tsgolint`, `@types/bun`,
-`typescript`, `vitest`, `@effect/vitest`, and `@effect/tsgo`.
+`typescript`, `vitest`, `@vitest/coverage-istanbul`, `@effect/vitest`, and
+`@effect/tsgo`.
 
 Read [EFFECT_V4.md](./EFFECT_V4.md) for repository-specific Effect integration
 conventions.

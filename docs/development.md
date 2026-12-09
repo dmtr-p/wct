@@ -20,13 +20,14 @@ pinning for the runtime and test packages.
 
 The scripts in [package.json](../package.json) define the underlying checks:
 
-| Command                | Behavior                                                |
-| ---------------------- | ------------------------------------------------------- |
-| `bun run lint`         | Check lint, TypeScript types, and Effect diagnostics    |
-| `bun run lint:fix`     | Run the same checks and apply safe lint fixes           |
-| `bun run format`       | Format files and sort imports with Bun                  |
-| `bun run format:check` | Check formatting and import order without writing files |
-| `bun run test`         | Run the full Vitest suite                               |
+| Command                 | Behavior                                                 |
+| ----------------------- | -------------------------------------------------------- |
+| `bun run lint`          | Check lint, TypeScript types, and Effect diagnostics     |
+| `bun run lint:fix`      | Run the same checks and apply safe lint fixes            |
+| `bun run format`        | Format files and sort imports with Bun                   |
+| `bun run format:check`  | Check formatting and import order without writing files  |
+| `bun run test`          | Run the full Vitest suite                                |
+| `bun run test:coverage` | Run the suite and write a coverage report to `coverage/` |
 
 CI checks lint, types, formatting, and tests. CI and hooks use Oxlint's
 `options.typeCheck` instead of running the TypeScript compiler separately.

@@ -499,6 +499,94 @@ describe("closeCommand", () => {
     expect(mocks.worktreeCalls).toHaveLength(2);
   });
 
+  test("json output reports force_confirmation_declined and keeps the dirty worktree", async () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const removeCalls: Array<{ path: string; force?: boolean }> = [];
+    mocks.worktree = {
+      ...mocks.worktree,
+      removeWorktree: (path: string, force?: boolean) =>
+        Effect.sync(() => {
+          removeCalls.push({ path, force });
+          return { _tag: "BlockedByChanges" as const, path };
+        }),
+    };
+    mocks.confirmSpy
+      .mockImplementationOnce(() => Effect.succeed(true))
+      .mockImplementationOnce(() => Effect.succeed(false));
+
+    try {
+      await runCommand(
+        { branches: ["feature-a"] },
+        { json: true, tmux: mocks.tmux, worktree: mocks.worktree },
+      );
+
+      expect(mocks.confirmSpy).toHaveBeenLastCalledWith(
+        "Worktree has uncommitted changes. Force remove anyway?",
+      );
+      expect(removeCalls).toEqual([
+        { path: join(realpathSync("/tmp"), "myapp-feature-a"), force: false },
+      ]);
+      const output = JSON.parse(logSpy.mock.calls[0]?.[0] as string);
+      expect(output.data).toEqual([
+        {
+          operation: "close",
+          status: "aborted",
+          branch: "feature-a",
+          worktreePath: join(realpathSync("/tmp"), "myapp-feature-a"),
+          sessionName: expect.any(String),
+          reason: "force_confirmation_declined",
+        },
+      ]);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  test("accepted force prompt retries removal with force", async () => {
+    const removeCalls: Array<{ path: string; force?: boolean }> = [];
+    mocks.worktree = {
+      ...mocks.worktree,
+      removeWorktree: (path: string, force?: boolean) =>
+        Effect.sync(() => {
+          removeCalls.push({ path, force });
+          return force
+            ? { _tag: "Removed" as const, path }
+            : { _tag: "BlockedByChanges" as const, path };
+        }),
+    };
+
+    await runCommand(
+      { branches: ["feature-a"] },
+      { tmux: mocks.tmux, worktree: mocks.worktree },
+    );
+
+    const path = join(realpathSync("/tmp"), "myapp-feature-a");
+    expect(removeCalls).toEqual([
+      { path, force: false },
+      { path, force: true },
+    ]);
+  });
+
+  test("fails when the forced removal is still blocked by changes", async () => {
+    mocks.worktree = {
+      ...mocks.worktree,
+      removeWorktree: (path: string) =>
+        Effect.succeed({ _tag: "BlockedByChanges" as const, path }),
+    };
+
+    await expect(
+      runCommand(
+        { branches: ["feature-a"] },
+        { tmux: mocks.tmux, worktree: mocks.worktree },
+      ),
+    ).rejects.toMatchObject({
+      code: "worktree_remove_failed",
+      message: expect.stringContaining(
+        "Failed to force remove worktree with uncommitted changes",
+      ),
+    });
+  });
+
   test("skips force-remove prompt with --force on dirty worktree", async () => {
     let forceArg = false;
     mocks.worktree = {

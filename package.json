@@ -11,6 +11,7 @@
   "scripts": {
     "start": "bun run src/index.ts",
     "test": "bun --bun node_modules/.bin/vitest run",
+    "test:coverage": "bun --bun node_modules/.bin/vitest run --coverage",
     "lint": "bun run --bun oxlint --deny-warnings .",
     "lint:fix": "bun run --bun oxlint --fix --deny-warnings .",
     "typecheck": "bun --bun node_modules/.bin/tsc --noEmit",
@@ -24,6 +25,7 @@
     "@effect/tsgo": "0.73.4",
     "@effect/vitest": "4.2.1",
     "@types/bun": "1.4.5",
+    "@vitest/coverage-istanbul": "5.1.2",
     "oxlint": "1.94.0",
     "oxlint-tsgolint": "7.0.2008",
     "typescript": "7.0.2",

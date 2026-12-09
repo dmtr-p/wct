@@ -18,7 +18,7 @@ const WATCH_DEBOUNCE = "150 millis";
  * Registry database and WAL changes. A missing directory leaves polling to
  * cover changes.
  */
-const registryChanges = (directory: string) =>
+export const registryChanges = (directory: string) =>
   Stream.callback<void>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {

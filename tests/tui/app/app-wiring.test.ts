@@ -1,0 +1,393 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { OpenTuiTest } from "@effect/ui-opentui/testing";
+import { Deferred, Effect, Fiber, Layer, Stream } from "effect";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { runBunPromise } from "../../../src/effect/runtime";
+import { commandError } from "../../../src/errors";
+import { workspaceSessionTarget } from "../../../src/services/session-identity";
+import type { TmuxPaneInfo } from "../../../src/services/tmux";
+import type { WorkspaceServiceImplementation } from "../../../src/services/workspace-service";
+import { App } from "../../../src/tui/app/App";
+import { CommandsLayer } from "../../../src/tui/app/commands";
+import { AppMessage } from "../../../src/tui/app/messages";
+import type { AppModel } from "../../../src/tui/app/model";
+import {
+  AgentObserver,
+  emptyPrState,
+  PrHub,
+  TuiObservation,
+  WaitCancellationsLayer,
+} from "../../../src/tui/app/services";
+import {
+  registryChanges,
+  subscriptions,
+} from "../../../src/tui/app/subscriptions";
+import type { RepoInfo } from "../../../src/tui/types";
+import { verifiedSession, withTestServices } from "../../helpers/services";
+import { CTRL_ENTER } from "../modals/keys";
+import { agentModel } from "./agents-fixtures";
+import {
+  commandArgs,
+  commandNames,
+  key,
+  keys,
+  loaded,
+  REPO,
+  repo,
+  send,
+} from "./fixtures";
+
+function active(model: AppModel) {
+  return new Map(
+    subscriptions({ model })
+      .filter((subscription) => subscription !== false && subscription !== null)
+      .map((subscription) => [subscription.name, subscription.key]),
+  );
+}
+
+describe("subscriptions", () => {
+  test("a loaded TUI polls, watches the registry, and follows PR state", () => {
+    const names = [...active(loaded()).keys()];
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "poll",
+        "registry-watch",
+        "pr-state",
+        "pr-poll",
+        "agents",
+      ]),
+    );
+    expect(names).not.toContain("agent-expiry");
+    expect(names).not.toContain("action-error");
+  });
+
+  test("an issued quit stops local polling but keeps PR state", () => {
+    const names = [...active(loaded([repo()], { quitIssued: true })).keys()];
+    expect(names).not.toContain("poll");
+    expect(names).not.toContain("registry-watch");
+    expect(names).toContain("pr-state");
+  });
+
+  test("each action error restarts its expiry timer", () => {
+    const first = loaded([repo()], {
+      actionError: { id: 1, message: "first" },
+    });
+    const second = { ...first, actionError: { id: 2, message: "second" } };
+    expect(active(first).get("action-error")).not.toBe(
+      active(second).get("action-error"),
+    );
+  });
+
+  test("agent observation follows the set of Workspace sessions", () => {
+    const withAgents = agentModel();
+    expect(active(loaded()).get("agents")).not.toBe(
+      active(withAgents).get("agents"),
+    );
+    expect(active(withAgents).has("agent-expiry")).toBe(true);
+  });
+});
+
+describe("registry changes", () => {
+  let directory: string;
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), "wct-registry-watch-"));
+  });
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  test("database and WAL writes refresh once per burst; other files do not", async () => {
+    const events = await runBunPromise(
+      Effect.gen(function* () {
+        let count = 0;
+        const fiber = yield* registryChanges(directory).pipe(
+          Stream.runForEach(() => Effect.sync(() => count++)),
+          Effect.forkChild,
+        );
+        yield* Effect.sleep("50 millis");
+        yield* Effect.promise(() =>
+          writeFile(join(directory, "notes.txt"), "x"),
+        );
+        yield* Effect.sleep("300 millis");
+        const ignored = count;
+        yield* Effect.promise(async () => {
+          await writeFile(join(directory, "wct.db"), "x");
+          await writeFile(join(directory, "wct.db-wal"), "x");
+        });
+        // Wait for the debounced event, then long enough to see a second one.
+        for (let waited = 0; count === 0 && waited < 3000; waited += 50)
+          yield* Effect.sleep("50 millis");
+        yield* Effect.sleep("400 millis");
+        yield* Fiber.interrupt(fiber);
+        return { ignored, total: count };
+      }),
+    );
+    expect(events).toEqual({ ignored: 0, total: 1 });
+  });
+
+  test("a missing directory leaves polling to cover changes", async () => {
+    const result = await runBunPromise(
+      registryChanges(join(directory, "missing")).pipe(
+        Stream.runCollect,
+        Effect.timeoutOption("200 millis"),
+      ),
+    );
+    // The stream neither fails nor emits; it simply never ends.
+    expect(result._tag).toBe("None");
+  });
+});
+
+describe("periodic and secondary messages", () => {
+  test("a refresh rescans repositories, sessions, and clients", () => {
+    expect(commandNames(send(loaded(), AppMessage.RequestedRefresh()))).toEqual(
+      [
+        "wct/tui/ScanRepositories",
+        "wct/tui/ScanSessions",
+        "wct/tui/DiscoverClients",
+      ],
+    );
+  });
+
+  test("the PR poll refreshes every repository as a poll", () => {
+    const polled = send(loaded(), AppMessage.RequestedPrPoll());
+    expect(commandArgs(polled, "wct/tui/RefreshPrs")).toEqual({ kind: "poll" });
+  });
+
+  test("the Open modal's PR refresh targets its repository", () => {
+    const opened = send(loaded(), ...keys("down", "down"), key("o")).model;
+    expect(opened.mode.type).toBe("OpenModal");
+    expect(
+      commandArgs(
+        send(opened, AppMessage.RequestedOpenModalPrRefresh({ full: true })),
+        "wct/tui/RefreshPrs",
+      ),
+    ).toEqual({ kind: "manual", repoPath: REPO });
+    expect(
+      commandArgs(
+        send(opened, AppMessage.RequestedOpenModalPrRefresh({ full: false })),
+        "wct/tui/RefreshPrs",
+      ),
+    ).toEqual({ kind: "poll", repoPath: REPO });
+    // Outside the modal there is nothing to refresh.
+    expect(
+      send(loaded(), AppMessage.RequestedOpenModalPrRefresh({ full: true }))
+        .commands,
+    ).toEqual([]);
+  });
+
+  test("z zooms the selected pane and tracks it as work until it completes", () => {
+    const base = repo();
+    const feature = base.worktrees[1];
+    if (!feature) throw new Error("fixture");
+    const session = verifiedSession(workspaceSessionTarget(REPO, feature));
+    const pane: TmuxPaneInfo = {
+      paneId: "%7",
+      paneIndex: 0,
+      command: "vim",
+      window: "1",
+      zoomed: false,
+      active: true,
+    };
+    const model = loaded([base], {
+      sessions: [session],
+      panes: new Map([[session.name, [pane]]]),
+      sessionsSeq: 1,
+    });
+    const expanded = send(model, ...keys("down", "down", "right")).model;
+    const onBranch = send(expanded, key("z"));
+    expect(commandNames(onBranch)).not.toContain("wct/tui/ZoomPane");
+
+    const onPane = send(expanded, ...keys("down", "down"), key("z"));
+    expect(commandArgs(onPane, "wct/tui/ZoomPane")).toEqual({ paneId: "%7" });
+    expect(onPane.model.work).toBe(1);
+    expect(send(onPane.model, AppMessage.CompletedPaneZoom()).model.work).toBe(
+      0,
+    );
+  });
+
+  test("the shortcuts close action and header hover only apply in their modes", () => {
+    const shortcuts = send(loaded(), key("?")).model;
+    expect(shortcuts.mode.type).toBe("Shortcuts");
+    expect(
+      send(shortcuts, AppMessage.ClickedCloseShortcuts()).model.mode.type,
+    ).toBe("Navigate");
+    expect(
+      send(loaded(), AppMessage.HoveredHeader({ target: "add" })).model
+        .hoveredHeader,
+    ).toBe("add");
+    // The header is inert behind a modal.
+    expect(
+      send(shortcuts, AppMessage.HoveredHeader({ target: "add" })).model
+        .hoveredHeader,
+    ).toBeNull();
+  });
+});
+
+describe("modal events reach the root component", () => {
+  type Mounted = OpenTuiTest.MountedApp<
+    AppModel,
+    AppMessage,
+    { width: number; height: number }
+  >;
+
+  function testLayer(repos: RepoInfo[]) {
+    return CommandsLayer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.succeed(
+            TuiObservation,
+            TuiObservation.of({
+              nextSeq: Effect.succeed(1),
+              repositories: Effect.succeed({ seq: 1, repos }),
+              sessions: Effect.succeed({
+                seq: 1,
+                sessions: [],
+                panes: new Map(),
+                failed: false,
+              }),
+              clients: Effect.succeed({ seq: 1, discovery: { type: "none" } }),
+            }),
+          ),
+          Layer.succeed(
+            PrHub,
+            PrHub.of({
+              state: Stream.concat(Stream.make(emptyPrState()), Stream.never),
+              updateRepositories: () => Effect.void,
+              refresh: () => Effect.void,
+              setExplicit: () => Effect.void,
+              clearExplicit: () => Effect.void,
+            }),
+          ),
+          Layer.succeed(
+            AgentObserver,
+            AgentObserver.of({
+              observe: () => Stream.never,
+              verifyGeneration: () => Effect.succeed(false),
+            }),
+          ),
+          WaitCancellationsLayer,
+        ),
+      ),
+    );
+  }
+
+  function run<A>(
+    calls: Array<{ method: string; options: unknown }>,
+    body: (app: Mounted) => Effect.Effect<A>,
+    release?: Deferred.Deferred<void>,
+  ) {
+    const refuse =
+      (method: string) =>
+      (
+        options: unknown,
+      ): Effect.Effect<never, ReturnType<typeof commandError>> =>
+        Effect.suspend(() => {
+          calls.push({ method, options });
+          return Effect.andThen(
+            release ? Deferred.await(release) : Effect.void,
+            Effect.fail(commandError("tmux_error", "stub refused")),
+          );
+        });
+    const workspace = {
+      open: refuse("open"),
+      up: refuse("up"),
+      down: refuse("down"),
+      close: refuse("close"),
+      retryCloseRemoval: refuse("retry"),
+    } as unknown as WorkspaceServiceImplementation;
+    const size = { width: 60, height: 24 };
+    return runBunPromise(
+      withTestServices(
+        Effect.gen(function* () {
+          const app = yield* OpenTuiTest.mount(App, size, size);
+          yield* app.settle;
+          return yield* body(app);
+        }).pipe(Effect.scoped, Effect.provide(testLayer([repo()]))),
+        { workspace },
+      ),
+    );
+  }
+
+  test("submitting the Open form starts an open for the typed branch", async () => {
+    const calls: Array<{ method: string; options: unknown }> = [];
+    await run(calls, (app) =>
+      Effect.gen(function* () {
+        yield* app.pressArrow("down");
+        yield* app.pressArrow("down");
+        yield* app.pressKey("o");
+        yield* app.pressEnter;
+        yield* app.typeText("feat-x");
+        yield* app.pressKey(CTRL_ENTER);
+        yield* app.settle;
+      }),
+    );
+    expect(calls.map(({ method }) => method)).toEqual(["open"]);
+    expect(calls[0]?.options).toMatchObject({ branch: "feat-x" });
+  });
+
+  test("submitting the Start form starts the selected Workspace", async () => {
+    const calls: Array<{ method: string; options: unknown }> = [];
+    await run(calls, (app) =>
+      Effect.gen(function* () {
+        yield* app.pressArrow("down");
+        yield* app.pressArrow("down");
+        yield* app.pressKey("u");
+        yield* app.pressKey(CTRL_ENTER);
+        yield* app.settle;
+      }),
+    );
+    expect(calls.map(({ method }) => method)).toEqual(["up"]);
+    expect(calls[0]?.options).toMatchObject({ path: `${REPO}-feature` });
+  });
+
+  test.each(["o", "u", "a"])(
+    "Escape in the %s modal returns to the tree",
+    async (opener) => {
+      const calls: Array<{ method: string; options: unknown }> = [];
+      const modes = await run(calls, (app) =>
+        Effect.gen(function* () {
+          yield* app.pressArrow("down");
+          yield* app.pressArrow("down");
+          yield* app.pressKey(opener);
+          const opened = app.root.model()?.mode.type;
+          yield* app.pressEscape;
+          return { opened, closed: app.root.model()?.mode.type };
+        }),
+      );
+      expect(modes.opened).toMatch(/Modal$/);
+      expect(modes.closed).toBe("Navigate");
+      expect(calls).toEqual([]);
+    },
+  );
+
+  test("quit waits on screen for a running operation, then quits", async () => {
+    const calls: Array<{ method: string; options: unknown }> = [];
+    const release = Deferred.makeUnsafe<void>();
+    const result = await run(
+      calls,
+      (app) =>
+        Effect.gen(function* () {
+          yield* app.pressArrow("down");
+          yield* app.pressArrow("down");
+          yield* app.pressKey(" ");
+          yield* app.pressKey("q");
+          const waiting = {
+            frame: app.captureFrame(),
+            quitIssued: app.root.model()?.quitIssued,
+          };
+          yield* Deferred.succeed(release, undefined);
+          yield* app.settle;
+          return { waiting, quitIssued: app.root.model()?.quitIssued };
+        }),
+      release,
+    );
+    expect(calls.map(({ method }) => method)).toEqual(["up"]);
+    expect(result.waiting.frame).toContain(
+      "Waiting for active Workspace Operations to finish…",
+    );
+    expect(result.waiting.quitIssued).toBe(false);
+    expect(result.quitIssued).toBe(true);
+  });
+});

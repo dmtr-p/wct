@@ -13,11 +13,11 @@ return positions. `buildTreeRows` in `src/tui/tree-helpers.ts` supplies the
 visual rows shared by rendering, windowing, and mouse hit-testing, because a
 logical tree item can occupy multiple terminal rows.
 
-`src/tui/components/ScrollableList.tsx` also tracks an independent offset for
-modal lists. Wheel scrolling leaves selection unchanged. Selection or filter
-changes reveal the selected item; list size changes clamp the offset.
-`getVisibleWindow` initializes the viewport, while `scrollToRevealListItem`
-and `clampListScrollOffset` handle subsequent updates.
+The form modals in `src/tui/modals/form.ts` also track an independent offset
+for their lists. Wheel scrolling leaves selection unchanged. Selection or
+filter changes reveal the selected item; list size changes clamp the offset.
+The Agents view applies `scrollToRevealListItem` and `clampListScrollOffset`
+from `src/tui/utils/list-scroll.ts` the same way.
 
 Keeping viewport and selection separate lets users browse with the wheel
 without changing the target of a keyboard action. Both tree and modal lists

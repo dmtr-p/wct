@@ -1,6 +1,6 @@
-import type { Key } from "ink";
-import type { RepoInfo } from "../hooks/useRegistry";
+import type { RepoInfo } from "../types";
 import { Mode, type TreeItem } from "../types";
+import type { Key } from "./key";
 
 export interface CommonNavigationContext {
   treeItems: TreeItem[];

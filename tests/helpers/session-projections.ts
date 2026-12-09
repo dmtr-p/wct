@@ -6,7 +6,7 @@ import {
   type WorkspaceSessionTarget,
   workspaceSessionTarget,
 } from "../../src/services/session-identity";
-import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
+import type { RepoInfo } from "../../src/tui/types";
 
 /** Presentation fixtures use basename aliases for their verified sessions. */
 export function projectFixtureSessions<A>(

@@ -2,7 +2,7 @@ import type { AgentObservation } from "../services/agent-model";
 import type { AgentSnapshot } from "../services/agent-service";
 import { worktreeSessionName } from "../services/session-identity";
 import type { TmuxPaneInfo } from "../services/tmux";
-import type { RepoInfo } from "./hooks/useRegistry";
+import type { RepoInfo } from "./types";
 import { terminalSingleLine } from "./utils/truncate";
 
 export interface AgentListItem {

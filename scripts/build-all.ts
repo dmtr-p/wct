@@ -4,6 +4,7 @@ import { Console, Effect, FileSystem, Layer, Path } from "effect";
 import { Digest } from "effect/crypto";
 import { commandError, toWctError } from "../src/errors";
 import { execProcess, getProcessErrorMessage } from "../src/services/process";
+import { compileTargetArgs } from "./compile-target";
 
 const platforms = [
   { target: "bun-darwin-x64", outfile: "wct-darwin-x64" },
@@ -34,6 +35,7 @@ function buildPlatform(
         target,
         "--outfile",
         outpath,
+        ...compileTargetArgs(target),
       ],
       {
         cwd: projectDir,
@@ -70,13 +72,6 @@ export const buildAll = Effect.gen(function* () {
 
   yield* Console.log("Building wct for all platforms...\n");
   yield* fs.makeDirectory(distDir, { recursive: true });
-
-  yield* execProcess(process.execPath, ["run", "scripts/build-browser.ts"], {
-    cwd: projectDir,
-    stdin: "ignore",
-    stdout: "inherit",
-    stderr: "inherit",
-  });
 
   const checksums = yield* Effect.forEach(
     platforms,

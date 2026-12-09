@@ -9,7 +9,7 @@
     "wct": "src/index.ts"
   },
   "scripts": {
-    "start": "bun run build:browser && bun run src/index.ts",
+    "start": "bun run src/index.ts",
     "test": "bun --bun node_modules/.bin/vitest run",
     "lint": "bun run --bun oxlint --deny-warnings .",
     "lint:fix": "bun run --bun oxlint --fix --deny-warnings .",
@@ -17,18 +17,15 @@
     "format": "bun fmt .",
     "format:check": "bun fmt --check .",
     "build": "bun run scripts/build.ts",
-    "build:browser": "bun run scripts/build-browser.ts",
     "build:all": "bun run scripts/build-all.ts",
-    "prepare": "bun run --bun effect-tsgo patch --typescript --oxlint && bun run build:browser"
+    "prepare": "bun run --bun effect-tsgo patch --typescript --oxlint"
   },
   "devDependencies": {
     "@effect/tsgo": "0.73.4",
     "@effect/vitest": "4.2.1",
     "@types/bun": "1.4.5",
-    "@types/react": "19.3.0",
     "oxlint": "1.94.0",
     "oxlint-tsgolint": "7.0.2008",
-    "react-devtools-core": "8.0.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   },
@@ -37,10 +34,8 @@
   },
   "dependencies": {
     "@effect/platform-bun": "4.2.1",
-    "@xterm/addon-fit": "0.11.0",
-    "@xterm/xterm": "6.0.0",
-    "effect": "4.2.1",
-    "ink": "8.0.0",
-    "react": "19.3.1"
+    "@effect/ui-opentui": "4.2.0",
+    "@opentui/core": "0.9.13",
+    "effect": "4.2.1"
   }
 }

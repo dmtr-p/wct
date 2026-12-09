@@ -22,12 +22,8 @@ files in `docs/adr/` for engineering decisions.
   Dependency preparation, checks, caching, hooks, and editor setup belong in
   [development tooling](../development.md); test helpers and isolation belong
   in [testing](../testing.md).
-  Browser bundling, embedded static assets and dependency notices belong in
-  [browser assets](../browser-assets.md).
-  The foreground local endpoint, authentication and experiment limits belong in
-  [browser terminal](../browser-terminal.md).
   Repeatable integrated validation belongs in
-  [coordination and browser validation](../coordination-browser-validation.md);
+  [coordination validation](../coordination-validation.md);
   run evidence and rollout decisions remain on the tracking issue.
   Shared host schemas, RPC boundaries, identity and connector semantics belong
   in [host contracts](../host-contracts.md).

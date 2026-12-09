@@ -1,0 +1,437 @@
+import { Clock, Context, Effect, Layer, PubSub, Ref, Stream } from "effect";
+import type { WctError } from "../../errors";
+import { reconcileAgent } from "../../services/agent-model";
+import {
+  AgentService,
+  type AgentSnapshot,
+  emptyAgentSnapshot,
+} from "../../services/agent-service";
+import type {
+  RegistrationId,
+  WorkspaceIdentityKey,
+} from "../../services/identities";
+import { LocalObservationService } from "../../services/local-observation-service";
+import {
+  PrCacheService,
+  type WorkspacePrEntry,
+} from "../../services/pr-cache-service";
+import type { OpenPrChoice, PrFacts } from "../../services/pr-model";
+import {
+  PrRefreshService,
+  type RefreshKind,
+} from "../../services/pr-refresh-service";
+import {
+  findWorkspaceSession,
+  workspaceSessionTarget,
+} from "../../services/session-identity";
+import { type TmuxPaneInfo, TmuxService } from "../../services/tmux";
+import { workspaceIdentityKey } from "../lifecycle";
+import { compareWorktreeOrder } from "../tree-helpers";
+import type { RepoInfo, TmuxClientDiscovery, TmuxSessionInfo } from "../types";
+
+/**
+ * Scans publish in request order. Each scan takes its sequence number when it
+ * starts, so `update` can refuse a result older than the one it shows while
+ * still handing a superseded snapshot to the lifecycle that requested it.
+ */
+export interface ObservedRepos {
+  readonly seq: number;
+  readonly repos: RepoInfo[] | null;
+}
+export interface ObservedSessions {
+  readonly seq: number;
+  readonly sessions: TmuxSessionInfo[];
+  readonly panes: Map<string, TmuxPaneInfo[]>;
+  readonly failed: boolean;
+}
+export interface ObservedClients {
+  readonly seq: number;
+  readonly discovery: TmuxClientDiscovery;
+}
+
+export interface TuiObservationApi {
+  readonly nextSeq: Effect.Effect<number>;
+  readonly repositories: Effect.Effect<ObservedRepos>;
+  readonly sessions: Effect.Effect<ObservedSessions>;
+  readonly clients: Effect.Effect<ObservedClients>;
+}
+export const TuiObservation = Context.Service<TuiObservationApi>(
+  "wct/tui/TuiObservation",
+);
+
+export const TuiObservationLayer = Layer.effect(
+  TuiObservation,
+  Effect.gen(function* () {
+    const observation = yield* LocalObservationService;
+    const counter = yield* Ref.make(0);
+    const nextSeq = Ref.updateAndGet(counter, (n) => n + 1);
+    return TuiObservation.of({
+      nextSeq,
+      repositories: Effect.gen(function* () {
+        const seq = yield* nextSeq;
+        const repos = yield* observation.repositories.pipe(
+          Effect.map((infos) =>
+            infos.map((repo) => ({
+              ...repo,
+              worktrees: repo.worktrees.toSorted(compareWorktreeOrder),
+            })),
+          ),
+          // Previous repos stay displayed; the next poll or watch event retries.
+          Effect.orElseSucceed(() => null),
+        );
+        return { seq, repos };
+      }),
+      sessions: Effect.gen(function* () {
+        const seq = yield* nextSeq;
+        return yield* observation.sessions.pipe(
+          Effect.map(({ sessions, panes }): ObservedSessions => ({
+            seq,
+            sessions,
+            panes,
+            failed: false,
+          })),
+          Effect.orElseSucceed((): ObservedSessions => ({
+            seq,
+            sessions: [],
+            panes: new Map(),
+            failed: true,
+          })),
+        );
+      }),
+      clients: Effect.gen(function* () {
+        const seq = yield* nextSeq;
+        const discovery = yield* observation.clients.pipe(
+          Effect.map((clients): TmuxClientDiscovery => {
+            const [only] = clients;
+            if (clients.length === 0 || !only) return { type: "none" };
+            if (clients.length === 1) return { type: "single", client: only };
+            return { type: "multiple" };
+          }),
+          Effect.orElseSucceed((): TmuxClientDiscovery => ({ type: "error" })),
+        );
+        return { seq, discovery };
+      }),
+    });
+  }),
+);
+
+/**
+ * Acquisition waits are cancelled from input, so their signals live outside
+ * the Model, keyed by Workspace Identity.
+ */
+export interface WaitCancellationsApi {
+  readonly register: (key: string) => Effect.Effect<AbortSignal>;
+  readonly release: (key: string, signal: AbortSignal) => Effect.Effect<void>;
+  readonly cancel: (key: string) => Effect.Effect<void>;
+  readonly cancelAll: Effect.Effect<void>;
+}
+export const WaitCancellations = Context.Service<WaitCancellationsApi>(
+  "wct/tui/WaitCancellations",
+);
+
+export const WaitCancellationsLayer = Layer.sync(WaitCancellations, () => {
+  const controllers = new Map<string, AbortController>();
+  let closing = false;
+  return WaitCancellations.of({
+    register: (key) =>
+      Effect.sync(() => {
+        const controller = new AbortController();
+        controllers.set(key, controller);
+        if (closing) controller.abort();
+        return controller.signal;
+      }),
+    release: (key, signal) =>
+      Effect.sync(() => {
+        if (controllers.get(key)?.signal === signal) controllers.delete(key);
+      }),
+    cancel: (key) =>
+      Effect.sync(() => {
+        controllers.get(key)?.abort();
+      }),
+    cancelAll: Effect.sync(() => {
+      // Quit cancels waits registered later too, so a preparing action cannot
+      // reach a conflicting owner after the drain has started.
+      closing = true;
+      for (const controller of controllers.values()) controller.abort();
+    }),
+  });
+});
+
+export interface PrState {
+  readonly associations: Map<WorkspaceIdentityKey, WorkspacePrEntry>;
+  readonly openPrs: Map<string, OpenPrChoice[]>;
+  readonly errors: Map<string, string>;
+  readonly refreshing: Set<string>;
+}
+
+export const emptyPrState = (): PrState => ({
+  associations: new Map(),
+  openPrs: new Map(),
+  errors: new Map(),
+  refreshing: new Set(),
+});
+
+export interface PrHubApi {
+  /** The latest state first, then every change. */
+  readonly state: Stream.Stream<PrState>;
+  readonly updateRepositories: (
+    repos: readonly RepoInfo[],
+  ) => Effect.Effect<void>;
+  readonly refresh: (
+    kind: RefreshKind,
+    repoPath?: string,
+  ) => Effect.Effect<void>;
+  readonly setExplicit: (
+    repoPath: string,
+    branch: string,
+    pr: PrFacts,
+  ) => Effect.Effect<void, WctError>;
+  readonly clearExplicit: (
+    repoPath: string,
+    branch: string,
+  ) => Effect.Effect<void, WctError>;
+}
+export const PrHub = Context.Service<PrHubApi>("wct/tui/PrHub");
+
+interface HydratedRegistration {
+  id: RegistrationId;
+  branches: Set<string>;
+  openPrs: boolean;
+}
+
+/**
+ * One PR refresh session for the life of the TUI. Cached associations and
+ * open PR lists hydrate from the PR cache as repositories appear; session
+ * updates take precedence over cached entries.
+ */
+export const PrHubLayer = Layer.effect(
+  PrHub,
+  Effect.gen(function* () {
+    const cache = yield* PrCacheService;
+    const refreshService = yield* PrRefreshService;
+    const pubsub = yield* PubSub.unbounded<PrState>({ replay: 1 });
+    let current = emptyPrState();
+    const publish = (next: PrState) => {
+      current = next;
+      PubSub.publishUnsafe(pubsub, next);
+    };
+    publish(current);
+    const observe =
+      <K extends keyof PrState>(field: K) =>
+      (update: (previous: PrState[K]) => PrState[K]) =>
+        publish({ ...current, [field]: update(current[field]) });
+    const session = yield* refreshService.openSession({
+      associations: observe("associations"),
+      openPrs: observe("openPrs"),
+      errors: observe("errors"),
+      refreshing: observe("refreshing"),
+    });
+    const processed = new Map<string, HydratedRegistration>();
+
+    const hydrate = (repos: readonly RepoInfo[]) =>
+      Effect.gen(function* () {
+        const reset = new Set<string>();
+        const associations = new Map<WorkspaceIdentityKey, WorkspacePrEntry>();
+        const openPrs = new Map<string, OpenPrChoice[]>();
+        const present = new Set(repos.map((repo) => repo.repoPath));
+        for (const path of processed.keys()) {
+          if (present.has(path)) continue;
+          processed.delete(path);
+          reset.add(path);
+        }
+        for (const repo of repos) {
+          const previous = processed.get(repo.repoPath);
+          const registration =
+            previous?.id === repo.id
+              ? previous
+              : { id: repo.id, branches: new Set<string>(), openPrs: false };
+          if (previous && previous !== registration) reset.add(repo.repoPath);
+          processed.set(repo.repoPath, registration);
+          const presentBranches = new Set(
+            repo.worktrees.map((wt) => wt.branch),
+          );
+          // Refreshes can evict absent Workspaces while their persisted cache survives.
+          for (const branch of registration.branches)
+            if (!presentBranches.has(branch))
+              registration.branches.delete(branch);
+          const branches = [...presentBranches].filter(
+            (branch) => !registration.branches.has(branch),
+          );
+          const includeOpenPrs = !registration.openPrs;
+          if (!includeOpenPrs && branches.length === 0) continue;
+          const cached = yield* cache
+            .getHydration(repo.repoPath, branches, includeOpenPrs)
+            .pipe(Effect.option);
+          // Cache errors leave unknown data; the next update retries.
+          if (cached._tag === "None") continue;
+          if (includeOpenPrs && cached.value.openPrs)
+            openPrs.set(
+              repo.repoPath,
+              cached.value.openPrs.payload.filter((pr) => pr.state === "OPEN"),
+            );
+          for (const workspace of cached.value.workspaces)
+            if (workspace.cached)
+              associations.set(
+                workspaceIdentityKey(repo.repoPath, workspace.branch),
+                workspace.cached,
+              );
+          registration.openPrs = true;
+          for (const branch of branches) registration.branches.add(branch);
+        }
+        if (reset.size === 0 && associations.size === 0 && openPrs.size === 0)
+          return;
+        const nextAssociations = new Map(
+          [...current.associations].filter(
+            ([key]) => !reset.has(key.slice(0, key.indexOf("\0"))),
+          ),
+        );
+        for (const [key, entry] of associations)
+          if (!nextAssociations.has(key)) nextAssociations.set(key, entry);
+        const nextOpenPrs = new Map(current.openPrs);
+        for (const path of reset) nextOpenPrs.delete(path);
+        for (const [key, prs] of openPrs)
+          if (!nextOpenPrs.has(key)) nextOpenPrs.set(key, prs);
+        publish({
+          ...current,
+          associations: nextAssociations,
+          openPrs: nextOpenPrs,
+        });
+      });
+
+    return PrHub.of({
+      state: Stream.fromPubSub(pubsub),
+      updateRepositories: (repos) =>
+        Effect.andThen(hydrate(repos), session.updateRepositories(repos)),
+      refresh: (kind, repoPath) => session.refresh(kind, repoPath),
+      setExplicit: (repoPath, branch, pr) =>
+        session.setExplicit(repoPath, branch, pr),
+      clearExplicit: (repoPath, branch) =>
+        session.clearExplicit(repoPath, branch),
+    });
+  }),
+);
+
+export interface AgentObservation {
+  readonly snapshot: AgentSnapshot;
+  readonly now: number;
+}
+
+export interface AgentObserverApi {
+  /** Observes `targets` about once a second, starting from the last snapshot. */
+  readonly observe: (
+    targets: ReadonlySet<string>,
+  ) => Stream.Stream<AgentObservation>;
+  readonly verifyGeneration: (
+    repos: readonly RepoInfo[],
+    paneId: string,
+    generation: string,
+  ) => Effect.Effect<boolean>;
+}
+export const AgentObserver = Context.Service<AgentObserverApi>(
+  "wct/tui/AgentObserver",
+);
+
+// Reasons that mean the generation was not re-established by process
+// inspection during this observation.
+const UNVERIFIED_REASONS = new Set([
+  "discovery_unavailable",
+  "process_inspection_unavailable",
+  "validation_unavailable",
+  "arguments_unavailable",
+  "runtime_unavailable",
+]);
+
+export function agentSessionNames(
+  repos: readonly RepoInfo[],
+  sessions: readonly TmuxSessionInfo[],
+): string[] {
+  return [
+    ...new Set(
+      repos.flatMap((repo) =>
+        repo.worktrees.flatMap((worktree) => {
+          const session = findWorkspaceSession(
+            sessions,
+            workspaceSessionTarget(repo.repoPath, worktree),
+          );
+          return session ? [session.name] : [];
+        }),
+      ),
+    ),
+  ].sort();
+}
+
+export const AgentObserverLayer = Layer.effect(
+  AgentObserver,
+  Effect.gen(function* () {
+    const agents = yield* AgentService;
+    const tmux = yield* TmuxService;
+    const latest = yield* Ref.make(emptyAgentSnapshot());
+    const cycle = (targets: ReadonlySet<string>) =>
+      Effect.gen(function* () {
+        const previous = yield* Ref.get(latest);
+        const next = yield* agents.observe(targets, previous).pipe(
+          Effect.catchDefect(() =>
+            Clock.currentTimeMillis.pipe(
+              Effect.map((now): AgentSnapshot => ({
+                memberships: previous.memberships,
+                observations: new Map(
+                  [...previous.observations].map(([id, prior]) => [
+                    id,
+                    reconcileAgent(
+                      prior,
+                      prior.agent,
+                      prior.generation,
+                      undefined,
+                      now,
+                      "runtime_unavailable",
+                    ),
+                  ]),
+                ),
+              })),
+            ),
+          ),
+        );
+        yield* Ref.set(latest, next);
+        const now = yield* Clock.currentTimeMillis;
+        return { snapshot: next, now };
+      });
+    return AgentObserver.of({
+      // Cycles start a second apart; one that overruns starts the next at once.
+      observe: (targets) =>
+        Stream.unwrap(
+          Effect.map(Ref.make<number | null>(null), (lastStart) =>
+            Stream.fromEffectRepeat(
+              Effect.gen(function* () {
+                const previous = yield* Ref.get(lastStart);
+                if (previous !== null) {
+                  const now = yield* Clock.currentTimeMillis;
+                  yield* Effect.sleep(Math.max(0, previous + 1000 - now));
+                }
+                yield* Ref.set(lastStart, yield* Clock.currentTimeMillis);
+                return yield* cycle(targets);
+              }),
+            ),
+          ),
+        ),
+      verifyGeneration: (repos, paneId, generation) =>
+        Effect.gen(function* () {
+          // Observe every registered session: the service evicts cached
+          // evidence for panes outside the requested set.
+          const owned = yield* tmux.listSessions;
+          const sessions = new Set(agentSessionNames(repos, owned ?? []));
+          const snapshot = yield* agents.observe(
+            sessions,
+            emptyAgentSnapshot(),
+          );
+          const observation = snapshot.observations.get(paneId);
+          // A capture error takes precedence over validation_unavailable in
+          // the reported reason, so it can hide a skipped post-capture recheck.
+          return (
+            observation?.generation === generation &&
+            !UNVERIFIED_REASONS.has(observation.reason) &&
+            !observation.reason.startsWith("capture_")
+          );
+        }).pipe(Effect.orElseSucceed(() => false)),
+    });
+  }),
+);

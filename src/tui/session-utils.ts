@@ -4,8 +4,7 @@ import {
   workspaceSessionTarget,
 } from "../services/session-identity";
 import type { TmuxPaneInfo } from "../services/tmux";
-import type { RepoInfo, WorktreeInfo } from "./hooks/useRegistry";
-import type { TmuxSessionInfo } from "./hooks/useTmux";
+import type { RepoInfo, TmuxSessionInfo, WorktreeInfo } from "./types";
 
 export function resolveWorktreeSession(
   sessions: readonly TmuxSessionInfo[],
@@ -35,7 +34,7 @@ export function workspacePaneMap(
 }
 
 import type { WorkspaceUpResult } from "../services/workspace-service";
-import type { TmuxClientDiscovery } from "./hooks/useTmux";
+import type { TmuxClientDiscovery } from "./types";
 
 interface ResolveSessionsSwitchTargetOptions {
   client: TmuxClientDiscovery;

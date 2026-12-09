@@ -1,11 +1,8 @@
-import React from "react";
 import { describe, expect, test } from "vitest";
 import {
   RegistrationId,
   type WorkspaceIdentityKey,
 } from "../../src/services/identities";
-import { LifecycleProgressRow } from "../../src/tui/components/LifecycleProgressRow";
-import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
 import {
   LIFECYCLE_ROW_PREFIX,
   type LifecycleEntry,
@@ -22,8 +19,8 @@ import {
   isWorktreeEffectivelyExpanded,
   reconcileExpandedWorkspaceKeys,
 } from "../../src/tui/tree-helpers";
+import type { RepoInfo } from "../../src/tui/types";
 import { displayWidth } from "../../src/tui/utils/display-width";
-import { elementText, hasElementProp } from "./react-elements";
 
 function lifecycleOf(
   repoPath: string,
@@ -126,43 +123,23 @@ describe("lifecyclePhaseLabel", () => {
   });
 });
 
-describe("LifecycleProgressRow", () => {
-  test("renders a static child connector in yellow, truncated, with no spinner", () => {
+describe("lifecycleProgressContent", () => {
+  test("renders a static child connector, truncated, with no spinner", () => {
     const longName = "install-every-single-dependency-in-the-whole-monorepo";
-    const element = React.createElement(LifecycleProgressRow, {
-      phase: { _tag: "RunningSetup", name: longName },
-      maxWidth: 40,
-    });
-    const rendered = LifecycleProgressRow({
-      phase: { _tag: "RunningSetup", name: longName },
-      maxWidth: 40,
-    });
-
-    expect(hasElementProp(rendered, "color", "yellow")).toBe(true);
-    expect(hasElementProp(rendered, "wrap", "truncate")).toBe(true);
-    const text = elementText(rendered);
+    const text = lifecycleProgressContent(
+      { _tag: "RunningSetup", name: longName },
+      40,
+    );
     expect(text.startsWith(LIFECYCLE_ROW_PREFIX)).toBe(true);
     const body = text.slice(LIFECYCLE_ROW_PREFIX.length);
     for (const spinnerFrame of ["⠋", "⠙", "⠹", "⠸", "◐", "◓", "◑", "▪"]) {
       expect(body).not.toContain(spinnerFrame);
     }
     expect(/[0-9]/.test(body)).toBe(false);
-    expect(
-      elementText(
-        LifecycleProgressRow({
-          phase: { _tag: "RunningSetup", name: longName },
-          maxWidth: 40,
-        }),
-      ),
-    ).toBe(text);
     expect(displayWidth(text)).toBeLessThanOrEqual(40);
     expect(text).toContain("Setup: ");
     expect(text).not.toContain(longName);
     expect(text).toContain("…");
-    expect(text).toBe(
-      lifecycleProgressContent({ _tag: "RunningSetup", name: longName }, 40),
-    );
-    expect(React.isValidElement(element)).toBe(true);
   });
 });
 
@@ -217,7 +194,6 @@ describe("forced expansion is presentation-only", () => {
       lifecycle,
       prData: new Map(),
       panes: new Map(),
-      jumpToPane: () => undefined,
     });
     buildTreeRows({
       items,
@@ -261,7 +237,6 @@ describe("Workspace expansion preferences", () => {
       expandedWorkspaceKeys,
       prData: new Map(),
       panes: new Map(),
-      jumpToPane: () => undefined,
     });
     const rows = buildTreeRows({ items, repos, expandedWorkspaceKeys });
     expect(

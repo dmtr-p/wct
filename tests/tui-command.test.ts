@@ -6,14 +6,14 @@ import { WctCommandError } from "../src/errors";
 import { withTestServices } from "./helpers/services";
 
 afterEach(() => {
-  vi.doUnmock("../src/tui/App");
+  vi.doUnmock("../src/tui/start");
   vi.resetModules();
 });
 
 describe("tui command failures", () => {
   test("maps lazy import failures to command errors", async () => {
     const failure = new Error("TUI module unavailable");
-    vi.doMock("../src/tui/App", () => {
+    vi.doMock("../src/tui/start", () => {
       throw failure;
     });
     const error = await runBunPromise(
@@ -24,11 +24,9 @@ describe("tui command failures", () => {
     expect(error.cause).toBeInstanceOf(Error);
   });
 
-  test("maps startup rejections to command errors", async () => {
+  test("maps startup failures to command errors", async () => {
     const failure = new Error("Terminal unavailable");
-    vi.doMock("../src/tui/App", () => ({
-      startTui: vi.fn().mockRejectedValue(failure),
-    }));
+    vi.doMock("../src/tui/start", () => ({ startTui: Effect.fail(failure) }));
     const error = await runBunPromise(
       Effect.flip(withTestServices(tuiCommand)),
     );
@@ -39,9 +37,11 @@ describe("tui command failures", () => {
   });
 
   test("awaits successful startup", async () => {
-    const startTui = vi.fn().mockResolvedValue(undefined);
-    vi.doMock("../src/tui/App", () => ({ startTui }));
+    const started = vi.fn();
+    vi.doMock("../src/tui/start", () => ({
+      startTui: Effect.sync(started),
+    }));
     await runBunPromise(withTestServices(tuiCommand));
-    expect(startTui).toHaveBeenCalledOnce();
+    expect(started).toHaveBeenCalledOnce();
   });
 });

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
 import { RegistrationId } from "../../src/services/identities";
-import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
 import {
   type LifecycleState,
   workspaceIdentityKey,
@@ -14,6 +13,7 @@ import {
   resolveTreeReturnMode,
   treeItemId,
 } from "../../src/tui/tree-helpers";
+import type { RepoInfo } from "../../src/tui/types";
 import { Mode, type TreeItem } from "../../src/tui/types";
 import { prRowMeta } from "../helpers/pr";
 

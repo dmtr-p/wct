@@ -2,7 +2,6 @@ import { it } from "@effect/vitest";
 import { Arbitrary, Schema } from "effect";
 import { describe, expect, test } from "vitest";
 import { RegistrationId } from "../../src/services/identities";
-import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
 import {
   type LifecycleState,
   workspaceIdentityKey,
@@ -15,7 +14,7 @@ import {
   type TreeNavigationSnapshot,
   type TreeNavigationState,
 } from "../../src/tui/tree-navigation";
-import type { TreeItem } from "../../src/tui/types";
+import type { RepoInfo, TreeItem } from "../../src/tui/types";
 import { prRowMeta } from "../helpers/pr";
 
 const repos: RepoInfo[] = [

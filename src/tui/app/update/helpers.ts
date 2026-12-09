@@ -1,0 +1,126 @@
+import type { WorkspaceIdentityKey } from "../../../services/identities";
+import {
+  lifecycleBusyMessage,
+  type LifecycleEntry,
+  lifecycleEntryFor,
+  lifecycleIdentityKey,
+  workspaceIdentityKey,
+  worktreeLifecycleTarget,
+} from "../../lifecycle";
+import type {
+  ReturnDestination,
+  ReturnSlot,
+  TreeNavigationIntent,
+} from "../../tree-navigation";
+import { transitionTreeNavigation } from "../../tree-navigation";
+import type { WorktreeInfo } from "../../types";
+import { derive } from "../derive";
+import { type AppModel, type OperationContext, withError } from "../model";
+
+export function navigate(
+  model: AppModel,
+  intent: TreeNavigationIntent,
+): AppModel {
+  return {
+    ...model,
+    nav: transitionTreeNavigation(model.nav, derive(model).navigation, intent),
+  };
+}
+
+export const capturePosition = (
+  model: AppModel,
+  slot: ReturnSlot,
+  preserveSelection?: boolean,
+) =>
+  navigate(model, {
+    type: "capture",
+    slot,
+    ...(preserveSelection ? { preserveSelection } : {}),
+  });
+
+export const restorePosition = (
+  model: AppModel,
+  slot: ReturnSlot,
+  destination?: ReturnDestination,
+) =>
+  navigate(model, {
+    type: "restore",
+    slot,
+    ...(destination ? { destination } : {}),
+  });
+
+/**
+ * A Workspace under an active lifecycle stays selectable, but its actions
+ * are refused. Returns the refused Model, or null when the caller may act.
+ */
+export function refuseIfBusy(
+  model: AppModel,
+  repoPath: string,
+  worktree: Pick<WorktreeInfo, "branch" | "path">,
+): AppModel | null {
+  const target = worktreeLifecycleTarget(repoPath, worktree);
+  const entry = lifecycleEntryFor(model.lifecycle, target);
+  return entry
+    ? withError(model, lifecycleBusyMessage(target.branch, entry.phase))
+    : null;
+}
+
+/**
+ * Claim a Workspace for an operation. `update` applies messages one at a
+ * time, so the Model is the claim ledger: two starts can never both see the
+ * Workspace as available.
+ */
+export function claimLifecycle(
+  model: AppModel,
+  entry: LifecycleEntry,
+  context: OperationContext,
+): { model: AppModel; key: string } | { refused: AppModel } {
+  const key = lifecycleIdentityKey(entry);
+  const held =
+    model.lifecycle.get(key) ??
+    model.lifecycle.get(workspaceIdentityKey(entry.repoPath, entry.branch)) ??
+    (entry.worktreePath === undefined
+      ? [...model.lifecycle.values()].find(
+          (current) =>
+            current.repoPath === entry.repoPath &&
+            current.branch === entry.branch,
+        )
+      : undefined);
+  if (held)
+    return {
+      refused: withError(model, lifecycleBusyMessage(entry.branch, held.phase)),
+    };
+  return {
+    key,
+    model: {
+      ...model,
+      lifecycle: new Map(model.lifecycle).set(key, entry),
+      operations: new Map(model.operations).set(key, context),
+    },
+  };
+}
+
+/** Late phase events after teardown cannot resurrect an entry. */
+export function setLifecyclePhase(
+  model: AppModel,
+  id: string,
+  phase: LifecycleEntry["phase"],
+): AppModel {
+  const key = id as WorkspaceIdentityKey;
+  const entry = model.lifecycle.get(key);
+  if (!entry) return model;
+  return {
+    ...model,
+    lifecycle: new Map(model.lifecycle).set(key, { ...entry, phase }),
+  };
+}
+
+export function releaseLifecycle(model: AppModel, id: string): AppModel {
+  const key = id as WorkspaceIdentityKey;
+  if (!model.lifecycle.has(key) && !model.operations.has(key)) return model;
+  const lifecycle = new Map(model.lifecycle);
+  lifecycle.delete(key);
+  const operations = new Map(model.operations);
+  operations.delete(key);
+  return { ...model, lifecycle, operations };
+}

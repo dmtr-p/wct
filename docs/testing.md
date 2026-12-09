@@ -41,3 +41,21 @@ an implementation that always rejects input cannot satisfy the properties.
 Use a child scope when testing early release of a `PrRefreshService` session;
 see the [service tests](../tests/services/pr-refresh-service.test.ts) for scope
 completion, interruption, and session isolation.
+
+## TUI tests
+
+Test TUI behavior through `update` from `src/tui/app/update`: it is a pure
+function from the Model and a message to the next Model and its Commands.
+[`tests/tui/app/fixtures.ts`](../tests/tui/app/fixtures.ts) builds loaded
+Models, sends key messages as OpenTUI reports them, and names issued Commands.
+Resolve a Command by sending the message its body would return.
+
+Render tests mount the root component with `OpenTuiTest.mount` over fake
+TUI services and assert captured frames, key presses, and clicks; see
+[`tests/tui/app/render.test.ts`](../tests/tui/app/render.test.ts). Form modals
+use the same tools plus effect/ui `Story` tests in `tests/tui/modals/`.
+
+Command bodies are Effects and Streams outside `update`. Test them by running
+the body from `src/tui/app/operations.ts` or `services.ts` over stub services
+and asserting the messages it emits and the service calls it makes; see
+[`tests/tui/app/operations.test.ts`](../tests/tui/app/operations.test.ts).

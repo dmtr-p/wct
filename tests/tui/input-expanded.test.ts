@@ -1,10 +1,10 @@
-import type { Key } from "ink";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { RegistrationId } from "../../src/services/identities";
 import {
   type ExpandedContext,
   handleExpandedInput,
 } from "../../src/tui/input/expanded";
+import type { Key } from "../../src/tui/input/key";
 import type { NavigateContext } from "../../src/tui/input/navigate";
 import { workspaceIdentityKey } from "../../src/tui/lifecycle";
 import {
@@ -40,10 +40,6 @@ const noKey: Key = {
   backspace: false,
   delete: false,
   meta: false,
-  super: false,
-  hyper: false,
-  capsLock: false,
-  numLock: false,
 };
 
 function makeNavCtx(overrides?: Partial<NavigateContext>): NavigateContext {

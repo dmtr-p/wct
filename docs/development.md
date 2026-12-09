@@ -11,11 +11,6 @@ Lifecycle scripts are disabled in [bunfig.toml](../bunfig.toml). Run
 compiler, Oxlint, and oxlint-tsgolint with `@effect/tsgo`. Worktree setup and CI
 include this step.
 
-Prepare also builds the browser assets. `bun start` refreshes them before
-running the source CLI; `bun run build` and `bun run build:all` embed them in
-native and release binaries respectively. See [browser assets](browser-assets.md)
-for build inputs, licenses, and the runtime loading boundary.
-
 Before changing TypeScript, Oxlint, oxlint-tsgolint, or `@effect/tsgo`, check the
 installed `@effect/tsgo` package's `README.md` for compatible versions.
 The [Effect conventions](../EFFECT_V4.md#dependencies-and-imports) define version
@@ -40,9 +35,7 @@ the lint gate and remain available in the editor.
 
 [.oxlintrc.json](../.oxlintrc.json) uses the strict Effect preset and repository
 overrides. [tsconfig.json](../tsconfig.json) configures compiler and editor
-diagnostics independently of Oxlint's severities. The React Compiler rules for
-refs, state updates in effects, globals, and immutability are disabled because
-the Ink TUI uses explicit mutable refs and Effect polling without React Compiler.
+diagnostics independently of Oxlint's severities.
 Bun's `[fmt]` and `[fmt.sortImports]` settings in `bunfig.toml` own formatting
 and import sorting.
 

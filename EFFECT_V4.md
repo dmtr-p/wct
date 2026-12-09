@@ -65,9 +65,9 @@ CLI, TUI, and test bundles share platform dependencies within each construction.
 Use `Layer.fresh` only for independent bundle instances.
 
 Imperative callbacks that execute Effects use `Effect.runPromiseWith` or
-`Effect.runSyncWith` to preserve caller services and settings. The TUI acquires a
-`ManagedRuntime` per invocation in `src/tui/runtime.ts` and drains mutations
-before disposal. See [TUI lifetime](docs/tui.md#quit-and-runtime-lifetime).
+`Effect.runSyncWith` to preserve caller services and settings. The TUI builds
+its service Layer per invocation in `src/tui/start.ts` and drains mutations
+before the renderer closes. See [TUI lifetime](docs/tui.md#quit-and-runtime-lifetime).
 
 Use `src/services/process.ts` for scoped stdout, stderr, and exit-code collection,
 and `execShell` for shell scripts. Interactive handoff uses inherited-stdio

@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
-import { join } from "node:path";
-import { buildBrowser, projectDir } from "./build-browser";
+import { dirname, join } from "node:path";
+import { compileTargetArgs, hostTarget } from "./compile-target";
 
-await buildBrowser();
+const projectDir = dirname(import.meta.dirname);
 const child = Bun.spawn(
   [
     process.execPath,
@@ -11,6 +11,7 @@ const child = Bun.spawn(
     "--compile",
     "--outfile",
     join(projectDir, "dist/wct"),
+    ...compileTargetArgs(hostTarget),
     ...process.argv.slice(2),
   ],
   { cwd: projectDir, stdio: ["ignore", "inherit", "inherit"] },

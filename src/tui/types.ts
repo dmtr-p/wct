@@ -224,7 +224,7 @@ type DetailItem<
       worktreeIndex: number;
       detailKind: TKind;
       label: string;
-      action?: () => void;
+      activation?: DetailActivation;
     }
   : {
       type: "detail";
@@ -232,8 +232,33 @@ type DetailItem<
       worktreeIndex: number;
       detailKind: TKind;
       label: string;
-      action?: () => void;
+      activation?: DetailActivation;
       meta: TMeta;
     };
 
 export type { TmuxPaneInfo as PaneInfo } from "../services/tmux";
+
+export type {
+  RepoInfo,
+  WorktreeInfo,
+} from "../services/local-observation-service";
+
+export type TmuxSessionInfo = Omit<
+  import("../services/tmux").TmuxSession,
+  "windows"
+> & {
+  windows?: number;
+};
+
+export type TmuxSwitchResult = boolean | "inactive";
+
+export type TmuxClientDiscovery =
+  | { type: "none" }
+  | { type: "single"; client: import("../services/tmux").TmuxClient }
+  | { type: "multiple" }
+  | { type: "error" };
+
+/** Plain-data intent for activating a detail row; `update` turns it into a Command. */
+export type DetailActivation =
+  | { type: "open-pr"; repoPath: string; number: number; url?: string }
+  | { type: "jump-pane"; paneId: string };

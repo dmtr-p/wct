@@ -1,5 +1,4 @@
 import type { WorkspaceIdentityKey } from "../services/identities";
-import type { RepoInfo } from "./hooks/useRegistry";
 import type { LifecycleState } from "./lifecycle";
 import {
   clampScrollOffset,
@@ -15,7 +14,7 @@ import {
   treeItemParentId,
   type TreeRow,
 } from "./tree-helpers";
-import type { TreeItem } from "./types";
+import type { RepoInfo, TreeItem } from "./types";
 
 export interface TreeNavigationSnapshot {
   items: TreeItem[];

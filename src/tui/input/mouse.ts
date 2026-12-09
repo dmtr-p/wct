@@ -1,95 +1,11 @@
 import type { WorkspaceIdentityKey } from "../../services/identities";
-import { getHeaderLayout } from "../header";
-import type { RepoInfo } from "../hooks/useRegistry";
-import {
-  isInertTreeItem,
-  type TreeRow,
-  worktreeExpansionKey,
-} from "../tree-helpers";
-import type { Mode, TreeItem } from "../types";
+import { worktreeExpansionKey } from "../tree-helpers";
+import type { DetailActivation, RepoInfo, TreeItem } from "../types";
 
 /**
  * The header and blank spacer occupy two rows above the tree viewport.
  */
 export const HEADER_OFFSET = 2;
-
-export function isViewToggleButtonTarget(
-  event: MouseEvent,
-  mode: Mode,
-  terminalColumns: number,
-  agentsView: boolean,
-): boolean {
-  if (mode.type !== "Navigate" && mode.type !== "Expanded") return false;
-  if (event.kind === "wheel" || event.row !== 1) return false;
-  const button = getHeaderLayout(terminalColumns, agentsView).viewToggle;
-  return event.col >= button.firstColumn && event.col <= button.lastColumn;
-}
-
-/** SGR extended mouse event (DECSET ?1006), with an optional stripped ESC. */
-// eslint-disable-next-line no-control-regex -- the ESC (\x1b) byte is the literal start of an SGR mouse sequence and must be matched
-const SGR = /^\x1b?\[<(\d+);(\d+);(\d+)([Mm])$/;
-
-/**
- * Mouse-only strings from Ink's paste fallback, with or without ESC prefixes.
- */
-// eslint-disable-next-line no-control-regex -- see SGR above
-const SGR_CHUNK = /^(?:\x1b?\[<\d+;\d+;\d+[Mm])+$/;
-
-// eslint-disable-next-line no-control-regex -- see SGR above
-const SGR_SPLIT = /\x1b?\[<\d+;\d+;\d+[Mm]/g;
-
-/**
- * X10 reports use ESC [ M followed by three raw bytes: button+32, col+32,
- * row+32. Ink discards the prefix; the adapter removes the payload before
- * UTF-8 decoding. Terminals that ignore SGR encoding may send this format.
- */
-// eslint-disable-next-line no-control-regex -- see SGR above
-const X10_PREFIX = /^\x1b?\[M$/;
-
-/** Bytes of X10 payload (button, col, row) that follow an `ESC [ M` prefix. */
-export const X10_PAYLOAD_BYTES = 3;
-
-export function isX10MousePrefix(input: string): boolean {
-  return X10_PREFIX.test(input);
-}
-
-export type MouseEvent =
-  | { kind: "wheel"; dir: 1 | -1 }
-  | { kind: "move"; col: number; row: number }
-  | {
-      kind: "press";
-      button: "left" | "middle" | "right";
-      col: number;
-      row: number;
-    };
-
-export function isAddProjectButtonTarget(
-  event: MouseEvent,
-  mode: Mode,
-  terminalColumns: number,
-  agentsView = false,
-): boolean {
-  if (mode.type !== "Navigate" && mode.type !== "Expanded") return false;
-  if (event.kind === "wheel" || event.row !== 1) {
-    return false;
-  }
-
-  const button = getHeaderLayout(terminalColumns, agentsView).addProject;
-  return event.col >= button.firstColumn && event.col <= button.lastColumn;
-}
-
-export function isAddProjectButtonPress(
-  event: MouseEvent,
-  mode: Mode,
-  terminalColumns: number,
-  agentsView = false,
-): boolean {
-  return (
-    event.kind === "press" &&
-    event.button === "left" &&
-    isAddProjectButtonTarget(event, mode, terminalColumns, agentsView)
-  );
-}
 
 export interface MouseClickHistory {
   targetId: string;
@@ -125,7 +41,7 @@ export type TreeDoubleClickAction =
       type: "collapse-worktree";
       workspaceKey: WorkspaceIdentityKey;
     }
-  | { type: "activate-detail"; action: () => void };
+  | { type: "activate-detail"; activation: DetailActivation };
 
 export function resolveTreeDoubleClickAction(
   item: TreeItem,
@@ -148,125 +64,8 @@ export function resolveTreeDoubleClickAction(
         }
       : { type: "expand-worktree", workspaceKey };
   }
-  if (item.type === "detail" && item.detailKind === "pane" && item.action) {
-    return { type: "activate-detail", action: item.action };
+  if (item.type === "detail" && item.detailKind === "pane" && item.activation) {
+    return { type: "activate-detail", activation: item.activation };
   }
   return { type: "noop" };
-}
-
-/**
- * Recognize mouse-only strings, including reports with no actionable event
- * such as releases. The paste fallback guard must swallow those too. Mixed
- * strings remain text to avoid losing keystrokes. A literal paste consisting
- * entirely of mouse-shaped tokens is treated as mouse input on that fallback;
- * usePaste listeners receive literal content separately.
- */
-export function isMouseSequence(input: string): boolean {
-  return SGR_CHUNK.test(input);
-}
-
-export function splitMouseSequences(input: string): string[] {
-  if (!isMouseSequence(input)) return [];
-  return input.match(SGR_SPLIT) ?? [];
-}
-
-export function parseSgrMouse(input: string): MouseEvent | null {
-  const m = SGR.exec(input);
-  if (!m) return null;
-  const cb = Number(m[1]);
-  const col = Number(m[2]); // 1-based
-  const row = Number(m[3]); // 1-based
-  const isRelease = m[4] === "m";
-  if ((cb & 64) === 64) {
-    // wheel: the low 2 bits distinguish 64 = up, 65 = down, 66 = wheel-left,
-    // 67 = wheel-right (tilt wheel / horizontal trackpad swipe). Horizontal
-    // ticks must be ignored, not decoded by bit 0 as vertical scrolling.
-    if ((cb & 3) >= 2) return null;
-    return { kind: "wheel", dir: (cb & 1) === 0 ? -1 : 1 };
-  }
-  if (cb & 32) return { kind: "move", col, row };
-  if (isRelease) return null;
-  // Additional buttons (8+: back/forward on multi-button mice) set bit 7 and
-  // would otherwise misdecode as a left press via `(cb & 3) === 0`. Ignore them.
-  if (cb & 0x80) return null;
-  const button = (cb & 3) === 0 ? "left" : (cb & 3) === 1 ? "middle" : "right";
-  return { kind: "press", button, col, row };
-}
-
-export interface MouseActionContext {
-  mode: Mode;
-  rows: TreeRow[];
-  /** The CLAMPED offset the render is sliced with — never the raw scrollOffset. */
-  effectiveScrollOffset: number;
-  viewportRows: number;
-  treeItems: TreeItem[];
-  repos: RepoInfo[];
-}
-
-export type MouseAction =
-  | { kind: "none" }
-  | { kind: "scroll"; delta: 1 | -1 }
-  | { kind: "select"; itemIndex: number; rowIndex: number };
-
-/**
- * Share row resolution for press and hover events. Exclude chrome and rows
- * that keyboard navigation cannot select.
- */
-function hitTestTreeRow(
-  row: number,
-  ctx: MouseActionContext,
-): { itemIndex: number; rowIndex: number } | null {
-  if (ctx.mode.type !== "Navigate" && ctx.mode.type !== "Expanded") {
-    return null;
-  }
-  const viewportRow = row - 1 - HEADER_OFFSET;
-  if (viewportRow < 0 || viewportRow >= ctx.viewportRows) {
-    return null; // header / StatusBar / below the viewport
-  }
-  const rowIndex = ctx.effectiveScrollOffset + viewportRow;
-  const treeRow = ctx.rows[rowIndex];
-  const itemIndex = treeRow?.itemIndex;
-  if (itemIndex == null) {
-    return null; // lifecycle row / padding
-  }
-  if (isInertTreeItem(ctx.treeItems[itemIndex])) {
-    return null;
-  }
-  return { itemIndex, rowIndex };
-}
-
-export function resolveMouseAction(
-  event: MouseEvent,
-  ctx: MouseActionContext,
-): MouseAction {
-  if (ctx.mode.type !== "Navigate" && ctx.mode.type !== "Expanded") {
-    return { kind: "none" };
-  }
-
-  if (event.kind === "wheel") {
-    return { kind: "scroll", delta: event.dir };
-  }
-
-  if (event.kind === "move") {
-    return { kind: "none" };
-  }
-
-  if (event.button !== "left") {
-    return { kind: "none" };
-  }
-
-  const hit = hitTestTreeRow(event.row, ctx);
-  if (!hit) {
-    return { kind: "none" };
-  }
-
-  return { kind: "select", itemIndex: hit.itemIndex, rowIndex: hit.rowIndex };
-}
-
-export function resolveHoverItemIndex(
-  event: MouseEvent,
-  ctx: MouseActionContext,
-): number | null {
-  if (event.kind !== "move") return null;
-  return hitTestTreeRow(event.row, ctx)?.itemIndex ?? null;
 }

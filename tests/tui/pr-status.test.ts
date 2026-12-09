@@ -1,7 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import { RegistrationId } from "../../src/services/identities";
 import type { PrFacts } from "../../src/services/pr-model";
-import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
 import { workspaceIdentityKey } from "../../src/tui/lifecycle";
 import {
   compactPrSegments,
@@ -19,6 +18,7 @@ import {
   treeItemId,
   treeItemParentId,
 } from "../../src/tui/tree-helpers";
+import type { RepoInfo } from "../../src/tui/types";
 
 function compactPrText(...args: Parameters<typeof compactPrSegments>): string {
   return compactPrSegments(...args)
@@ -389,7 +389,6 @@ describe("PR tree rows", () => {
       prData: new Map([[identity, pr]]),
       expandedPrKeys: new Set([prKey]),
       panes: new Map(),
-      jumpToPane: () => {},
     });
     const titleIndex = items.findIndex(
       (item) => item.type === "detail" && item.detailKind === "pr-title",
@@ -429,7 +428,6 @@ describe("PR tree rows", () => {
             : new Set(),
           prData: new Map([[identity, pr]]),
           panes: new Map(),
-          jumpToPane: () => {},
         });
       const before = build(true);
       const selectedIndex = before.findIndex(
@@ -482,7 +480,6 @@ describe("PR tree rows", () => {
           ? new Set([`${identity}\0candidates`])
           : new Set(),
         panes: new Map(),
-        jumpToPane: () => {},
       });
     const before = build(true);
     const selectedIndex = before.findIndex(
@@ -531,7 +528,6 @@ describe("PR tree rows", () => {
       ]),
       expandedPrKeys: new Set([prExpansionKey(first, sharedPr)]),
       panes: new Map(),
-      jumpToPane: () => {},
     });
     expect(
       items.filter(

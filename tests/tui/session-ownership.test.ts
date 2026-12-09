@@ -12,9 +12,9 @@ import { buildAgentList } from "../../src/tui/agent-view";
 import {
   projectWorkspaceAgents,
   workspaceAgentSummaries,
-} from "../../src/tui/hooks/useAgents";
-import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
+} from "../../src/tui/agents";
 import { workspacePaneMap } from "../../src/tui/session-utils";
+import type { RepoInfo } from "../../src/tui/types";
 import { verifiedSession } from "../helpers/session-projections";
 
 const target = {

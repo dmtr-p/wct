@@ -1,12 +1,12 @@
-import type { Key } from "ink";
 import { describe, expect, test, vi } from "vitest";
 import { RegistrationId } from "../../src/services/identities";
-import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
 import {
   type ExpandedContext,
   handleExpandedInput,
 } from "../../src/tui/input/expanded";
+import type { Key } from "../../src/tui/input/key";
 import { handleNavigateInput } from "../../src/tui/input/navigate";
+import type { RepoInfo } from "../../src/tui/types";
 import { Mode, type TreeItem } from "../../src/tui/types";
 import { prRowMeta } from "../helpers/pr";
 
@@ -27,10 +27,6 @@ const noKey: Key = {
   backspace: false,
   delete: false,
   meta: false,
-  super: false,
-  hyper: false,
-  capsLock: false,
-  numLock: false,
 };
 
 function makeCtx(overrides?: Partial<ExpandedContext>): ExpandedContext {

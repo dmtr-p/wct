@@ -5,20 +5,8 @@
     "typeAware": true,
     "typeCheck": true
   },
-  "plugins": ["typescript", "unicorn", "oxc", "react", "effecttsgo"],
+  "plugins": ["typescript", "unicorn", "oxc", "effecttsgo"],
   "rules": {
-    "eslint/no-restricted-imports": [
-      "error",
-      {
-        "paths": [
-          {
-            "name": "ink",
-            "importNames": ["useInput"],
-            "message": "Use useGuardedInput (src/tui/hooks/useGuardedInput.ts) for shared keyboard and mouse routing, including the paste fallback guard."
-          }
-        ]
-      }
-    ],
     "typescript/no-deprecated": "error",
     "typescript/no-explicit-any": "warn",
     "typescript/no-misused-promises": "error",
@@ -27,10 +15,6 @@
     "typescript/only-throw-error": "error",
     "typescript/prefer-promise-reject-errors": "error",
     "typescript/switch-exhaustiveness-check": "error",
-    "react/globals": "off",
-    "react/immutability": "off",
-    "react/refs": "off",
-    "react/set-state-in-effect": "off",
     "effecttsgo/any-unknown-in-error-context": "warn",
     "effecttsgo/crypto-random-uuid-in-effect": "error",
     "effecttsgo/effect-do-notation": "error",
@@ -48,13 +32,5 @@
     "effecttsgo/promise-all-in-effect": "warn",
     "effecttsgo/promise-race-in-effect": "warn",
     "effecttsgo/unsafe-effect-type-assertion": "warn"
-  },
-  "overrides": [
-    {
-      "files": ["src/tui/hooks/useGuardedInput.ts"],
-      "rules": {
-        "eslint/no-restricted-imports": "off"
-      }
-    }
-  ]
+  }
 }

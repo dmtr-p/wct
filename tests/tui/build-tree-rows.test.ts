@@ -3,12 +3,6 @@ import {
   RegistrationId,
   type WorkspaceIdentityKey,
 } from "../../src/services/identities";
-import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
-import {
-  HEADER_OFFSET,
-  resolveHoverItemIndex,
-  resolveMouseAction,
-} from "../../src/tui/input/mouse";
 import {
   type LifecycleEntry,
   type LifecyclePhase,
@@ -29,6 +23,7 @@ import {
   scrollRangeToKeepVisible,
   scrollToKeepVisible,
 } from "../../src/tui/tree-helpers";
+import type { RepoInfo } from "../../src/tui/types";
 import { Mode } from "../../src/tui/types";
 import { prFacts } from "../helpers/pr";
 
@@ -61,7 +56,6 @@ function repo(overrides: Partial<RepoInfo> & { id: RegistrationId }): RepoInfo {
 const emptyOpts = {
   prData: new Map(),
   panes: new Map(),
-  jumpToPane: () => undefined,
 };
 
 describe("buildTreeRows", () => {
@@ -273,7 +267,6 @@ describe("buildTreeRows", () => {
       expandedWorkspaceKeys: new Set([expandedWorkspaceKey]),
       prData,
       panes: new Map(),
-      jumpToPane: () => undefined,
     });
     const rows = buildTreeRows({
       items,
@@ -338,7 +331,6 @@ describe("buildTreeRows", () => {
       expandedWorkspaceKeys: new Set([expandedWorkspaceKey]),
       prData,
       panes: new Map(),
-      jumpToPane: () => undefined,
     });
     const rows = buildTreeRows({
       items,
@@ -438,7 +430,6 @@ describe("buildTreeRows", () => {
       expandedWorkspaceKeys: new Set([expandedWorkspaceKey]),
       prData,
       panes: new Map(),
-      jumpToPane: () => undefined,
     });
     const rows = buildTreeRows({
       items,
@@ -484,7 +475,6 @@ describe("buildTreeRows", () => {
           ],
         ]),
         panes: new Map(),
-        jumpToPane: () => undefined,
       });
       const rows = buildTreeRows({ items, repos, maxWidth });
       expect(rows.map((row) => row.kind)).toEqual([
@@ -516,7 +506,6 @@ describe("buildTreeRows", () => {
       expandedPrKeys: new Set([prExpansionKey(key, pr)]),
       prData: new Map([[key, pr]]),
       panes: new Map(),
-      jumpToPane: () => undefined,
     });
     const titleIndex = items.findIndex(
       (item) => item.type === "detail" && item.detailKind === "pr-title",
@@ -729,7 +718,6 @@ describe("lifecycle rows", () => {
       lifecycle,
       prData: new Map(),
       panes: new Map(),
-      jumpToPane: () => undefined,
     });
     return {
       items,
@@ -832,7 +820,7 @@ describe("lifecycle rows", () => {
         row.kind === "lifecycle-progress" || row.kind === "pending-workspace",
     );
     expect(lifecycleRows).toHaveLength(3);
-    // resolveMouseAction/resolveHoverItemIndex both refuse a row with a null itemIndex.
+    // The view attaches pointer handlers only to rows with an item index.
     for (const row of lifecycleRows) {
       expect(row.itemIndex).toBeNull();
     }
@@ -887,47 +875,7 @@ describe("lifecycle rows", () => {
       (firstRowForItem(clean.rows, siblingItemIndex) as number) + 1,
     );
 
-    // The same rows drive the pointer: the progress row refuses click and hover.
-    const ctx = {
-      mode: Mode.Navigate,
-      rows: active.rows,
-      effectiveScrollOffset: 0,
-      viewportRows: active.rows.length,
-      treeItems: active.items,
-      repos,
-    };
-    const sgrRow = (rowIndex: number) => rowIndex + 1 + HEADER_OFFSET;
-    expect(
-      resolveMouseAction(
-        {
-          kind: "press",
-          button: "left",
-          col: 5,
-          row: sgrRow(progressRowIndex),
-        },
-        ctx,
-      ),
-    ).toEqual({ kind: "none" });
-    expect(
-      resolveHoverItemIndex(
-        { kind: "move", col: 5, row: sgrRow(progressRowIndex) },
-        ctx,
-      ),
-    ).toBeNull();
-    expect(
-      resolveMouseAction(
-        {
-          kind: "press",
-          button: "left",
-          col: 5,
-          row: sgrRow(progressRowIndex + 1),
-        },
-        ctx,
-      ),
-    ).toEqual({
-      kind: "select",
-      itemIndex: siblingItemIndex,
-      rowIndex: progressRowIndex + 1,
-    });
+    // Rows without an item index receive no pointer handlers.
+    expect(active.rows[progressRowIndex]?.itemIndex).toBeNull();
   });
 });

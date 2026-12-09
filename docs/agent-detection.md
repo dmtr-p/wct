@@ -122,20 +122,17 @@ disappears and are never persisted.
 
 ## Observation and presentation
 
-A scoped Effect worker belongs to each mounted TUI agent observer. It consumes
-refresh signals from a capacity-one dropping Queue, reading the latest target
-sessions when each observation starts. Requests during an observation collapse
-into at most one immediate follow-up. Without an early request, the worker
+The TUI observes agents in a Subscription keyed by its target sessions. It
 targets one second between observation starts; slow observations resume without
 an additional delay. Observations never overlap.
 
 Each observation batches server-wide pane metadata and host process metadata,
 captures only recognized agent panes, deduplicates linked panes, and revalidates
-generation afterward. Target changes request an immediate refresh and prevent
-obsolete results from publishing. An independent freshness-expiry timer updates
-presentation even while observations are blocked or failing. Unmount interrupts
-the worker and active process operations, shuts down the Queue, and releases
-cadence and freshness timers.
+generation afterward. A target change interrupts the running observation, so
+obsolete results never publish, and starts a new one immediately. A separate
+Subscription keyed by the next freshness deadline updates presentation even
+while observations are blocked or failing. Quitting the TUI interrupts both,
+along with active process operations.
 
 There are at most four concurrent captures. Commands have a one-second timeout;
 capture output is limited to 256 KiB per stream. Metadata/process/argument reads

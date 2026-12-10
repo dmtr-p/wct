@@ -185,14 +185,8 @@ export function handleSpaceSwitch(model: AppModel): Transition {
 function openConfirmation(
   model: AppModel,
   mode: Mode,
-  repo: RepoInfo,
-  worktree: WorktreeInfo,
+  { target, session }: ConfirmTarget,
 ): Transition {
-  const { session, target } = resolveWorktreeSession(
-    model.sessions,
-    repo.repoPath,
-    worktree,
-  );
   const next = withMode(model, mode);
   return to(
     next,
@@ -202,6 +196,37 @@ function openConfirmation(
       session: session ?? null,
     }),
   );
+}
+
+type ConfirmTarget = ReturnType<typeof confirmTarget>;
+
+/** The Workspace fields Down and Close dialogs share, and its session. */
+function confirmTarget(
+  model: AppModel,
+  repo: RepoInfo,
+  worktree: WorktreeInfo,
+) {
+  const { session, target, name } = resolveWorktreeSession(
+    model.sessions,
+    repo.repoPath,
+    worktree,
+  );
+  return {
+    target,
+    session,
+    fields: {
+      sessionName: name,
+      branch: worktree.branch,
+      worktreePath: worktree.path,
+      workspaceKey: worktreeExpansionKey(
+        repo.repoPath,
+        worktree.branch,
+        worktree.path,
+      ),
+      repoPath: repo.repoPath,
+      project: repo.project,
+    },
+  };
 }
 
 export function handleDownSelectedWorktree(model: AppModel): Transition {
@@ -215,36 +240,18 @@ export function handleDownSelectedWorktree(model: AppModel): Transition {
   const { repo, worktree } = target;
   const refused = refuseIfBusy(model, repo.repoPath, worktree);
   if (refused) return to(refused);
-  const { name } = resolveWorktreeSession(
-    model.sessions,
-    repo.repoPath,
-    worktree,
-  );
-  const workspaceKey = worktreeExpansionKey(
-    repo.repoPath,
-    worktree.branch,
-    worktree.path,
-  );
+  const confirm = confirmTarget(model, repo, worktree);
   const captured = withReturnMode(
     capturePosition(model, "down"),
     "confirmDown",
     model.mode.type === "Expanded"
-      ? Mode.Expanded(workspaceKey)
+      ? Mode.Expanded(confirm.fields.workspaceKey)
       : Mode.Navigate,
   );
   return openConfirmation(
     captured,
-    {
-      type: "ConfirmDown",
-      sessionName: name,
-      branch: worktree.branch,
-      worktreePath: worktree.path,
-      workspaceKey,
-      repoPath: repo.repoPath,
-      project: repo.project,
-    },
-    repo,
-    worktree,
+    { type: "ConfirmDown", ...confirm.fields },
+    confirm,
   );
 }
 
@@ -256,16 +263,7 @@ function handleCloseWorktree(
 ): Transition {
   const refused = refuseIfBusy(model, repo.repoPath, worktree);
   if (refused) return to(refused);
-  const { name } = resolveWorktreeSession(
-    model.sessions,
-    repo.repoPath,
-    worktree,
-  );
-  const workspaceKey = worktreeExpansionKey(
-    repo.repoPath,
-    worktree.branch,
-    worktree.path,
-  );
+  const confirm = confirmTarget(model, repo, worktree);
   const current = model.mode;
   const captured = withReturnMode(
     agentItemId ? model : capturePosition(model, "close"),
@@ -273,7 +271,7 @@ function handleCloseWorktree(
     agentItemId || current.type === "Navigate"
       ? current
       : current.type === "Expanded"
-        ? Mode.Expanded(workspaceKey)
+        ? Mode.Expanded(confirm.fields.workspaceKey)
         : Mode.Navigate,
   );
   return openConfirmation(
@@ -281,16 +279,10 @@ function handleCloseWorktree(
     {
       type: "ConfirmClose",
       ...(agentItemId ? { agentItemId } : {}),
-      sessionName: name,
-      branch: worktree.branch,
-      worktreePath: worktree.path,
-      workspaceKey,
-      repoPath: repo.repoPath,
-      project: repo.project,
+      ...confirm.fields,
       changedFiles: worktree.changedFiles,
     },
-    repo,
-    worktree,
+    confirm,
   );
 }
 
@@ -492,15 +484,8 @@ export function submitConfirm(model: AppModel): Transition {
     !mode.confirmation
   )
     return to(model);
-  const derived = derive(model);
-  const stale =
-    mode.type === "ConfirmAgentKill"
-      ? derived.agents.observations.get(mode.paneId)?.generation !==
-        mode.generation
-      : derived.agentConfirmationMode
-        ? !derived.agentCloseTargetExists
-        : derived.confirmationAnchorItemIndex === null;
-  if (stale) return cancelConfirm(model);
+  // `settle` closes a dialog whose target is gone after every message, so an
+  // open dialog here still has its target.
   const pending: AppModel = { ...clearError(model), confirmPending: mode };
   switch (mode.type) {
     case "ConfirmAgentKill":

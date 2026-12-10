@@ -45,24 +45,10 @@ import {
 } from "../tree-navigation";
 import type { PaneInfo, RepoInfo, TreeItem, WorktreeInfo } from "../types";
 import { clampListScrollOffset } from "../utils/list-scroll";
+import { memo } from "./memo";
 import type { AppModel } from "./model";
 
 /** Recompute only when an input changes by identity; update and view share results. */
-function memo<A extends readonly unknown[], R>(f: (...args: A) => R) {
-  let last: { args: A; result: R } | undefined;
-  return (...args: A): R => {
-    if (
-      last &&
-      last.args.length === args.length &&
-      last.args.every((value, index) => Object.is(value, args[index]))
-    )
-      return last.result;
-    const result = f(...args);
-    last = { args, result };
-    return result;
-  };
-}
-
 const filterRepos = memo(
   (repos: RepoInfo[], searchQuery: string): RepoInfo[] => {
     if (!searchQuery) return repos;

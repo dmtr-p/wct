@@ -3,6 +3,7 @@ import { Clock, Effect, FileSystem, Stream } from "effect";
 import { Subscription } from "effect/ui";
 import { getWctDir } from "../../services/db";
 import { nextAgentExpiry } from "../agents";
+import { memo } from "./memo";
 import { AppMessage } from "./messages";
 import type { AppModel } from "./model";
 import { AgentObserver, agentSessionNames, PrHub } from "./services";
@@ -28,10 +29,14 @@ export const registryChanges = (directory: string) =>
     Stream.debounce(WATCH_DEBOUNCE),
   );
 
+// Subscriptions are rebuilt after every message; scans replace these arrays.
+const agentSessionsKey = memo(
+  (repos: AppModel["repos"], sessions: AppModel["sessions"]) =>
+    JSON.stringify(agentSessionNames(repos, sessions)),
+);
+
 export function subscriptions({ model }: { readonly model: AppModel }) {
-  const sessionsKey = JSON.stringify(
-    agentSessionNames(model.repos, model.sessions),
-  );
+  const sessionsKey = agentSessionsKey(model.repos, model.sessions);
   const agentExpiry = nextAgentExpiry(model.agents, model.agentsObservedAt);
   return [
     OpenTuiSubscription.onKeyPress((payload) =>

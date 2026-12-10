@@ -3,6 +3,10 @@ import type { OpenTui } from "@effect/ui-opentui";
 import { TextAttributes } from "@opentui/core";
 import { Schema } from "effect";
 import { wheelDirection } from "../input/mouse";
+import {
+  clampListScrollOffset,
+  scrollToRevealListItem,
+} from "../utils/list-scroll";
 
 export const ACCENT = "cyan";
 export const MUTED = "gray";
@@ -64,28 +68,6 @@ export function clampIndex(index: number, count: number): number {
   return Math.max(0, Math.min(index, count - 1));
 }
 
-export function clampScroll(
-  scroll: number,
-  count: number,
-  maxVisible = LIST_MAX_VISIBLE,
-): number {
-  return Math.max(0, Math.min(scroll, Math.max(0, count - maxVisible)));
-}
-
-export function revealIndex(
-  scroll: number,
-  index: number,
-  count: number,
-  maxVisible = LIST_MAX_VISIBLE,
-): number {
-  const clamped = clampScroll(scroll, count, maxVisible);
-  if (index < clamped) return Math.max(0, index);
-  if (index >= clamped + maxVisible) {
-    return clampScroll(index - maxVisible + 1, count, maxVisible);
-  }
-  return clamped;
-}
-
 /** Selects `index` within `count` rows and scrolls it into view. */
 export function selectListIndex(
   list: ListState,
@@ -96,7 +78,7 @@ export function selectListIndex(
   return {
     ...list,
     index: next,
-    scroll: revealIndex(list.scroll, next, count),
+    scroll: scrollToRevealListItem(list.scroll, next, count, LIST_MAX_VISIBLE),
   };
 }
 
@@ -117,7 +99,10 @@ export function scrollList(
   delta: number,
   count: number,
 ): ListState {
-  return { ...list, scroll: clampScroll(list.scroll + delta, count) };
+  return {
+    ...list,
+    scroll: clampListScrollOffset(list.scroll + delta, count, LIST_MAX_VISIBLE),
+  };
 }
 
 // Session options: profile selection and the Auto-switch toggle.
@@ -420,7 +405,7 @@ export const ListRows = <M>(
   const index = clampIndex(options.list.index, count);
   // Selection changes reveal through `selectListIndex`, so the stored scroll
   // is used as is: re-revealing here would undo wheel scrolling.
-  const scroll = clampScroll(options.list.scroll, count, maxVisible);
+  const scroll = clampListScrollOffset(options.list.scroll, count, maxVisible);
   const visible = options.items.slice(scroll, scroll + maxVisible);
   const thumb = scrollbarThumb(count, maxVisible, scroll);
   const rows = visible.map((item, offset) => {

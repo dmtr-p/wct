@@ -25,7 +25,6 @@ import {
 import { prMenuOptions, prMenuTitle } from "../pr-actions";
 import { PR_SUBROW_INDENT } from "../pr-layout";
 import { compactPrSegments, PR_COLORS } from "../pr-status";
-import { getHints } from "../status-bar";
 import {
   isInertTreeItem,
   isWorktreeEffectivelyExpanded,
@@ -854,7 +853,7 @@ function statusBar(h: H, model: AppModel, derived: Derived) {
       ),
       line(
         h,
-        span(h, getHints(mode, undefined, model.client !== null)[1], {
+        span(h, "esc:cancel  enter:done", {
           dim: true,
         }),
       ),

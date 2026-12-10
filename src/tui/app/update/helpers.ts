@@ -4,7 +4,6 @@ import {
   type LifecycleEntry,
   lifecycleEntryFor,
   lifecycleIdentityKey,
-  workspaceIdentityKey,
   worktreeLifecycleTarget,
 } from "../../lifecycle";
 import type {
@@ -21,10 +20,13 @@ export function navigate(
   model: AppModel,
   intent: TreeNavigationIntent,
 ): AppModel {
-  return {
-    ...model,
-    nav: transitionTreeNavigation(model.nav, derive(model).navigation, intent),
-  };
+  const nav = transitionTreeNavigation(
+    model.nav,
+    derive(model).navigation,
+    intent,
+  );
+  // An unchanged Model keeps derive's memo for the rest of the message.
+  return nav === model.nav ? model : { ...model, nav };
 }
 
 export const capturePosition = (
@@ -77,8 +79,7 @@ export function claimLifecycle(
 ): { model: AppModel; key: string } | { refused: AppModel } {
   const key = lifecycleIdentityKey(entry);
   const held =
-    model.lifecycle.get(key) ??
-    model.lifecycle.get(workspaceIdentityKey(entry.repoPath, entry.branch)) ??
+    lifecycleEntryFor(model.lifecycle, entry) ??
     (entry.worktreePath === undefined
       ? [...model.lifecycle.values()].find(
           (current) =>

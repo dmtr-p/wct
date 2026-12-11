@@ -29,7 +29,8 @@
           "effect",
           "@effect/platform-bun",
           "@effect/vitest",
-          "@effect/ui-opentui"
+          "@effect/ui-opentui",
+          "@effect/platform-node-shared/NodeCrypto#layerDigest"
         ],
         "allowedExperimentalApis": ["effect/ui", "@effect/ui-opentui"],
         "diagnosticSeverity": {

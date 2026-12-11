@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
 import { RegistrationId } from "../../src/services/identities";
-import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
 import {
   type LifecycleState,
   workspaceIdentityKey,
@@ -14,6 +13,7 @@ import {
   resolveTreeReturnMode,
   treeItemId,
 } from "../../src/tui/tree-helpers";
+import type { RepoInfo } from "../../src/tui/types";
 import { Mode, type TreeItem } from "../../src/tui/types";
 import { prRowMeta } from "../helpers/pr";
 
@@ -120,10 +120,14 @@ describe("treeItemId", () => {
   });
 
   test("identifies detached worktrees by path across reordering", () => {
-    const before = fakeRepo("repo-a", ["detached-a", "detached-b"]);
-    for (const checkout of before.worktrees) {
-      checkout.branch = "(detached)";
-    }
+    const fake = fakeRepo("repo-a", ["detached-a", "detached-b"]);
+    const before = {
+      ...fake,
+      worktrees: fake.worktrees.map((checkout) => ({
+        ...checkout,
+        branch: "(detached)",
+      })),
+    };
     const after = { ...before, worktrees: [...before.worktrees].reverse() };
     const first = worktree(0, 0);
     const second = worktree(0, 1);

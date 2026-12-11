@@ -64,11 +64,10 @@ This uses at most three subprocesses in total and one at a time per Workspace.
 `PrRefreshService` owns refresh coordination, discovery snapshots, retry deadlines,
 and registration-fenced persistence. Opening a session requires an Effect scope;
 scope finalization marks the session closed before interrupting its owned refresh
-fibers. Each mounted TUI hook runs one scoped owner fiber and interrupts it on
-unmount, releasing the session automatically. Session acquisition and pending
-callers share a readiness Deferred. The shared TUI runtime remains available to
-other services. React hydrates cached presentation state, triggers polling, and
-receives results through a callback bridge.
+fibers. The TUI opens one session for the life of its service Layer
+(`PrHub` in `src/tui/app/services.ts`) and closes it when the TUI exits. The
+hub hydrates cached presentation state and publishes session updates as a
+stream; the TUI receives them through a Subscription and triggers polling.
 
 Discovery belongs to the repository: modal cancellation and worktree changes do
 not cancel it. Worktree changes reconcile against its completed results.

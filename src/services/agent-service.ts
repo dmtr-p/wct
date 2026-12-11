@@ -1,12 +1,12 @@
 import type { BunServices } from "@effect/platform-bun";
-import { type Cause, Context, Effect } from "effect";
+import { type Cause, Context, Effect, Schema } from "effect";
 import {
   captureBunService,
   type ServiceImplementation,
 } from "../effect/service-context";
 import type { WctError } from "../errors";
 import {
-  type AgentObservation,
+  AgentObservation,
   classifyAgent,
   identifyAgent,
   reconcileAgent,
@@ -26,11 +26,15 @@ import {
   discoverAgentPanes,
 } from "./tmux";
 
-export interface AgentSnapshot {
-  observations: Map<string, AgentObservation>;
+export const AgentSnapshot = Schema.Struct({
+  observations: Schema.ReadonlyMap(Schema.String, AgentObservation),
   /** Session -> pane IDs, including linked-window memberships. */
-  memberships: Map<string, Set<string>>;
-}
+  memberships: Schema.ReadonlyMap(
+    Schema.String,
+    Schema.ReadonlySet(Schema.String),
+  ),
+});
+export type AgentSnapshot = typeof AgentSnapshot.Type;
 type ObservationError =
   WctError | ProcessExitError | ProcessOutputLimitError | Cause.TimeoutError;
 type ObservationEffect<A> = Effect.Effect<
@@ -398,7 +402,14 @@ function makeAgentServiceImplementation(
                   titleInvalid ? "" : title,
                 );
           const before = classify(capture.pane.title);
-          const next = latest ? classify(latest.title) : undefined;
+          const latestClassification = latest
+            ? classify(latest.title)
+            : undefined;
+          const next =
+            latestClassification?.state === "unknown" &&
+            (screenInvalid || titleInvalid)
+              ? { ...latestClassification, rule: "generation_changed" }
+              : latestClassification;
           const coherent =
             latest &&
             identity &&
@@ -414,8 +425,6 @@ function makeAgentServiceImplementation(
               screenInvalid,
               titleInvalid,
             });
-          if (next?.state === "unknown" && (screenInvalid || titleInvalid))
-            next.rule = "generation_changed";
           const unavailableReason =
             !after || !afterProcesses
               ? "validation_unavailable"

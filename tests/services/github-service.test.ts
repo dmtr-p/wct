@@ -1,7 +1,10 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { provideBunServices, runBunPromise } from "../../src/effect/runtime";
 import { WctCommandError } from "../../src/errors";
 import { normalizeGhPr } from "../../src/services/pr-discovery";
@@ -20,7 +23,7 @@ vi.mock("../../src/services/process", async () => ({
 }));
 const { liveGitHubService } = await import("../../src/services/github-service");
 const { fetchPrDetails } = await import("../../src/services/pr-details");
-const { fetchMergeSnapshot } =
+const { fetchMergeSnapshot, submitPrMerge } =
   await import("../../src/services/pr-merge-service");
 
 function page(nodes: unknown[], hasNextPage = false, endCursor?: string) {
@@ -945,3 +948,329 @@ test.each(["PR_42", "replacement"])(
     });
   },
 );
+
+const ok = (stdout: string) =>
+  Effect.succeed({ stdout, stderr: "", exitCode: 0 });
+
+/**
+ * A GitHub that answers merge preflight reads from `world` and records the
+ * submitted mutation.
+ */
+function mergeGitHub(world: {
+  headOid: string;
+  queue: boolean;
+  mutation: unknown;
+}) {
+  const mutations: string[] = [];
+  exec.mockImplementation((command, args = []) => {
+    if (command !== "gh") return Effect.die(`unexpected ${command}`);
+    if (args[0] === "pr" && args[1] === "view") {
+      const pr = prFacts({ headOid: world.headOid });
+      return ok(JSON.stringify({ ...pr, headRefOid: pr.headOid }));
+    }
+    if (args[0] === "api" && args[1] !== "graphql") return ok("");
+    const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+    if (query.includes("mutation")) {
+      mutations.push(query);
+      return ok(JSON.stringify(world.mutation));
+    }
+    if (query.includes("mergeCommitAllowed"))
+      return respond({
+        mergeQueue: world.queue ? { id: "queue" } : null,
+        squashMergeAllowed: true,
+        mergeCommitAllowed: false,
+        rebaseMergeAllowed: true,
+      });
+    return respond({
+      p0: detail(undefined, {
+        headRefOid: world.headOid,
+        mergeStateStatus: "CLEAN",
+      }),
+    });
+  });
+  return mutations;
+}
+
+const MERGED = {
+  data: { mergePullRequest: { pullRequest: { merged: true } } },
+};
+const QUEUED = {
+  data: { enqueuePullRequest: { mergeQueueEntry: { id: "entry" } } },
+};
+
+describe("PR merge submission", () => {
+  beforeEach(() => exec.mockReset());
+
+  const confirmed = (world: Parameters<typeof mergeGitHub>[0]) => {
+    mergeGitHub(world);
+    return runBunPromise(fetchMergeSnapshot("/repo", "owner/repo", 42));
+  };
+
+  test("a direct merge rechecks the PR and merges the confirmed head", async () => {
+    const world = { headOid: "abc123", queue: false, mutation: MERGED };
+    const snapshot = await confirmed(world);
+    expect(snapshot.methods).toEqual(["SQUASH", "REBASE"]);
+    const mutations = mergeGitHub(world);
+    await expect(
+      runBunPromise(submitPrMerge("/repo", snapshot, "REBASE")),
+    ).resolves.toBe("merged");
+    expect(mutations).toHaveLength(1);
+    expect(mutations[0]).toContain("mergePullRequest");
+    expect(mutations[0]).toContain("mergeMethod: REBASE");
+    expect(mutations[0]).toContain('expectedHeadOid: "abc123"');
+  });
+
+  test("a queue route enqueues without a merge method", async () => {
+    const world = { headOid: "abc123", queue: true, mutation: QUEUED };
+    const snapshot = await confirmed(world);
+    expect(snapshot.queueRequired).toBe(true);
+    const mutations = mergeGitHub(world);
+    await expect(runBunPromise(submitPrMerge("/repo", snapshot))).resolves.toBe(
+      "queued",
+    );
+    expect(mutations[0]).toContain("enqueuePullRequest");
+    expect(mutations[0]).not.toContain("mergeMethod");
+  });
+
+  test("a head pushed after confirmation refuses before any mutation", async () => {
+    const world = { headOid: "abc123", queue: false, mutation: MERGED };
+    const snapshot = await confirmed(world);
+    const mutations = mergeGitHub({ ...world, headOid: "def456" });
+    await expect(
+      runBunPromise(submitPrMerge("/repo", snapshot, "SQUASH")),
+    ).rejects.toMatchObject({
+      code: "pr_error",
+      message: expect.stringContaining("changed"),
+    });
+    expect(mutations).toEqual([]);
+  });
+
+  test("a method the repository does not allow is refused before any mutation", async () => {
+    const world = { headOid: "abc123", queue: false, mutation: MERGED };
+    const snapshot = await confirmed(world);
+    const mutations = mergeGitHub(world);
+    await expect(
+      runBunPromise(submitPrMerge("/repo", snapshot, "MERGE")),
+    ).rejects.toMatchObject({
+      message: "Selected merge method is no longer available",
+    });
+    expect(mutations).toEqual([]);
+  });
+
+  test("a response that reports neither a merge nor a queue entry fails", async () => {
+    const world = {
+      headOid: "abc123",
+      queue: false,
+      mutation: {
+        data: { mergePullRequest: { pullRequest: { merged: false } } },
+      },
+    };
+    const snapshot = await confirmed(world);
+    mergeGitHub(world);
+    await expect(
+      runBunPromise(submitPrMerge("/repo", snapshot, "SQUASH")),
+    ).rejects.toMatchObject({
+      code: "pr_error",
+      message: "GitHub did not report a merged or queued result",
+    });
+  });
+
+  test("GraphQL errors on the mutation are reported", async () => {
+    const world = {
+      headOid: "abc123",
+      queue: false,
+      mutation: { errors: [{ message: "Base branch was modified" }] },
+    };
+    const snapshot = await confirmed(world);
+    mergeGitHub(world);
+    await expect(
+      runBunPromise(submitPrMerge("/repo", snapshot, "SQUASH")),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Base branch was modified"),
+    });
+  });
+});
+
+describe("PR checkout support", () => {
+  beforeEach(() => exec.mockReset());
+
+  test("resolvePr reads the head branch and fork owner", async () => {
+    exec.mockReturnValueOnce(
+      ok(
+        JSON.stringify({
+          headRefName: "fix",
+          isCrossRepository: true,
+          headRepositoryOwner: { login: "contributor" },
+          headRepository: { name: "repo" },
+        }),
+      ),
+    );
+    await expect(
+      runBunPromise(liveGitHubService.resolvePr(7, "/repo")),
+    ).resolves.toEqual({
+      branch: "fix",
+      prNumber: 7,
+      isCrossRepository: true,
+      headOwner: "contributor",
+      headRepo: "repo",
+    });
+    expect(exec.mock.calls[0]?.[1]).toEqual(
+      expect.arrayContaining(["pr", "view", "7"]),
+    );
+  });
+
+  test.each([
+    ["no head branch", ok(JSON.stringify({})), "PR #7 has no head branch"],
+    ["unreadable output", ok("not json"), "Failed to parse PR #7 response"],
+  ])("resolvePr rejects %s", async (_name, response, message) => {
+    exec.mockReturnValueOnce(response);
+    await expect(
+      runBunPromise(liveGitHubService.resolvePr(7, "/repo")),
+    ).rejects.toMatchObject({ code: "pr_error", message });
+  });
+
+  test("openPrInBrowser opens the PR URL through gh in the repository", async () => {
+    exec.mockReturnValueOnce(ok(""));
+    await runBunPromise(
+      liveGitHubService.openPrInBrowser(
+        "/repo",
+        150,
+        "https://github.com/base/repo/pull/150",
+      ),
+    );
+    expect(exec.mock.calls[0]).toEqual([
+      "gh",
+      ["pr", "view", "--web", "https://github.com/base/repo/pull/150"],
+      { cwd: "/repo" },
+    ]);
+  });
+
+  test("openPrInBrowser reports a gh failure", async () => {
+    exec.mockReturnValueOnce(
+      Effect.fail(
+        new ProcessExitError({
+          command: "gh",
+          args: [],
+          stdout: "",
+          stderr: "gh: not logged in",
+          exitCode: 1,
+        }),
+      ),
+    );
+    await expect(
+      runBunPromise(liveGitHubService.openPrInBrowser("/repo", 150)),
+    ).rejects.toMatchObject({
+      code: "pr_error",
+      message: expect.stringContaining("Failed to open PR #150"),
+    });
+  });
+
+  test("fetchBranch fetches into the remote-tracking ref", async () => {
+    exec.mockReturnValueOnce(ok(""));
+    await runBunPromise(
+      liveGitHubService.fetchBranch("fix", "contributor", "/repo"),
+    );
+    expect(exec.mock.calls[0]?.slice(0, 2)).toEqual([
+      "git",
+      ["fetch", "contributor", "fix:refs/remotes/contributor/fix"],
+    ]);
+  });
+});
+
+describe("fork remotes", () => {
+  let home: string;
+  const previousHome = process.env.HOME;
+  beforeEach(() => {
+    exec.mockReset();
+    // The repository mutation lock lives under HOME.
+    home = mkdtempSync(join(tmpdir(), "wct-fork-remote-"));
+    process.env.HOME = home;
+  });
+  afterEach(() => {
+    process.env.HOME = previousHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  /** A repository whose origin and `contributor` remote URLs are given. */
+  function git(remotes: { origin: string; contributor?: string }) {
+    const added: string[][] = [];
+    exec.mockImplementation((command, args = []) => {
+      if (command !== "git") return Effect.die(`unexpected ${command}`);
+      if (args[0] === "rev-parse") return ok(`${home}/repo/.git\n`);
+      if (args[0] === "remote" && args[1] === "get-url") {
+        const url = remotes[args[2] as "origin" | "contributor"];
+        return url === undefined
+          ? Effect.fail(
+              new ProcessExitError({
+                command,
+                args,
+                stdout: "",
+                stderr: "error: No such remote",
+                exitCode: 2,
+              }),
+            )
+          : ok(`${url}\n`);
+      }
+      if (args[0] === "remote" && args[1] === "add") {
+        added.push(args.slice(2));
+        return ok("");
+      }
+      return Effect.die(`unexpected git ${args.join(" ")}`);
+    });
+    return added;
+  }
+
+  const addFork = () =>
+    runBunPromise(
+      liveGitHubService.addForkRemote(
+        "contributor",
+        "contributor",
+        "repo",
+        "/repo",
+      ),
+    );
+
+  test.each([
+    ["git@github.com:owner/repo.git", "git@github.com:contributor/repo.git"],
+    [
+      "ssh://git@github.com/owner/repo.git",
+      "git@github.com:contributor/repo.git",
+    ],
+    [
+      "https://github.com/owner/repo.git",
+      "https://github.com/contributor/repo.git",
+    ],
+  ])("follows origin's protocol: %s", async (origin, expected) => {
+    const added = git({ origin });
+    await addFork();
+    expect(added).toEqual([["contributor", expected]]);
+  });
+
+  test("an existing remote for the same fork is reused under either protocol", async () => {
+    for (const existing of [
+      "git@github.com:contributor/repo.git",
+      "https://github.com/contributor/repo.git",
+    ]) {
+      const added = git({
+        origin: "git@github.com:owner/repo.git",
+        contributor: existing,
+      });
+      await addFork();
+      expect(added).toEqual([]);
+    }
+  });
+
+  test("an existing remote of that name pointing elsewhere is an error", async () => {
+    const added = git({
+      origin: "git@github.com:owner/repo.git",
+      contributor: "git@github.com:someone-else/repo.git",
+    });
+    await expect(addFork()).rejects.toMatchObject({
+      code: "pr_error",
+      message: expect.stringContaining(
+        "Remote 'contributor' already exists with URL 'git@github.com:someone-else/repo.git'",
+      ),
+    });
+    expect(added).toEqual([]);
+  });
+});

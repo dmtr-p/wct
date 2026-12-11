@@ -53,6 +53,7 @@ function fixture(
         resolvePr: () => Effect.die("unused"),
         addForkRemote: () => Effect.void,
         fetchBranch: () => Effect.void,
+        openPrInBrowser: () => Effect.void,
         resolveBaseRepo: () =>
           Effect.suspend(() => {
             resolutions++;

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { chmod } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, expect, vi } from "vitest";
@@ -540,6 +541,10 @@ test.skipIf(!tmuxPath)(
       ).toBeUndefined();
 
       await command("kill-server");
+      // kill-server returns before the server exits; a new client could
+      // otherwise reach the dying server through its socket.
+      for (let attempt = 0; attempt < 100 && existsSync(socket); attempt++)
+        await Bun.sleep(20);
       await command("new-session", "-d", "-s", "replacement");
       const obsoleteLaunch = launch(second);
       await obsoleteLaunch.exited;

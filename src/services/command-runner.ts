@@ -1,5 +1,5 @@
 import type { BunServices } from "@effect/platform-bun";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import type { SetupCommand } from "../config/schema";
 import { WctCommandError, type WctError } from "../errors";
 import type { WctEnv } from "../types/env";
@@ -9,10 +9,15 @@ import {
   processEnvironment,
 } from "./process";
 
-export type CommandResult =
-  | { _tag: "Succeeded"; name: string }
-  | { _tag: "OptionalFailed"; name: string; error: string }
-  | { _tag: "Failed"; name: string; error: string };
+export const CommandResult = Schema.Union([
+  Schema.TaggedStruct("Succeeded", { name: Schema.String }),
+  Schema.TaggedStruct("OptionalFailed", {
+    name: Schema.String,
+    error: Schema.String,
+  }),
+  Schema.TaggedStruct("Failed", { name: Schema.String, error: Schema.String }),
+]);
+export type CommandResult = typeof CommandResult.Type;
 
 export interface CommandReporter {
   commandStarted: (

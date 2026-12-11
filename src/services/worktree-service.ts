@@ -1,6 +1,6 @@
 import { dirname, isAbsolute, resolve } from "node:path";
 import type { BunServices } from "@effect/platform-bun";
-import { Context, Effect, FileSystem } from "effect";
+import { Context, Effect, FileSystem, Schema } from "effect";
 import {
   captureBunService,
   type ServiceImplementation,
@@ -22,9 +22,11 @@ export type CreateWorktreeResult =
   | { _tag: "AlreadyExists"; path: string }
   | { _tag: "PathConflict"; path: string; existingBranch?: string };
 
-export type RemoveWorktreeResult =
-  | { _tag: "Removed"; path: string }
-  | { _tag: "BlockedByChanges"; path: string };
+export const RemoveWorktreeResult = Schema.Union([
+  Schema.TaggedStruct("Removed", { path: Schema.String }),
+  Schema.TaggedStruct("BlockedByChanges", { path: Schema.String }),
+]);
+export type RemoveWorktreeResult = typeof RemoveWorktreeResult.Type;
 
 export interface WorktreeStatusOptions {
   logWarnings?: boolean;

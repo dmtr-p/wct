@@ -212,7 +212,7 @@ export function refreshWorkspacePrs(
             external.get(prIdentity(workspace.explicit)) ??
             null)
           : null;
-        const entry = resolveWorkspacePr(
+        const resolved = resolveWorkspacePr(
           matching(currentIndex, workspace),
           workspace.branch,
           workspace.destination,
@@ -220,34 +220,40 @@ export function refreshWorkspacePrs(
           yield* Clock.currentTimeMillis,
           explicitPr,
         );
+        let lastError = resolved.lastError;
         if (workspace.explicit && failed.has(prIdentity(workspace.explicit)))
-          entry.lastError = failed.get(prIdentity(workspace.explicit)) ?? null;
-        if (entry.pr && failed.has(prIdentity(entry.pr)))
-          entry.lastError = failed.get(prIdentity(entry.pr)) ?? null;
-        entry.candidates = entry.candidates.map((pr) => ({
+          lastError = failed.get(prIdentity(workspace.explicit)) ?? null;
+        if (resolved.pr && failed.has(prIdentity(resolved.pr)))
+          lastError = failed.get(prIdentity(resolved.pr)) ?? null;
+        const candidates = resolved.candidates.map((pr) => ({
           ...pr,
           lastError: failed.get(prIdentity(pr)) ?? pr.lastError,
         }));
         // Terminal check facts are reused only for the same PR and head.
         const cachedPr = workspace.cached?.pr;
-        if (
-          !force &&
-          entry.pr &&
-          entry.pr.state !== "OPEN" &&
-          cachedPr &&
-          prIdentity(entry.pr) === prIdentity(cachedPr) &&
-          entry.pr.state === cachedPr.state &&
-          entry.pr.headOid !== null &&
-          entry.pr.headOid === cachedPr.headOid &&
-          cachedPr.checksComplete
-        )
-          entry.pr = {
-            ...entry.pr,
-            checks: cachedPr.checks,
-            checksComplete: true,
-            isQueued: cachedPr.isQueued,
-            isMergeQueueEnabled: cachedPr.isMergeQueueEnabled,
-          };
+        const entry: WorkspacePrEntry = {
+          ...resolved,
+          lastError,
+          candidates,
+          pr:
+            !force &&
+            resolved.pr &&
+            resolved.pr.state !== "OPEN" &&
+            cachedPr &&
+            prIdentity(resolved.pr) === prIdentity(cachedPr) &&
+            resolved.pr.state === cachedPr.state &&
+            resolved.pr.headOid !== null &&
+            resolved.pr.headOid === cachedPr.headOid &&
+            cachedPr.checksComplete
+              ? {
+                  ...resolved.pr,
+                  checks: cachedPr.checks,
+                  checksComplete: true,
+                  isQueued: cachedPr.isQueued,
+                  isMergeQueueEnabled: cachedPr.isMergeQueueEnabled,
+                }
+              : resolved.pr,
+        };
         entries.set(workspace.branch, entry);
       }
       const detailTargets = new Map<PrIdentity, PrFacts>();
@@ -290,13 +296,15 @@ export function refreshWorkspacePrs(
       for (const workspace of workspaces) {
         const entry = entries.get(workspace.branch);
         if (!entry) continue;
+        let pr = entry.pr;
+        let lastError = entry.lastError;
         if (entry.pr) {
           const fresh = details.get(prIdentity(entry.pr)) ?? entry.pr;
           if (fresh.lastError || failed.has(prIdentity(fresh))) {
-            entry.lastError ??=
+            lastError ??=
               fresh.lastError ?? failed.get(prIdentity(fresh)) ?? null;
             const cachedPr = workspace.cached?.pr;
-            entry.pr =
+            pr =
               cachedPr &&
               prIdentity(cachedPr) === prIdentity(fresh) &&
               cachedPr.state === fresh.state &&
@@ -305,15 +313,16 @@ export function refreshWorkspacePrs(
               cachedPr.checksComplete
                 ? { ...fresh, checks: cachedPr.checks, checksComplete: true }
                 : fresh;
-          } else entry.pr = fresh;
+          } else pr = fresh;
         }
-        entry.candidates = entry.candidates.map(
-          (pr) => details.get(prIdentity(pr)) ?? pr,
+        const candidates = entry.candidates.map(
+          (candidate) => details.get(prIdentity(candidate)) ?? candidate,
         );
-        if (!entry.pr && !entry.explicit)
-          entry.lastError ??=
-            entry.candidates.find((pr) => pr.state === "OPEN" && pr.lastError)
+        if (!pr && !entry.explicit)
+          lastError ??=
+            candidates.find((c) => c.state === "OPEN" && c.lastError)
               ?.lastError ?? null;
+        entries.set(workspace.branch, { ...entry, pr, lastError, candidates });
       }
       return {
         entries,

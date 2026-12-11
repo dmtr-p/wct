@@ -1,12 +1,12 @@
-import type { Key } from "ink";
 import { describe, expect, test, vi } from "vitest";
 import { RegistrationId } from "../../src/services/identities";
-import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
+import type { Key } from "../../src/tui/input/key";
 import {
   handleNavigateInput,
   type NavigateContext,
 } from "../../src/tui/input/navigate";
 import { workspaceIdentityKey } from "../../src/tui/lifecycle";
+import type { RepoInfo } from "../../src/tui/types";
 import { Mode, type TreeItem } from "../../src/tui/types";
 
 const noKey: Key = {
@@ -26,10 +26,6 @@ const noKey: Key = {
   backspace: false,
   delete: false,
   meta: false,
-  super: false,
-  hyper: false,
-  capsLock: false,
-  numLock: false,
 };
 
 function makeCtx(overrides?: Partial<NavigateContext>): NavigateContext {

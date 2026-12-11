@@ -41,11 +41,14 @@ See [documentation placement](docs/agents/domain.md) for ownership and discovery
 - `src/services/` owns Git worktrees, Workspace Operations, tmux, setup/down
   commands, copying, the project registry, GitHub PRs, and agent observation.
   `workspace-service.ts` shares lifecycle behavior between CLI and TUI callers.
-- `src/tui/App.tsx` wires data hooks, navigation, modes, and modals.
-  `hooks/` owns React state and refreshes, `input/` routes terminal events,
-  and `components/` renders the shared tree row model.
+- `src/tui/app/App.ts` is the effect/ui root component rendered by OpenTUI.
+  `app/update/` owns message handlers, `app/commands.ts` and
+  `app/operations.ts` own side effects, `app/subscriptions.ts` owns polling
+  and observation, `app/derive.ts` builds the shared row model, and
+  `app/view.ts` renders it. `modals/` holds the form child components.
   `tree-navigation.ts`, `lifecycle.ts`, and `pr-actions.ts` own navigation,
-  Workspace lifecycle, and PR action state respectively.
+  Workspace lifecycle, and PR menu state respectively. See
+  [ADR 0008](docs/adr/0008-effect-ui-opentui-tui.md).
 - `src/tui/utils/` owns terminal text measurement, truncation, and wrapping.
 - `src/utils/` owns CLI logging, JSON envelopes, and prompts.
   `src/errors.ts` defines command errors; `src/types/env.ts` defines the
@@ -59,6 +62,7 @@ Subsystem behavior and architectural decisions are indexed in
 Use Bun exclusively - no Node.js fallback. The runtime boundary is:
 
 - `effect` for the application, services, errors, schemas, and CLI
+- `effect/ui` with `@effect/ui-opentui` for the `wct tui` component tree
 - `effect/cli` for the root command tree and built-in CLI UX
 - `@effect/platform-bun` for `BunRuntime.runMain` and `BunServices.layer`
 
@@ -69,21 +73,14 @@ Leverage Bun built-in APIs where they are still the right primitive:
 - `Bun.Glob` for copy rules and branch profile matching
 - `Bun.which` for executable lookup
 
-The server/CLI runtime dependencies are `effect`, `@effect/platform-bun`,
-`ink`, and `react`. Ink is exclusive to the lazy-loaded `wct tui` subcommand;
-non-TUI commands must not initialize Ink. React may also be used by the
-browser UI, bundled separately from server execution paths.
-
-Browser terminal dependencies are limited to `@xterm/xterm` and
-`@xterm/addon-fit` (container sizing). Additional browser libraries or addons
-require a concrete browser feature need and documented license/build inputs;
-this allowance does not permit unrelated runtime dependencies. Browser UI and
-terminal libraries must be bundled as embedded browser assets, never imported
-into server execution paths. See [browser assets](docs/browser-assets.md).
+The runtime dependencies are `effect`, `@effect/platform-bun`,
+`@effect/ui-opentui`, and `@opentui/core`. OpenTUI is exclusive to the
+lazy-loaded `wct tui` subcommand; non-TUI commands must not load it or its
+native library.
 
 The only dev dependencies are `oxlint`, `oxlint-tsgolint`, `@types/bun`,
-`@types/react`, `react-devtools-core`, `typescript`, `vitest`, `@effect/vitest`,
-and `@effect/tsgo`.
+`typescript`, `vitest`, `@vitest/coverage-istanbul`, `@effect/vitest`, and
+`@effect/tsgo`.
 
 Read [EFFECT_V4.md](./EFFECT_V4.md) for repository-specific Effect integration
 conventions.

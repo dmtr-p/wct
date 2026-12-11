@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded
 ---
 
 # Keyboard and mouse input use the shared guarded hook
@@ -28,3 +28,6 @@ are swallowed and dispatched, while mixed strings remain keyboard input.
 
 `src/tui/input/mouse.ts` owns parsing and tree hit-testing. `App.tsx` routes
 tree events; `MouseClickable` and modal lists handle component events.
+
+Superseded by [ADR 0008](0008-effect-ui-opentui-tui.md): OpenTUI parses
+keyboard and mouse input and dispatches mouse events to elements.

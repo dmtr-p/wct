@@ -1,0 +1,533 @@
+import { OpenTuiTest } from "@effect/ui-opentui/testing";
+import { Effect, Layer, Stream } from "effect";
+import { describe, expect, test } from "vitest";
+import { runBunPromise } from "../../../src/effect/runtime";
+import type { PrFacts } from "../../../src/services/pr-model";
+import { workspaceSessionTarget } from "../../../src/services/session-identity";
+import type { TmuxPaneInfo } from "../../../src/services/tmux";
+import { App } from "../../../src/tui/app/App";
+import { CommandsLayer } from "../../../src/tui/app/commands";
+import { derive } from "../../../src/tui/app/derive";
+import { AppMessage } from "../../../src/tui/app/messages";
+import type { AppModel } from "../../../src/tui/app/model";
+import {
+  AgentObserver,
+  emptyPrState,
+  PrHub,
+  type PrState,
+  TuiObservation,
+  WaitCancellationsLayer,
+} from "../../../src/tui/app/services";
+import {
+  confirmModalRowCount,
+  type ConfirmMode,
+} from "../../../src/tui/confirm";
+import { HEADER_OFFSET } from "../../../src/tui/input/mouse";
+import { workspaceIdentityKey } from "../../../src/tui/lifecycle";
+import type { RepoInfo } from "../../../src/tui/types";
+import { prFacts } from "../../helpers/pr";
+import { verifiedSession, withTestServices } from "../../helpers/services";
+import { REPO, repo } from "./fixtures";
+
+type Mounted = OpenTuiTest.MountedApp<
+  AppModel,
+  AppMessage,
+  { width: number; height: number }
+>;
+
+const NO_CLIENT = "No tmux client found";
+
+function testLayer(repos: RepoInfo[], refreshes: unknown[][] = []) {
+  const observation = Layer.succeed(
+    TuiObservation,
+    TuiObservation.of({
+      nextSeq: Effect.succeed(1),
+      repositories: Effect.succeed({ seq: 1, repos }),
+      sessions: Effect.succeed({
+        seq: 1,
+        sessions: [],
+        panes: new Map(),
+        failed: false,
+      }),
+      clients: Effect.succeed({ seq: 1, discovery: { type: "none" } }),
+    }),
+  );
+  const prHub = Layer.succeed(
+    PrHub,
+    PrHub.of({
+      state: Stream.concat(Stream.make(emptyPrState()), Stream.never),
+      updateRepositories: () => Effect.void,
+      refresh: (...args) => Effect.sync(() => void refreshes.push(args)),
+      setExplicit: () => Effect.void,
+      clearExplicit: () => Effect.void,
+    }),
+  );
+  const agents = Layer.succeed(
+    AgentObserver,
+    AgentObserver.of({
+      observe: () => Stream.never,
+      verifyGeneration: () => Effect.succeed(false),
+    }),
+  );
+  return CommandsLayer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(observation, prHub, agents, WaitCancellationsLayer),
+    ),
+  );
+}
+
+function run<A>(
+  options: {
+    repos: RepoInfo[];
+    width?: number;
+    height?: number;
+    refreshes?: unknown[][];
+  },
+  body: (app: Mounted) => Effect.Effect<A>,
+) {
+  const size = { width: options.width ?? 60, height: options.height ?? 14 };
+  return runBunPromise(
+    withTestServices(
+      Effect.gen(function* () {
+        const app = yield* OpenTuiTest.mount(App, size, size);
+        yield* app.settle;
+        return yield* body(app);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(testLayer(options.repos, options.refreshes)),
+      ),
+    ),
+  );
+}
+
+function send(app: Mounted, ...messages: AppMessage[]) {
+  return Effect.gen(function* () {
+    for (const message of messages) app.root.send(message);
+    yield* app.settle;
+  });
+}
+
+const ARROWS = new Set(["up", "down", "left", "right"]);
+
+function presses(app: Mounted, ...names: string[]) {
+  return Effect.gen(function* () {
+    for (const name of names)
+      if (ARROWS.has(name))
+        yield* app.pressArrow(name as "up" | "down" | "left" | "right");
+      else yield* app.pressKey(name);
+  });
+}
+
+function model(app: Mounted): AppModel {
+  const current = app.root.model();
+  if (!current) throw new Error("no model");
+  return current;
+}
+
+/** Screen rows, without the newline that ends the last one. */
+const lines = (app: Mounted) =>
+  app.captureFrame().replace(/\n$/, "").split("\n");
+
+function selectedBranch(app: Mounted): string | undefined {
+  const current = model(app);
+  const { treeItems, filteredRepos } = derive(current);
+  const item = treeItems[current.nav.selectedIndex];
+  return item?.type === "worktree"
+    ? filteredRepos[item.repoIndex]?.worktrees[item.worktreeIndex]?.branch
+    : undefined;
+}
+
+function features(count: number): RepoInfo {
+  return repo([
+    "main",
+    ...Array.from({ length: count }, (_, i) => `feature/${i}`),
+  ]);
+}
+
+function prState(branch: string, pr: PrFacts): PrState {
+  return {
+    ...emptyPrState(),
+    associations: new Map([
+      [
+        workspaceIdentityKey(REPO, branch),
+        {
+          pr,
+          candidates: [],
+          newerOpenPr: null,
+          fetchedAt: 1,
+          lastError: null,
+        },
+      ],
+    ]),
+  };
+}
+
+/** Screen line of the last tree row: the header and spacer sit above it. */
+function lastViewportLine(app: Mounted) {
+  return HEADER_OFFSET + derive(model(app)).viewportRows - 1;
+}
+
+describe("tree rows on screen", () => {
+  test("a click past an expanded PR row selects the row under the pointer", async () => {
+    const result = await run(
+      { repos: [repo(["main", "feature/a", "feature/b"])] },
+      (app) =>
+        Effect.gen(function* () {
+          yield* send(
+            app,
+            AppMessage.ChangedPrState({
+              state: prState("feature/a", prFacts({ number: 7 })),
+            }),
+          );
+          yield* presses(app, "down", "down", "right");
+          const frame = lines(app);
+          const y = frame.findIndex((line) => line.includes("feature/b"));
+          yield* app.click(8, y);
+          return {
+            pr: frame.findIndex((line) => line.includes("#7")),
+            y,
+            selected: selectedBranch(app),
+          };
+        }),
+    );
+    expect(result.pr).toBeGreaterThan(-1);
+    expect(result.y).toBe(result.pr + 1);
+    expect(result.selected).toBe("feature/b");
+  });
+
+  test("the wheel scrolls rows out of the viewport under a fixed header", async () => {
+    const frame = await run({ repos: [features(30)] }, (app) =>
+      Effect.gen(function* () {
+        for (let i = 0; i < 3; i++)
+          yield* Effect.promise(() => app.setup.mockMouse.scroll(5, 5, "down"));
+        yield* app.settle;
+        return lines(app);
+      }),
+    );
+    expect(frame[0]).toContain("[Agents] [+Add]");
+    expect(frame.join("\n")).not.toContain(" demo");
+    expect(frame.join("\n")).not.toContain("○ main");
+    expect(frame[HEADER_OFFSET]).toContain("○ feature/1");
+  });
+
+  test("a horizontal wheel leaves the tree where it is", async () => {
+    const offset = await run({ repos: [features(30)] }, (app) =>
+      Effect.gen(function* () {
+        for (const direction of ["left", "right"] as const)
+          yield* Effect.promise(() =>
+            app.setup.mockMouse.scroll(5, 5, direction),
+          );
+        yield* app.settle;
+        return derive(model(app)).scrollOffset;
+      }),
+    );
+    expect(offset).toBe(0);
+  });
+
+  test("expanded rows show git stats, the compact PR row, and panes", async () => {
+    const base = repo(["main", "feature"]);
+    const stats: RepoInfo = {
+      ...base,
+      worktrees: base.worktrees.map((wt) =>
+        wt.branch === "feature"
+          ? { ...wt, changedFiles: 3, sync: { ahead: 1, behind: 0 } }
+          : wt,
+      ),
+    };
+    const result = await run({ repos: [stats], width: 60, height: 20 }, (app) =>
+      Effect.gen(function* () {
+        const feature = stats.worktrees[1];
+        if (!feature) throw new Error("fixture");
+        const session = verifiedSession(workspaceSessionTarget(REPO, feature));
+        const pane = (
+          paneIndex: number,
+          command: string,
+          flags: Partial<TmuxPaneInfo> = {},
+        ): TmuxPaneInfo => ({
+          paneId: `%${paneIndex}`,
+          paneIndex,
+          command,
+          window: "1",
+          zoomed: false,
+          active: false,
+          ...flags,
+        });
+        yield* send(
+          app,
+          AppMessage.ReceivedSessions({
+            observed: {
+              seq: 100,
+              sessions: [session],
+              panes: new Map([
+                [
+                  session.name,
+                  [
+                    pane(0, "vim", { zoomed: true, active: true }),
+                    pane(1, "node", { zoomed: true }),
+                    pane(2, "bun run dev --watch --hot"),
+                  ],
+                ],
+              ]),
+              failed: false,
+            },
+          }),
+          AppMessage.ChangedPrState({
+            state: prState("feature", prFacts({ title: "Fix login" })),
+          }),
+        );
+        const collapsed = app.captureFrame();
+        yield* presses(app, "down", "down", "right");
+        const expanded = app.captureFrame();
+        yield* app.resize(24, 20);
+        yield* app.settle;
+        return { collapsed, expanded, narrow: app.captureFrame() };
+      }),
+    );
+    expect(result.collapsed).not.toContain("~3");
+    expect(result.expanded).toContain("↑1 ~3");
+    expect(result.expanded).toContain("#42");
+    expect(result.expanded).toContain("checks ✓");
+    // The compact PR row omits the title.
+    expect(result.expanded).not.toContain("Fix login");
+    expect(result.expanded).toContain("Panes (3)");
+    expect(result.expanded).toContain("🔍 1:0 vim");
+    expect(result.expanded).toContain("1:1 node");
+    expect(result.expanded.match(/🔍/g)).toHaveLength(1);
+    expect(result.expanded).toContain("1:2 bun run dev --watch --hot");
+    // A narrow pane row keeps its window:index prefix and truncates the command.
+    expect(result.narrow).toMatch(/1:2 bun[^\n]*…/);
+    expect(result.narrow).not.toContain("bun run dev --watch");
+  });
+
+  test("stale PR facts without checks say so in the compact row", async () => {
+    const frame = await run({ repos: [repo()] }, (app) =>
+      Effect.gen(function* () {
+        yield* send(
+          app,
+          AppMessage.ChangedPrState({
+            state: prState(
+              "feature",
+              prFacts({
+                checks: null,
+                checksComplete: false,
+                lastError: "offline",
+              }),
+            ),
+          }),
+        );
+        yield* presses(app, "down", "down", "right");
+        return app.captureFrame();
+      }),
+    );
+    const prLine = frame.split("\n").find((line) => line.includes("#42"));
+    expect(prLine).toContain("stale");
+    expect(prLine).not.toContain("checks ✓");
+  });
+
+  test("a long project name truncates within a narrow terminal", async () => {
+    const long = { ...repo(), project: "a-very-long-project-name-indeed" };
+    const frame = await run({ repos: [long], width: 20 }, (app) =>
+      Effect.succeed(app.captureFrame()),
+    );
+    expect(frame).not.toContain("a-very-long-project-name-indeed");
+    expect(frame).toContain(" a-very-long-projec…");
+  });
+
+  test("a form modal over a tall tree keeps the header and its own border", async () => {
+    const frame = await run({ repos: [features(40)] }, (app) =>
+      Effect.gen(function* () {
+        yield* app.pressKey("o");
+        return lines(app);
+      }),
+    );
+    expect(frame.length).toBeLessThanOrEqual(14);
+    expect(frame[0]?.startsWith("wct")).toBe(true);
+    expect(frame[0]).toContain("[+Add]");
+    const top = frame.findIndex((line) => line.includes("Select mode"));
+    expect(top).toBeGreaterThan(0);
+    expect(frame[top]).toContain("╭");
+    expect(frame.findIndex((line) => line.includes("╰"))).toBeGreaterThan(top);
+  });
+});
+
+describe("status bar and chrome", () => {
+  test("Navigate and Expanded show no hint lines; the tree fills the viewport", async () => {
+    const result = await run({ repos: [features(30)] }, (app) =>
+      Effect.gen(function* () {
+        // The test layer reports no tmux client, so its line takes the footer.
+        const navigate = lines(app);
+        const navigateLast = lastViewportLine(app);
+        yield* presses(app, "down", "down", "right");
+        return { navigate, navigateLast, expanded: lines(app) };
+      }),
+    );
+    for (const frame of [result.navigate, result.expanded]) {
+      expect(frame.join("\n")).not.toContain("↑↓:navigate");
+      expect(frame.join("\n")).not.toContain("q:quit");
+      expect(frame).toHaveLength(14);
+      expect(frame[13]).toContain(NO_CLIENT);
+    }
+    expect(result.navigateLast).toBe(12);
+    expect(result.navigate[12]).toContain("feature/8");
+  });
+
+  test("search shows the query and hints in three rows below the tree", async () => {
+    const result = await run({ repos: [features(30)] }, (app) =>
+      Effect.gen(function* () {
+        yield* app.pressKey("/");
+        yield* app.typeText("feat");
+        yield* app.settle;
+        return {
+          frame: lines(app),
+          last: lastViewportLine(app),
+          query: model(app).searchQuery,
+        };
+      }),
+    );
+    const { frame, last, query } = result;
+    expect(query).toBe("feat");
+    expect(frame).toHaveLength(14);
+    expect(frame[13]).toContain("esc:cancel  enter:done");
+    expect(frame[12]?.trim()).toBe("/feat");
+    expect(frame[11]?.trim()).toMatch(/^─+$/);
+    expect(frame[10]).toContain(NO_CLIENT);
+    expect(last).toBe(9);
+    expect(frame[9]).toContain("feature/");
+    expect(frame.join("\n")).not.toContain("○ main");
+  });
+
+  test("a PR error renders on one truncated row and the tree budget accounts for it", async () => {
+    const result = await run({ repos: [features(30)], width: 40 }, (app) =>
+      Effect.gen(function* () {
+        const error = (message: string) =>
+          send(
+            app,
+            AppMessage.ChangedPrState({
+              state: { ...emptyPrState(), errors: new Map([[REPO, message]]) },
+            }),
+          );
+        yield* error(
+          "gh: HTTP 502 from api.github.com while fetching pull requests for a-very-long-project-name",
+        );
+        const long = { frame: lines(app), last: lastViewportLine(app) };
+        yield* error("gh: HTTP 502\nadvice: try again later");
+        yield* app.resize(80, 14);
+        yield* app.settle;
+        return { long, multi: lines(app) };
+      }),
+    );
+    const { frame, last } = result.long;
+    expect(frame).toHaveLength(14);
+    expect(frame[13]).toContain("⚠ gh: HTTP 502");
+    expect(frame[12]).toContain(NO_CLIENT);
+    expect(last).toBe(11);
+    expect(frame[11]).toContain("feature/");
+    expect(result.multi[13]).toContain(
+      "⚠ gh: HTTP 502 advice: try again later",
+    );
+  });
+
+  test("a tmux error wider than a narrow terminal stays on one row", async () => {
+    const frame = await run({ repos: [features(20)], width: 45 }, (app) =>
+      Effect.succeed(lines(app)),
+    );
+    expect(frame).toHaveLength(14);
+    expect(frame[13]).toContain(NO_CLIENT);
+    // Rows: repo, main, feature/0 … feature/8 fill the 11-row viewport.
+    expect(frame[12]).toContain("feature/8");
+  });
+});
+
+describe("inline confirmations on screen", () => {
+  test("the dialog occupies exactly its counted rows and is not repeated in the footer", async () => {
+    const result = await run(
+      { repos: [features(5)], width: 24, height: 24 },
+      (app) =>
+        Effect.gen(function* () {
+          yield* presses(app, "down", "down", "down", "c");
+          const current = model(app);
+          return {
+            frame: lines(app),
+            rows: confirmModalRowCount(
+              current.mode as ConfirmMode,
+              derive(current).confirmationWidth,
+            ),
+          };
+        }),
+    );
+    const { frame, rows } = result;
+    expect(rows).toBeGreaterThan(5);
+    const branch = frame.findIndex((line) => line.includes("feature/1"));
+    expect(frame[branch + 1]).toContain("Close Worktree");
+    expect(frame[branch + rows + 1]).toContain("feature/2");
+    expect(frame.join("\n").match(/Close worktree/g)).toHaveLength(1);
+  });
+
+  test("project removal explains that worktrees are kept", async () => {
+    const frame = await run({ repos: [repo()], width: 70 }, (app) =>
+      Effect.gen(function* () {
+        yield* app.pressKey("DELETE");
+        return app.captureFrame();
+      }),
+    );
+    expect(frame).toContain("Remove Project");
+    expect(frame).toContain("Its sessions will be stopped");
+    expect(frame).toContain("worktrees will be kept");
+    expect(frame).toContain("enter:remove");
+    expect(frame).toContain("esc:cancel");
+  });
+
+  test("clicking the dialog's actions cancels or confirms", async () => {
+    const result = await run(
+      { repos: [repo()], width: 60, height: 20 },
+      (app) =>
+        Effect.gen(function* () {
+          const clickText = (text: string) => {
+            const frame = lines(app);
+            const y = frame.findIndex((line) => line.includes(text));
+            return app.click((frame[y]?.indexOf(text) ?? 0) + 1, y);
+          };
+          yield* presses(app, "down", "down", "c");
+          yield* clickText("esc:cancel");
+          const cancelled = model(app);
+          yield* presses(app, "c");
+          yield* clickText("enter:confirm");
+          return { cancelled, confirmed: model(app) };
+        }),
+    );
+    expect(result.cancelled.mode.type).toBe("Navigate");
+    expect(result.cancelled.actionError).toBeNull();
+    // The submitted close ran; the test services cannot resolve its target.
+    expect(result.confirmed.mode.type).toBe("Navigate");
+    expect(result.confirmed.actionError?.message).toContain("Main Repository");
+  });
+});
+
+describe("PR menu on screen", () => {
+  test("p on a PR row opens the menu and clicking an option runs it", async () => {
+    const refreshes: unknown[][] = [];
+    const result = await run(
+      { repos: [repo(["main", "feature"])], height: 20, refreshes },
+      (app) =>
+        Effect.gen(function* () {
+          yield* send(
+            app,
+            AppMessage.ChangedPrState({
+              state: prState("feature", prFacts({ number: 7 })),
+            }),
+          );
+          yield* presses(app, "down", "down", "right", "down", "p");
+          const menu = lines(app);
+          const y = menu.findIndex((line) => line.includes("Refresh"));
+          yield* app.click(6, y);
+          return { menu, after: lines(app), mode: model(app).mode.type };
+        }),
+    );
+    const menu = result.menu.join("\n");
+    expect(menu).toContain("Open in GitHub");
+    expect(menu).toContain("esc:close");
+    expect(refreshes).toEqual([["manual", REPO]]);
+    expect(result.mode).toBe("Expanded");
+    expect(result.after.join("\n")).not.toContain("Open in GitHub");
+  });
+});

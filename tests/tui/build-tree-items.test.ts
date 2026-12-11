@@ -65,7 +65,6 @@ describe("buildTreeItems", () => {
         ],
       ]),
       panes,
-      jumpToPane: () => undefined,
     });
     const details = items.filter((item) => item.type === "detail");
     expect(details.map((item) => item.repoIndex)).toEqual([1, 1, 1]);
@@ -192,7 +191,6 @@ describe("buildTreeItems", () => {
       ]),
       prData,
       panes: new Map(),
-      jumpToPane: () => undefined,
     });
 
     expect(
@@ -250,7 +248,6 @@ describe("buildTreeItems", () => {
       expandedWorkspaceKeys: new Set([workspaceIdentityKey(repoPath, branch)]),
       prData: new Map(),
       panes: new Map([[sessionName, panes]]),
-      jumpToPane: () => undefined,
     });
 
     const paneItem = items.find(
@@ -315,7 +312,6 @@ describe("buildTreeItems", () => {
       expandedWorkspaceKeys: new Set([workspaceIdentityKey(repoPath, branch)]),
       prData: new Map(),
       panes: new Map([[sessionName, sessionPanes]]),
-      jumpToPane: () => undefined,
     });
 
     const selectedIndex = items.findIndex(

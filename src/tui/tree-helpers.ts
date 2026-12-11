@@ -8,7 +8,6 @@ import type { WorkspacePrEntry } from "../services/pr-cache-service";
 import { type PrFacts, prIdentity } from "../services/pr-model";
 import { worktreeSessionName } from "../services/session-identity";
 import { formatSync } from "../services/worktree-service";
-import type { RepoInfo, WorktreeInfo } from "./hooks/useRegistry";
 import {
   isLifecycleActive,
   type LifecycleEntry,
@@ -20,7 +19,14 @@ import {
 } from "./lifecycle";
 import { wrapPrTitle } from "./pr-layout";
 import { candidatePrLabel, derivePrPresentation } from "./pr-status";
-import { Mode, type PaneInfo, type TreeItem } from "./types";
+import {
+  type DetailActivation,
+  Mode,
+  type PaneInfo,
+  type RepoInfo,
+  type TreeItem,
+  type WorktreeInfo,
+} from "./types";
 import { terminalSingleLine } from "./utils/truncate";
 
 const NO_LIFECYCLE: LifecycleState = new Map();
@@ -77,16 +83,6 @@ export function detachedPathsWithSharedNames(
     }
   }
   return paths;
-}
-
-export function openPrInBrowser(
-  repoPath: string,
-  number: number,
-  url?: string,
-): void {
-  Bun.spawn(["gh", "pr", "view", "--web", url || String(number)], {
-    cwd: repoPath,
-  });
 }
 
 export function prExpansionKey(
@@ -150,15 +146,14 @@ export function isWorktreeLifecycleActive(
 }
 
 interface BuildTreeOptions {
-  agents?: Map<string, AgentObservation>;
+  agents?: ReadonlyMap<string, AgentObservation>;
   repos: RepoInfo[];
   expandedWorkspaceKeys?: Set<WorkspaceIdentityKey>;
   lifecycle?: LifecycleState;
   prData: Map<WorkspaceIdentityKey, PrFacts>;
-  associations?: Map<WorkspaceIdentityKey, WorkspacePrEntry>;
+  associations?: ReadonlyMap<WorkspaceIdentityKey, WorkspacePrEntry>;
   expandedPrKeys?: Set<string>;
-  panes: Map<string, PaneInfo[]>;
-  jumpToPane: (paneId: string) => void;
+  panes: ReadonlyMap<string, PaneInfo[]>;
 }
 
 interface BuildTreeRowsOptions {
@@ -264,7 +259,7 @@ export function scrollRangeToKeepVisible(
 interface ResolveSelectedPaneOptions {
   repos: RepoInfo[];
   items: TreeItem[];
-  panes: Map<string, PaneInfo[]>;
+  panes: ReadonlyMap<string, PaneInfo[]>;
   selectedIndex: number;
 }
 
@@ -410,7 +405,6 @@ export function buildTreeItems({
   expandedPrKeys,
   panes,
   agents,
-  jumpToPane,
 }: BuildTreeOptions): TreeItem[] {
   const items: TreeItem[] = [];
   for (let ri = 0; ri < repos.length; ri++) {
@@ -449,7 +443,12 @@ export function buildTreeItems({
         const prKey = prExpansionKey(workspaceKey, pr);
         const presentation = derivePrPresentation(pr);
         const expanded = expandedPrKeys?.has(prKey) ?? false;
-        const openUrl = () => openPrInBrowser(repo.repoPath, pr.number, pr.url);
+        const openUrl: DetailActivation = {
+          type: "open-pr",
+          repoPath: repo.repoPath,
+          number: pr.number,
+          ...(pr.url ? { url: pr.url } : {}),
+        };
         items.push({
           type: "detail",
           repoIndex: ri,
@@ -462,7 +461,7 @@ export function buildTreeItems({
             pr,
             expanded,
           },
-          action: openUrl,
+          activation: openUrl,
         });
         if (expanded) {
           for (const detail of presentation.details) {
@@ -476,7 +475,7 @@ export function buildTreeItems({
                 detail.key === "title"
                   ? { prKey }
                   : { prKey, factKey: detail.key },
-              action: openUrl,
+              activation: openUrl,
             } as TreeItem);
           }
           if (association?.newerOpenPr)
@@ -487,7 +486,7 @@ export function buildTreeItems({
               detailKind: "pr-fact",
               label: `Newer open PR: #${association.newerOpenPr}`,
               meta: { prKey, factKey: "newer" },
-              action: openUrl,
+              activation: openUrl,
             });
         }
       } else if (association?.candidates.length) {
@@ -510,14 +509,16 @@ export function buildTreeItems({
               detailKind: "candidate",
               label: candidatePrLabel(candidate),
               meta: { groupKey, pr: candidate },
-              action: candidate.url
-                ? () =>
-                    openPrInBrowser(
-                      repo.repoPath,
-                      candidate.number,
-                      candidate.url,
-                    )
-                : undefined,
+              ...(candidate.url
+                ? {
+                    activation: {
+                      type: "open-pr",
+                      repoPath: repo.repoPath,
+                      number: candidate.number,
+                      url: candidate.url,
+                    } satisfies DetailActivation,
+                  }
+                : {}),
             });
           }
       }
@@ -547,7 +548,7 @@ export function buildTreeItems({
               command: pane.command,
               agent: agents?.get(pane.paneId),
             },
-            action: () => jumpToPane(pane.paneId),
+            activation: { type: "jump-pane", paneId: pane.paneId },
           });
         }
       }

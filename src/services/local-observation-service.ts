@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
-import { Context, Effect, FileSystem, Semaphore } from "effect";
+import { Context, Effect, FileSystem, Schema, Semaphore } from "effect";
 import { loadConfig } from "../config/loader";
 import type { ResolvedConfig } from "../config/schema";
 import { commandError, type WctError } from "../errors";
-import type { RegistrationId } from "./identities";
+import { type RegistrationId, RegistrationIdSchema } from "./identities";
 import { ObservationProcessBudget } from "./process";
 import { RegistryService } from "./registry-service";
 import { canonicalSessionPath } from "./session-identity";
@@ -12,24 +12,28 @@ import { WorktreeService } from "./worktree-service";
 
 export const LOCAL_OBSERVATION_LIMIT = 4;
 
-export interface WorktreeInfo {
-  branch: string;
-  path: string;
-  isMainWorktree: boolean;
-  changedFiles: number;
-  sync: { ahead: number; behind: number } | null;
-}
+export const WorktreeInfo = Schema.Struct({
+  branch: Schema.String,
+  path: Schema.String,
+  isMainWorktree: Schema.Boolean,
+  changedFiles: Schema.Finite,
+  sync: Schema.NullOr(
+    Schema.Struct({ ahead: Schema.Finite, behind: Schema.Finite }),
+  ),
+});
+export type WorktreeInfo = typeof WorktreeInfo.Type;
 
-export interface RepoInfo {
-  id: RegistrationId;
-  repoPath: string;
+export const RepoInfo = Schema.Struct({
+  id: RegistrationIdSchema,
+  repoPath: Schema.String,
   /** Project Display Name from the registry, not the configured project_name. */
-  project: string;
-  worktrees: WorktreeInfo[];
-  profileNames: string[];
-  baseBranch?: string;
-  error?: string;
-}
+  project: Schema.String,
+  worktrees: Schema.mutable(Schema.Array(WorktreeInfo)),
+  profileNames: Schema.mutable(Schema.Array(Schema.String)),
+  baseBranch: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.String),
+});
+export type RepoInfo = typeof RepoInfo.Type;
 
 export interface RegistryRepoItem {
   id: RegistrationId;

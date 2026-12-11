@@ -1,18 +1,18 @@
 import type { EventEmitter } from "node:events";
-import { Effect } from "effect";
+import { Effect, Layer, Stream } from "effect";
 import { runBunPromise } from "../../src/effect/runtime";
-import type { WctError } from "../../src/errors";
 import {
   type WorkspaceCloseResult,
-  type WorkspaceDownResult,
-  type WorkspaceOpenResult,
+  type WorkspaceReporterEvent,
   WorkspaceService,
 } from "../../src/services/workspace-service";
+import { runLifecycle } from "../../src/tui/app/operations";
 import {
-  createLifecycleClaims,
-  type LifecycleState,
-  runLifecycleOperation,
-} from "../../src/tui/lifecycle";
+  TuiObservation,
+  WaitCancellations,
+  WaitCancellationsLayer,
+} from "../../src/tui/app/services";
+import { lifecycleIdentityKey } from "../../src/tui/lifecycle";
 import { withTestServices } from "../helpers/services";
 
 const args = JSON.parse(process.argv[2] ?? "{}") as {
@@ -23,79 +23,87 @@ const args = JSON.parse(process.argv[2] ?? "{}") as {
   gap?: string;
   previous?: WorkspaceCloseResult;
 };
-const claims = createLifecycleClaims();
-const target = { repoPath: args.repo, branch: args.branch };
-let state: LifecycleState = new Map();
-const events: EventEmitter = process;
-events.on("message", (message: unknown) => {
-  if (message === "cancel") claims.cancelWait?.(target);
-});
-await runLifecycleOperation({
-  claims,
-  entry: {
-    operation:
-      args.operation === "open"
-        ? "open"
-        : args.operation === "close" || args.operation === "retry"
-          ? "close"
-          : "down",
-    ...target,
-    project: "fixture",
-    phase: { _tag: "Preparing" },
-  },
-  setLifecycle: (update) => {
-    state = typeof update === "function" ? update(state) : update;
-    const entry = state.values().next().value;
-    process.send?.({ _tag: "Phase", phase: entry?.phase._tag ?? "Idle" });
-  },
-  showActionError: (message) => process.send?.({ _tag: "Error", message }),
-  refreshAll: async () => [],
-  resultWarnings: (data) => {
-    process.send?.({ _tag: "Result", data });
-    return [];
-  },
-  run: (reporter) => {
+const key = lifecycleIdentityKey({ repoPath: args.repo, branch: args.branch });
+const operation =
+  args.operation === "open"
+    ? "open"
+    : args.operation === "close" || args.operation === "retry"
+      ? "close"
+      : "down";
+
+// Validation scans are not under test; report an empty registry.
+const observation = Layer.succeed(
+  TuiObservation,
+  TuiObservation.of({
+    nextSeq: Effect.succeed(0),
+    repositories: Effect.succeed({ seq: 0, repos: [] }),
+    sessions: Effect.succeed({
+      seq: 0,
+      sessions: [],
+      panes: new Map(),
+      failed: false,
+    }),
+    clients: Effect.succeed({ seq: 0, discovery: { type: "none" } }),
+  }),
+);
+
+const gapAfterSetup = (event: WorkspaceReporterEvent) =>
+  event._tag === "SetupCommandCompleted" && args.gap
+    ? Effect.promise(async () => {
+        process.send?.({ _tag: "Gap" });
+        while (!(await Bun.file(args.gap ?? "").exists())) await Bun.sleep(10);
+      })
+    : Effect.void;
+
+const lifecycle = runLifecycle(key, operation, (reporter) =>
+  Effect.gen(function* () {
+    const service = yield* WorkspaceService;
     const wrapped = {
       ...reporter,
-      event: (
-        event: import("../../src/services/workspace-service").WorkspaceReporterEvent,
-      ) =>
-        reporter.event(event).pipe(
-          Effect.andThen(
-            event._tag === "SetupCommandCompleted" && args.gap
-              ? Effect.promise(async () => {
-                  process.send?.({ _tag: "Gap" });
-                  while (!(await Bun.file(args.gap ?? "").exists()))
-                    await Bun.sleep(10);
-                })
-              : Effect.void,
-          ),
-        ),
+      event: (event: WorkspaceReporterEvent) =>
+        reporter.event(event).pipe(Effect.andThen(gapAfterSetup(event))),
     };
-    return runBunPromise(
-      withTestServices(
-        WorkspaceService.use(
-          (
-            service,
-          ): Effect.Effect<
-            WorkspaceCloseResult | WorkspaceDownResult | WorkspaceOpenResult,
-            WctError
-          > =>
-            args.operation === "open"
-              ? service.open({
-                  branch: args.branch,
-                  cwd: args.repo,
-                  reporter: wrapped,
-                })
-              : args.operation === "retry" && args.previous
-                ? service.retryCloseRemoval(args.previous, { reporter })
-                : args.operation === "close"
-                  ? service.close({ path: args.path, cwd: args.repo, reporter })
-                  : service.down({ path: args.path, reporter }),
-        ),
-      ),
-    );
-  },
-});
-process.send?.({ _tag: "Finished", active: state.size });
+    const data =
+      args.operation === "open"
+        ? yield* service.open({
+            branch: args.branch,
+            cwd: args.repo,
+            reporter: wrapped,
+          })
+        : args.operation === "retry" && args.previous
+          ? yield* service.retryCloseRemoval(args.previous, { reporter })
+          : args.operation === "close"
+            ? yield* service.close({
+                path: args.path,
+                cwd: args.repo,
+                reporter,
+              })
+            : yield* service.down({ path: args.path, reporter });
+    process.send?.({ _tag: "Result", data });
+    return { warnings: [], followUp: null };
+  }),
+);
+
+const program = Effect.gen(function* () {
+  const waits = yield* WaitCancellations;
+  const runFork = Effect.runForkWith(yield* Effect.context());
+  const events: EventEmitter = process;
+  events.on("message", (message: unknown) => {
+    if (message === "cancel") runFork(waits.cancel(key));
+  });
+  yield* Stream.runForEach(lifecycle, (message) =>
+    Effect.sync(() => {
+      if (message._tag === "ChangedLifecyclePhase")
+        process.send?.({ _tag: "Phase", phase: message.phase._tag });
+      if (message._tag === "FinishedLifecycle") {
+        for (const error of message.messages)
+          process.send?.({ _tag: "Error", message: error });
+        process.send?.({ _tag: "Phase", phase: "Idle" });
+      }
+    }),
+  );
+}).pipe(Effect.provide(Layer.merge(observation, WaitCancellationsLayer)));
+
+await runBunPromise(withTestServices(program));
+process.send?.({ _tag: "Finished", active: 0 });
 process.disconnect?.();

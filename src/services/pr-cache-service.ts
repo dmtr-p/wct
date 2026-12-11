@@ -1,12 +1,12 @@
 import type { Database } from "bun:sqlite";
-import { Context, Effect } from "effect";
+import { Context, Effect, Schema } from "effect";
 import { commandError, type WctError } from "../errors";
 import { withDb, withDbEffect } from "./db";
 import type { PrIdentity, RegistrationId } from "./identities";
 import {
   hydratePrFacts,
   type OpenPrChoice,
-  type PrFacts,
+  PrFacts,
   prIdentity,
 } from "./pr-model";
 
@@ -25,14 +25,15 @@ export interface PrDiscoverySnapshot {
   discoveredThrough: number;
 }
 
-export interface WorkspacePrEntry {
-  pr: PrFacts | null;
-  candidates: PrFacts[];
-  newerOpenPr: number | null;
-  explicit?: boolean;
-  fetchedAt: number;
-  lastError: string | null;
-}
+export const WorkspacePrEntry = Schema.Struct({
+  pr: Schema.NullOr(PrFacts),
+  candidates: Schema.mutable(Schema.Array(PrFacts)),
+  newerOpenPr: Schema.NullOr(Schema.Finite),
+  explicit: Schema.optional(Schema.Boolean),
+  fetchedAt: Schema.Finite,
+  lastError: Schema.NullOr(Schema.String),
+});
+export type WorkspacePrEntry = typeof WorkspacePrEntry.Type;
 
 export interface ExplicitPrAssociation {
   baseRepository: string;
@@ -197,9 +198,12 @@ function* readDiscovery(
     const explicitPrs: PrFacts[] = [];
     let count = 0;
     for (const row of rows) {
-      const pr = hydratePrFacts(JSON.parse(row.payload));
-      if (!pr) return null;
-      pr.baseRepository = pr.baseRepository.toLowerCase();
+      const hydrated = hydratePrFacts(JSON.parse(row.payload));
+      if (!hydrated) return null;
+      const pr = {
+        ...hydrated,
+        baseRepository: hydrated.baseRepository.toLowerCase(),
+      };
       if (pr.baseRepository === baseRepository) prs.push(pr);
       else explicitPrs.push(pr);
       if (++count % 128 === 0) yield;

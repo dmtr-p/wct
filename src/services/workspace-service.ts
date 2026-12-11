@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { BunServices } from "@effect/platform-bun";
-import { Config, Context, Effect, FileSystem } from "effect";
+import { Config, Context, Effect, FileSystem, Schema } from "effect";
 import {
   loadConfig,
   loadWorkspaceConfig,
@@ -16,7 +16,7 @@ import {
 } from "../effect/service-context";
 import { commandError, toWctError, type WctError } from "../errors";
 import type { WctEnv } from "../types/env";
-import { type CommandResult, runShellCommands } from "./command-runner";
+import { CommandResult, runShellCommands } from "./command-runner";
 import { copyEntries, copyFiles, type CopyResult } from "./copy";
 import {
   GitHubService,
@@ -50,35 +50,56 @@ import {
   assertWorkspaceTarget,
   inspectWorkspaceTarget,
   type WorkspaceConfirmation,
-  type WorkspaceTargetEvidence,
+  WorkspaceTargetEvidence,
 } from "./workspace-target";
 import { resolveWorktreeInclude } from "./worktree-include";
 import {
   type CreateWorktreeResult,
-  type RemoveWorktreeResult,
+  RemoveWorktreeResult,
   WorktreeService,
   type WorktreeService as WorktreeServiceApi,
 } from "./worktree-service";
 
-export interface WorkspaceError {
-  code: string;
-  message: string;
-}
+export const WorkspaceError = Schema.Struct({
+  code: Schema.String,
+  message: Schema.String,
+});
+export type WorkspaceError = typeof WorkspaceError.Type;
 
-export type WorkspaceOperation = "open" | "up" | "down" | "close";
+export const WorkspaceOperation = Schema.Literals([
+  "open",
+  "up",
+  "down",
+  "close",
+]);
+export type WorkspaceOperation = typeof WorkspaceOperation.Type;
 
+export const WorkspaceAttempt = <S extends Schema.Top>(value: S) =>
+  Schema.Union([
+    Schema.Struct({ attempted: Schema.Literal(false), reason: Schema.String }),
+    Schema.Struct({
+      attempted: Schema.Literal(true),
+      ok: Schema.Literal(true),
+      value,
+    }),
+    Schema.Struct({
+      attempted: Schema.Literal(true),
+      ok: Schema.Literal(false),
+      error: WorkspaceError,
+    }),
+  ]);
 export type WorkspaceAttempt<T> =
   | { attempted: false; reason: string }
   | { attempted: true; ok: true; value: T }
   | { attempted: true; ok: false; error: WorkspaceError };
 
-export type WorkspaceDownWarning = {
-  _tag: "DownFailed";
-  operation: "down" | "close";
-  name: string;
-  optional: true;
-  error: WorkspaceError;
-};
+export const WorkspaceDownWarning = Schema.TaggedStruct("DownFailed", {
+  operation: Schema.Literals(["down", "close"]),
+  name: Schema.String,
+  optional: Schema.Literal(true),
+  error: WorkspaceError,
+});
+export type WorkspaceDownWarning = typeof WorkspaceDownWarning.Type;
 
 export type WorkspaceWarning =
   | WorkspaceDownWarning
@@ -95,16 +116,21 @@ export type WorkspaceWarning =
       error: WorkspaceError;
     };
 
-export type WorkspacePhase =
-  | { _tag: "Preparing" }
-  | { _tag: "Waiting"; mainRepoPath: string; branch: string }
-  | { _tag: "CreatingWorktree" }
-  | { _tag: "CopyingFiles" }
-  | { _tag: "RunningSetup"; name: string }
-  | { _tag: "RunningDown"; name: string }
-  | { _tag: "StartingTmuxSession" }
-  | { _tag: "StoppingTmuxSession" }
-  | { _tag: "RemovingWorktree" };
+export const WorkspacePhase = Schema.Union([
+  Schema.TaggedStruct("Preparing", {}),
+  Schema.TaggedStruct("Waiting", {
+    mainRepoPath: Schema.String,
+    branch: Schema.String,
+  }),
+  Schema.TaggedStruct("CreatingWorktree", {}),
+  Schema.TaggedStruct("CopyingFiles", {}),
+  Schema.TaggedStruct("RunningSetup", { name: Schema.String }),
+  Schema.TaggedStruct("RunningDown", { name: Schema.String }),
+  Schema.TaggedStruct("StartingTmuxSession", {}),
+  Schema.TaggedStruct("StoppingTmuxSession", {}),
+  Schema.TaggedStruct("RemovingWorktree", {}),
+]);
+export type WorkspacePhase = typeof WorkspacePhase.Type;
 
 export type WorkspaceReporterEvent =
   | {
@@ -267,20 +293,21 @@ export interface WorkspaceDownResult {
   warnings: WorkspaceDownWarning[];
 }
 
-export interface WorkspaceCloseResult {
-  removalTarget?: WorkspaceTargetEvidence;
-  operation: "close";
-  worktreePath: string;
-  sessionName: string;
-  existed: boolean;
-  status: "removed" | "blocked_by_changes";
-  attempts: {
-    kill: WorkspaceAttempt<null>;
-    down: WorkspaceAttempt<CommandResult[]>;
-    remove: WorkspaceAttempt<RemoveWorktreeResult>;
-  };
-  warnings: WorkspaceDownWarning[];
-}
+export const WorkspaceCloseResult = Schema.Struct({
+  removalTarget: Schema.optional(WorkspaceTargetEvidence),
+  operation: Schema.Literal("close"),
+  worktreePath: Schema.String,
+  sessionName: Schema.String,
+  existed: Schema.Boolean,
+  status: Schema.Literals(["removed", "blocked_by_changes"]),
+  attempts: Schema.Struct({
+    kill: WorkspaceAttempt(Schema.Null),
+    down: WorkspaceAttempt(Schema.mutable(Schema.Array(CommandResult))),
+    remove: WorkspaceAttempt(RemoveWorktreeResult),
+  }),
+  warnings: Schema.mutable(Schema.Array(WorkspaceDownWarning)),
+});
+export type WorkspaceCloseResult = typeof WorkspaceCloseResult.Type;
 
 export interface WorkspaceService {
   open: (
@@ -608,9 +635,15 @@ function resolveWorkspaceProfile(
   });
 }
 
+/** A PR that `coordinatedOpen` validated and resolved before taking custody. */
+interface OpenPr {
+  number: number;
+  branch: string;
+}
+
 function resolveOpenIntent(
   options: WorkspaceOpenOptions,
-  expectedBranch?: string,
+  pr?: OpenPr,
 ): Effect.Effect<
   Required<Pick<WorkspaceOpenOptions, "branch" | "existing">> &
     Omit<WorkspaceOpenOptions, "branch" | "existing" | "pr" | "reporter"> & {
@@ -620,53 +653,15 @@ function resolveOpenIntent(
   GitHubServiceApi | WorktreeServiceApi | BunServices.BunServices
 > {
   return Effect.gen(function* () {
-    const { branch, existing = false, base, cwd, pr, profile } = options;
-
-    if (pr && branch) {
-      return yield* commandError(
-        "invalid_options",
-        "Cannot use --pr together with a branch argument",
-      );
-    }
-
-    if (pr && base) {
-      return yield* commandError(
-        "invalid_options",
-        "Cannot use --pr together with --base",
-      );
-    }
-
-    if (pr && existing) {
-      return yield* commandError(
-        "invalid_options",
-        "Cannot use --pr together with --existing",
-      );
-    }
+    const { branch, existing = false, base, cwd, profile } = options;
 
     if (pr) {
-      const prNumber = parsePrArg(pr);
-      if (prNumber === null) {
-        return yield* commandError(
-          "pr_error",
-          `Invalid --pr value: '${pr}'\n\nExpected a PR number or GitHub URL (e.g. 123 or https://github.com/user/repo/pull/123)`,
-        );
-      }
-
-      const ghInstalled = yield* GitHubService.use(
-        (service) => service.isGhInstalled,
-      );
-      if (!ghInstalled) {
-        return yield* commandError(
-          "gh_not_installed",
-          "GitHub CLI (gh) is not installed.\n\nInstall it from https://cli.github.com/ and run 'gh auth login'",
-        );
-      }
-
+      const prNumber = pr.number;
       const resolvedPr = yield* GitHubService.use((service) =>
         service.resolvePr(prNumber, cwd),
       );
       const resolvedBranch = resolvedPr.branch;
-      if (expectedBranch !== undefined && resolvedBranch !== expectedBranch)
+      if (resolvedBranch !== pr.branch)
         return yield* commandError(
           "pr_error",
           "PR branch changed while waiting; retry Open",
@@ -717,7 +712,7 @@ function resolveOpenIntent(
 
 function openImpl(
   options: WorkspaceOpenOptions,
-  expectedBranch?: string,
+  pr?: OpenPr,
 ): Effect.Effect<
   WorkspaceOpenResult,
   WctError,
@@ -731,7 +726,7 @@ function openImpl(
   return Effect.gen(function* () {
     const reporter = options.reporter;
     yield* emitPhase(reporter, "open", { _tag: "Preparing" });
-    const resolvedOptions = yield* resolveOpenIntent(options, expectedBranch);
+    const resolvedOptions = yield* resolveOpenIntent(options, pr);
     const { branch, existing, cwd, profile } = resolvedOptions;
     const explicitBase = resolvedOptions.base;
 
@@ -1703,12 +1698,13 @@ function coordinatedOpen(options: WorkspaceOpenOptions) {
         );
       // PR lookup is read-only. Fetching and adding a fork remote happen under custody.
       let branch = options.branch;
+      let pr: OpenPr | undefined;
       if (options.pr) {
         const number = parsePrArg(options.pr);
         if (number === null)
           return yield* commandError(
             "pr_error",
-            `Invalid --pr value: '${options.pr}'`,
+            `Invalid --pr value: '${options.pr}'\n\nExpected a PR number or GitHub URL (e.g. 123 or https://github.com/user/repo/pull/123)`,
           );
         const installed = yield* GitHubService.use(
           (service) => service.isGhInstalled,
@@ -1721,6 +1717,7 @@ function coordinatedOpen(options: WorkspaceOpenOptions) {
         branch = (yield* GitHubService.use((service) =>
           service.resolvePr(number, options.cwd),
         )).branch;
+        pr = { number, branch };
       }
       if (!branch)
         return yield* commandError("missing_branch_arg", "Missing branch name");
@@ -1750,7 +1747,7 @@ function coordinatedOpen(options: WorkspaceOpenOptions) {
           "worktree_error",
           "Main Repository changed while waiting; retry Open",
         );
-      return yield* openImpl(options, branch).pipe(
+      return yield* openImpl(options, pr).pipe(
         Effect.provideService(CurrentWorkspaceLease, lease),
       );
     }),

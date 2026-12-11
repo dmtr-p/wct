@@ -25,6 +25,7 @@ import {
 import type { TmuxService } from "../src/services/tmux";
 import { CurrentWorkspaceLease } from "../src/services/workspace-coordination";
 import {
+  executeWorkspaceShutdown,
   liveWorkspaceService,
   type WorkspaceOpenResult,
   type WorkspacePhase,
@@ -33,6 +34,11 @@ import {
   WorkspaceService,
   type WorkspaceUpResult,
 } from "../src/services/workspace-service";
+import {
+  captureWorkspaceConfirmation,
+  inspectWorkspaceTarget,
+  type WorkspaceConfirmation,
+} from "../src/services/workspace-target";
 import {
   liveWorktreeService,
   type WorktreeServiceImplementation as WorktreeService,
@@ -725,6 +731,54 @@ describe("WorkspaceService open", () => {
       "exists:existing-local",
       "create:existing-local:true:none",
     ]);
+  });
+
+  test("fails Open without creating a worktree when the PR branch changes while waiting", async () => {
+    const calls: string[] = [];
+    let resolves = 0;
+    const github: GitHubService = {
+      ...liveGitHubService,
+      isGhInstalled: Effect.succeed(true),
+      resolvePr: (prNumber) =>
+        Effect.sync(() => {
+          resolves += 1;
+          return {
+            branch: resolves === 1 ? "first-branch" : "renamed-branch",
+            prNumber,
+            isCrossRepository: true,
+            headOwner: "alice",
+            headRepo: "wct",
+          };
+        }),
+      findRemoteForRepo: () => Effect.die("must not look up remotes"),
+      addForkRemote: () => Effect.die("must not add remotes"),
+      fetchBranch: () => Effect.die("must not fetch"),
+    };
+    const worktree = makeWorktreeService({
+      createWorktree: (_path, branch) =>
+        Effect.sync(() => {
+          calls.push(`create:${branch}`);
+          return { _tag: "Created" as const, path: "created" };
+        }),
+    });
+
+    await expect(
+      runBunPromise(
+        withTestServices(
+          WorkspaceService.use((service) =>
+            service.open({ pr: "42", cwd: repoDir }),
+          ),
+          { github, worktree },
+        ),
+      ),
+    ).rejects.toMatchObject({
+      code: "pr_error",
+      message: expect.stringContaining(
+        "PR branch changed while waiting; retry Open",
+      ),
+    });
+    expect(resolves).toBe(2);
+    expect(calls).toEqual([]);
   });
 
   test("handles same-repo PRs without adding fork remotes", async () => {
@@ -2389,5 +2443,177 @@ setup:
         baseline.attempts.tmux.attempted,
       );
     }
+  });
+});
+
+describe("WorkspaceService close against a real repository", () => {
+  let root: string;
+  let repo: string;
+  let worktreePath: string;
+
+  function git(args: string[], cwd = repo) {
+    const result = Bun.spawnSync(["git", ...args], {
+      cwd,
+      env: {
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(
+            ([key]) => !key.startsWith("GIT_"),
+          ),
+        ),
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_SYSTEM: "/dev/null",
+      },
+    });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    return result.stdout.toString();
+  }
+
+  beforeEach(async () => {
+    root = realpathSync(await mkdtemp(join(tmpdir(), "wct-real-close-")));
+    repo = join(root, "repo");
+    worktreePath = join(root, "checkout");
+    await mkdir(repo);
+    await mkdir(join(root, "home"));
+    vi.stubEnv("HOME", join(root, "home"));
+    git(["init", "-b", "main"]);
+    await Bun.write(join(repo, ".wct.yaml"), "version: 1\n");
+    git(["add", ".wct.yaml"]);
+    git([
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-m",
+      "initial",
+    ]);
+    git(["worktree", "add", "-b", "feature", worktreePath]);
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  async function captureConfirmation() {
+    return runBunPromise(
+      withTestServices(
+        Effect.gen(function* () {
+          const evidence = yield* inspectWorkspaceTarget(worktreePath, repo);
+          return captureWorkspaceConfirmation(
+            evidence.target,
+            evidence.session,
+          );
+        }),
+      ),
+    );
+  }
+
+  function closeWith(confirmation: WorkspaceConfirmation, force = false) {
+    return runBunPromise(
+      withTestServices(
+        WorkspaceService.use((service) =>
+          service.close({
+            path: worktreePath,
+            cwd: repo,
+            confirmation,
+            ...(force ? { force: true } : {}),
+          }),
+        ),
+      ),
+    );
+  }
+
+  test("closes the Workspace when the confirmed target is unchanged", async () => {
+    const confirmation = await captureConfirmation();
+
+    const result = await closeWith(confirmation);
+
+    expect(result.status).toBe("removed");
+    expect(await Bun.file(join(worktreePath, ".git")).exists()).toBe(false);
+  });
+
+  test("rejects a confirmation after the project configuration changes", async () => {
+    const confirmation = await captureConfirmation();
+    await Bun.write(
+      join(repo, ".wct.yaml"),
+      "version: 1\nproject_name: other\n",
+    );
+
+    await expect(closeWith(confirmation)).rejects.toMatchObject({
+      code: "worktree_error",
+      message: expect.stringContaining(
+        "Confirmed Workspace target, session or configuration changed; confirm the action again",
+      ),
+    });
+    expect(await Bun.file(join(worktreePath, ".git")).exists()).toBe(true);
+  });
+
+  test("rejects a confirmation after the checked-out branch changes", async () => {
+    const confirmation = await captureConfirmation();
+    git(["switch", "-c", "replacement"], worktreePath);
+
+    await expect(closeWith(confirmation)).rejects.toMatchObject({
+      code: "worktree_error",
+    });
+    expect(await Bun.file(join(worktreePath, ".git")).exists()).toBe(true);
+  });
+
+  // Only the detached shutdown runner retries with force; an inline close
+  // returns the block so its caller can prompt or retry.
+  test("an inline close returns a dirty worktree's block despite retryWithForce", async () => {
+    await Bun.write(join(worktreePath, "scratch.txt"), "uncommitted\n");
+
+    const result = await runBunPromise(
+      withTestServices(
+        WorkspaceService.use((service) =>
+          service.close({
+            path: worktreePath,
+            cwd: repo,
+            retryWithForce: true,
+          }),
+        ),
+      ),
+    );
+
+    expect(result.status).toBe("blocked_by_changes");
+    expect(await Bun.file(join(worktreePath, "scratch.txt")).exists()).toBe(
+      true,
+    );
+  });
+
+  test("the shutdown runner's retryWithForce removes a dirty worktree without a prompt", async () => {
+    await Bun.write(join(worktreePath, "scratch.txt"), "uncommitted\n");
+
+    const without = await runBunPromise(
+      withTestServices(
+        executeWorkspaceShutdown({
+          operation: "close",
+          worktreePath,
+          cwd: repo,
+        }),
+      ),
+    );
+    expect(without.operation === "close" && without.status).toBe(
+      "blocked_by_changes",
+    );
+
+    const result = await runBunPromise(
+      withTestServices(
+        executeWorkspaceShutdown({
+          operation: "close",
+          worktreePath,
+          cwd: repo,
+          retryWithForce: true,
+        }),
+      ),
+    );
+
+    expect(result.operation === "close" && result.status).toBe("removed");
+    expect(await Bun.file(join(worktreePath, "scratch.txt")).exists()).toBe(
+      false,
+    );
   });
 });

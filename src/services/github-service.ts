@@ -60,6 +60,12 @@ export interface GitHubService {
     repo: string,
     cwd?: string,
   ) => Effect.Effect<string | null, WctError>;
+  /** Opens a PR in the browser; a URL also covers PRs outside the checkout. */
+  openPrInBrowser: (
+    repoPath: string,
+    number: number,
+    url?: string,
+  ) => Effect.Effect<void, WctError>;
 }
 
 export const GitHubService =
@@ -337,6 +343,20 @@ export type GitHubServiceImplementation = ServiceImplementation<
 >;
 
 export const liveGitHubService: GitHubServiceImplementation = {
+  openPrInBrowser: (repoPath, number, url) =>
+    execProcess("gh", ["pr", "view", "--web", url || String(number)], {
+      cwd: repoPath,
+    }).pipe(
+      Effect.timeout("30 seconds"),
+      Effect.asVoid,
+      Effect.mapError((error) =>
+        commandError(
+          "pr_error",
+          `Failed to open PR #${number}: ${extractShellError(error)}`,
+          error,
+        ),
+      ),
+    ),
   isGhInstalled: runProcess("gh", ["--version"]).pipe(
     Effect.timeout("2 minutes"),
     Effect.mapError((error) =>

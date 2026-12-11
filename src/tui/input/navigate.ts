@@ -1,4 +1,3 @@
-import type { Key } from "ink";
 import type { WorkspaceIdentityKey } from "../../services/identities";
 import {
   isLifecycleActive,
@@ -10,6 +9,7 @@ import {
   type CommonNavigationContext,
   handleCommonNavigationInput,
 } from "./common-navigation";
+import type { Key } from "./key";
 
 export interface NavigateContext extends CommonNavigationContext {
   lifecycle: LifecycleState;

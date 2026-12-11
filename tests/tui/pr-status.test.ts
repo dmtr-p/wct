@@ -1,7 +1,6 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { RegistrationId } from "../../src/services/identities";
 import type { PrFacts } from "../../src/services/pr-model";
-import type { RepoInfo } from "../../src/tui/hooks/useRegistry";
 import { workspaceIdentityKey } from "../../src/tui/lifecycle";
 import {
   compactPrSegments,
@@ -13,12 +12,12 @@ import {
   buildTreeItems,
   buildTreeRows,
   firstRowForItem,
-  openPrInBrowser,
   prExpansionKey,
   resolveRecoveredSelectionIndex,
   treeItemId,
   treeItemParentId,
 } from "../../src/tui/tree-helpers";
+import type { RepoInfo } from "../../src/tui/types";
 
 function compactPrText(...args: Parameters<typeof compactPrSegments>): string {
   return compactPrSegments(...args)
@@ -362,21 +361,6 @@ function repo(): RepoInfo {
 }
 
 describe("PR tree rows", () => {
-  test("opens PR URLs through GitHub CLI on every platform", () => {
-    const spawn = vi.spyOn(Bun, "spawn").mockReturnValue({
-      exited: Promise.resolve(0),
-    } as unknown as ReturnType<typeof Bun.spawn>);
-    try {
-      openPrInBrowser("/repo", 150, "https://github.com/base/repo/pull/150");
-      expect(spawn).toHaveBeenCalledWith(
-        ["gh", "pr", "view", "--web", "https://github.com/base/repo/pull/150"],
-        { cwd: "/repo" },
-      );
-    } finally {
-      spawn.mockRestore();
-    }
-  });
-
   test("wrapped Unicode title remains one selectable item across visual rows", () => {
     const pr = facts({ title: "修正 session cleanup 🧪 ".repeat(6) });
     const identity = workspaceIdentityKey("/repo", "feature");
@@ -389,7 +373,6 @@ describe("PR tree rows", () => {
       prData: new Map([[identity, pr]]),
       expandedPrKeys: new Set([prKey]),
       panes: new Map(),
-      jumpToPane: () => {},
     });
     const titleIndex = items.findIndex(
       (item) => item.type === "detail" && item.detailKind === "pr-title",
@@ -429,7 +412,6 @@ describe("PR tree rows", () => {
             : new Set(),
           prData: new Map([[identity, pr]]),
           panes: new Map(),
-          jumpToPane: () => {},
         });
       const before = build(true);
       const selectedIndex = before.findIndex(
@@ -482,7 +464,6 @@ describe("PR tree rows", () => {
           ? new Set([`${identity}\0candidates`])
           : new Set(),
         panes: new Map(),
-        jumpToPane: () => {},
       });
     const before = build(true);
     const selectedIndex = before.findIndex(
@@ -531,7 +512,6 @@ describe("PR tree rows", () => {
       ]),
       expandedPrKeys: new Set([prExpansionKey(first, sharedPr)]),
       panes: new Map(),
-      jumpToPane: () => {},
     });
     expect(
       items.filter(
@@ -541,10 +521,16 @@ describe("PR tree rows", () => {
   });
 
   test("selection recovery does not infer detail type from a branch name", () => {
-    const namedRepo = repo();
-    const firstWorktree = namedRepo.worktrees[0];
+    const baseRepo = repo();
+    const firstWorktree = baseRepo.worktrees[0];
     if (!firstWorktree) throw new Error("Missing fixture worktree");
-    firstWorktree.branch = "feat/pr/login";
+    const namedRepo = {
+      ...baseRepo,
+      worktrees: [
+        { ...firstWorktree, branch: "feat/pr/login" },
+        ...baseRepo.worktrees.slice(1),
+      ],
+    };
     namedRepo.worktrees.push({
       branch: "other",
       path: "/repo-other",

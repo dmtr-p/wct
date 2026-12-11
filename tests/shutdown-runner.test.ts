@@ -20,6 +20,7 @@ import {
   test,
   vi,
 } from "vitest";
+import { compileTargetArgs, hostTarget } from "../scripts/compile-target";
 import { sessionIdentity } from "../src/services/session-identity";
 import type { ShutdownOutcome } from "../src/services/shutdown-runner";
 
@@ -68,6 +69,7 @@ describe("shutdown across terminal loss", () => {
         "--compile",
         "--outfile",
         compiled,
+        ...compileTargetArgs(hostTarget),
       ],
       { stdout: "pipe", stderr: "pipe" },
     );

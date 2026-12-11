@@ -1,6 +1,4 @@
-import type { Key } from "ink";
 import type { WorkspaceIdentityKey } from "../../services/identities";
-import type { TmuxSessionInfo } from "../hooks/useTmux";
 import { isLifecycleActive, worktreeLifecycleTarget } from "../lifecycle";
 import {
   findOwningWorktreeIndex,
@@ -8,8 +6,10 @@ import {
   resolveSelectedPane,
   worktreeExpansionKey,
 } from "../tree-helpers";
+import type { TmuxSessionInfo } from "../types";
 import { Mode, type PaneInfo } from "../types";
 import { handleCommonNavigationInput } from "./common-navigation";
+import type { Key } from "./key";
 import type { NavigateContext } from "./navigate";
 
 export interface ExpandedContext extends NavigateContext {

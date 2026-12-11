@@ -3,13 +3,9 @@ import {
   mergeEligibility,
   type MergeMethod,
   type MergeSnapshot,
-  mergeSnapshotFingerprint,
 } from "../services/pr-merge-service";
 import type { PrFacts } from "../services/pr-model";
-import type { PrMenuOption } from "./components/PrActionsModal";
-import type { TuiLifetime } from "./lifetime";
 import { candidatePrLabel } from "./pr-status";
-import { Mode } from "./types";
 
 interface WorkspaceTarget {
   repoPath: string;
@@ -24,19 +20,25 @@ export type PrActionTarget = WorkspaceTarget &
     | { kind: "candidate"; pr: PrFacts }
     | { kind: "group" }
   );
-type AssociatedTarget = Extract<PrActionTarget, { kind: "pr" }>;
+export type AssociatedTarget = Extract<PrActionTarget, { kind: "pr" }>;
 
 export type MergeCheck =
   | { status: "refreshing" }
   | { status: "ready"; snapshot: MergeSnapshot }
   | { status: "error"; reason: string };
 
-interface DirectMerge {
+export interface PrMenuOption {
+  id: string;
+  label: string;
+  disabled?: boolean;
+}
+
+export interface DirectMerge {
   route: "direct";
   snapshot: MergeSnapshot;
   methods: MergeMethod[];
 }
-type MergeChoice =
+export type MergeChoice =
   | { route: "direct"; snapshot: MergeSnapshot; method: MergeMethod }
   | { route: "queue"; snapshot: MergeSnapshot };
 
@@ -49,37 +51,6 @@ export type PrMenuState =
   | { screen: "methods"; target: AssociatedTarget; merge: DirectMerge }
   | ({ screen: "confirm"; target: AssociatedTarget } & MergeChoice)
   | { screen: "submitting"; target: AssociatedTarget };
-
-export interface PrActionsDependencies {
-  lifetime?: TuiLifetime;
-  getMode: () => Mode;
-  setMode: (mode: Mode) => void;
-  showActionError: (message: string) => void;
-  fetchSnapshot: (
-    repoPath: string,
-    baseRepository: string,
-    number: number,
-  ) => Promise<MergeSnapshot>;
-  submitMerge: (
-    repoPath: string,
-    snapshot: MergeSnapshot,
-    method?: MergeMethod,
-  ) => Promise<"merged" | "queued">;
-  refresh: (repoPath: string) => Promise<void>;
-  refreshAfterCurrent: (repoPath: string) => Promise<void>;
-  setExplicit: (repoPath: string, branch: string, pr: PrFacts) => Promise<void>;
-  clearExplicit: (repoPath: string, branch: string) => Promise<void>;
-  openInBrowser: (repoPath: string, pr: PrFacts) => void;
-}
-
-interface PrActionsState {
-  menu: PrMenuState | null;
-  outcome: string | null;
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function prMenuTitle(menu: PrMenuState | null): string {
   switch (menu?.screen) {
@@ -205,257 +176,4 @@ export function prMenuOptions(menu: PrMenuState | null): PrMenuOption[] {
       return options;
     }
   }
-}
-
-export function createPrActionsController(deps: PrActionsDependencies) {
-  let state: PrActionsState = { menu: null, outcome: null };
-  let returnMode = Mode.Navigate;
-  let request = 0;
-  const listeners = new Set<() => void>();
-  const update = (next: PrActionsState) => {
-    state = next;
-    for (const listener of listeners) listener();
-  };
-  const setMenu = (menu: PrMenuState | null) => update({ ...state, menu });
-  const invalidate = () => {
-    request++;
-  };
-  const close = () => {
-    if (!state.menu || state.menu.screen === "submitting") return;
-    invalidate();
-    setMenu(null);
-    deps.setMode(returnMode);
-  };
-
-  const loadSnapshot = async (target: AssociatedTarget, token: number) => {
-    try {
-      const snapshot = await deps.fetchSnapshot(
-        target.repoPath,
-        target.pr.baseRepository,
-        target.pr.number,
-      );
-      if (request !== token || state.menu?.screen !== "actions") return;
-      setMenu({
-        screen: "actions",
-        target,
-        mergeCheck: { status: "ready", snapshot },
-      });
-    } catch (error) {
-      if (request !== token || state.menu?.screen !== "actions") return;
-      setMenu({
-        screen: "actions",
-        target,
-        mergeCheck: { status: "error", reason: errorMessage(error) },
-      });
-    }
-  };
-
-  const prepareConfirmation = async (
-    target: AssociatedTarget,
-    choice: MergeChoice,
-  ) => {
-    const token = ++request;
-    setMenu({
-      screen: "actions",
-      target,
-      mergeCheck: { status: "refreshing" },
-    });
-    try {
-      const fresh = await deps.fetchSnapshot(
-        target.repoPath,
-        choice.snapshot.pr.baseRepository,
-        choice.snapshot.pr.number,
-      );
-      if (request !== token) return;
-      const eligibility = mergeEligibility(fresh);
-      const changed =
-        mergeSnapshotFingerprint(fresh) !==
-          mergeSnapshotFingerprint(choice.snapshot) ||
-        eligibility.route !== choice.route ||
-        (choice.route === "direct" &&
-          eligibility.route === "direct" &&
-          !eligibility.methods.includes(choice.method));
-      if (changed) {
-        setMenu({
-          screen: "actions",
-          target,
-          mergeCheck: { status: "ready", snapshot: fresh },
-          notice: "PR eligibility or routing changed; choose the action again",
-        });
-        void deps.refreshAfterCurrent(target.repoPath);
-      } else {
-        setMenu({ screen: "confirm", target, ...choice, snapshot: fresh });
-      }
-    } catch (error) {
-      if (request !== token) return;
-      setMenu({
-        screen: "actions",
-        target,
-        mergeCheck: { status: "error", reason: errorMessage(error) },
-      });
-    }
-  };
-
-  const submitOperation = async (
-    menu: Extract<PrMenuState, { screen: "confirm" }>,
-  ) => {
-    const token = ++request;
-    // Publish synchronously so input arriving before React renders cannot resubmit or dismiss.
-    setMenu({ screen: "submitting", target: menu.target });
-    try {
-      const result = await deps.submitMerge(
-        menu.target.repoPath,
-        menu.snapshot,
-        menu.route === "direct" ? menu.method : undefined,
-      );
-      const outcome = `PR #${menu.snapshot.pr.number} ${result}`;
-      if (deps.lifetime?.closing) deps.lifetime.report(outcome);
-      if (request === token) update({ menu: null, outcome });
-    } catch (error) {
-      if (deps.lifetime?.closing) deps.lifetime.report(errorMessage(error));
-      else if (request === token) deps.showActionError(errorMessage(error));
-      if (request === token) setMenu(null);
-    } finally {
-      if (request === token) {
-        invalidate();
-        deps.setMode(returnMode);
-      }
-      if (!deps.lifetime?.closing)
-        void deps.refreshAfterCurrent(menu.target.repoPath);
-    }
-  };
-
-  const writeAssociation = (write: () => Promise<void>, outcome: string) => {
-    if (deps.lifetime?.closing) return;
-    const run = async () => {
-      try {
-        await write();
-        if (deps.lifetime?.closing) deps.lifetime.report(outcome);
-      } catch (error) {
-        const message = String(error);
-        if (deps.lifetime?.closing) deps.lifetime.report(message);
-        else deps.showActionError(message);
-      }
-    };
-    void (deps.lifetime ? deps.lifetime.track(run) : run());
-  };
-
-  return {
-    getSnapshot: () => state,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    invalidate,
-    close,
-    open: (target: PrActionTarget) => {
-      if (state.menu?.screen === "submitting") return;
-      if (!state.menu) returnMode = deps.getMode();
-      const token = ++request;
-      const menu: PrMenuState =
-        target.kind === "pr"
-          ? { screen: "actions", target, mergeCheck: { status: "refreshing" } }
-          : { screen: "actions", target };
-      update({ menu, outcome: null });
-      deps.setMode(Mode.PrMenu);
-      if (target.kind === "pr") void loadSnapshot(target, token);
-    },
-    choose: (id: string) => {
-      if (deps.lifetime?.closing) return;
-      const menu = state.menu;
-      if (!menu || menu.screen === "submitting") return;
-      if (id === "cancel") {
-        close();
-        return;
-      }
-      if (
-        !prMenuOptions(menu).some(
-          (option) => option.id === id && !option.disabled,
-        )
-      )
-        return;
-      const { target } = menu;
-      if (menu.screen === "confirm") {
-        if (deps.lifetime?.closing) return;
-        void (deps.lifetime
-          ? deps.lifetime.track(() => submitOperation(menu))
-          : submitOperation(menu));
-        return;
-      }
-      if (menu.screen === "methods") {
-        const method = menu.merge.methods.find(
-          (method) => `method:${method}` === id,
-        );
-        if (method)
-          void prepareConfirmation(menu.target, {
-            route: "direct",
-            snapshot: menu.merge.snapshot,
-            method,
-          });
-        return;
-      }
-      if (
-        menu.screen === "actions" &&
-        "mergeCheck" in menu &&
-        menu.mergeCheck.status === "ready"
-      ) {
-        const snapshot = menu.mergeCheck.snapshot;
-        const eligibility = mergeEligibility(snapshot);
-        if (id === "merge" && eligibility.route === "direct") {
-          const [method] = eligibility.methods;
-          if (method && eligibility.methods.length === 1)
-            void prepareConfirmation(menu.target, {
-              route: "direct",
-              snapshot,
-              method,
-            });
-          else
-            setMenu({
-              screen: "methods",
-              target: menu.target,
-              merge: {
-                route: "direct",
-                snapshot,
-                methods: eligibility.methods,
-              },
-            });
-          return;
-        }
-        if (id === "queue" && eligibility.route === "queue") {
-          void prepareConfirmation(menu.target, { route: "queue", snapshot });
-          return;
-        }
-      }
-      if (id === "choose") {
-        invalidate();
-        setMenu({ screen: "choose", target });
-      } else if (id === "open" && target.kind !== "group") {
-        deps.openInBrowser(target.repoPath, target.pr);
-        close();
-      } else if (id === "refresh") {
-        void deps.refresh(target.repoPath);
-        close();
-      } else if (id === "clear") {
-        writeAssociation(
-          () => deps.clearExplicit(target.repoPath, target.branch),
-          `Cleared PR association for '${target.branch}'`,
-        );
-        close();
-      } else {
-        const selected =
-          id === "use" && target.kind === "candidate"
-            ? target.pr
-            : target.candidates.find((pr) => `use:${pr.number}` === id);
-        if (selected) {
-          writeAssociation(
-            () => deps.setExplicit(target.repoPath, target.branch, selected),
-            `Associated PR #${selected.number} with '${target.branch}'`,
-          );
-          close();
-        }
-      }
-    },
-  };
 }

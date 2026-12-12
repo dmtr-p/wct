@@ -3,6 +3,7 @@ import {
   type AgentObservation,
   agentSummary,
   expireAgentObservation,
+  sameAgentPresentation,
 } from "../services/agent-model";
 import type { AgentSnapshot } from "../services/agent-service";
 import {
@@ -19,6 +20,28 @@ import type { RepoInfo, TmuxSessionInfo } from "./types";
 
 export interface WorkspaceAgentSnapshot extends AgentSnapshot {
   summaries: Map<WorkspaceIdentityKey, string>;
+}
+
+export function sameSnapshotPresentation(
+  a: AgentSnapshot,
+  b: AgentSnapshot,
+): boolean {
+  if (
+    a.observations.size !== b.observations.size ||
+    a.memberships.size !== b.memberships.size
+  )
+    return false;
+  for (const [id, observation] of a.observations)
+    if (!sameAgentPresentation(observation, b.observations.get(id)))
+      return false;
+  // The Agents view lists panes in membership order within each Workspace.
+  for (const [session, ids] of a.memberships) {
+    const other = b.memberships.get(session);
+    if (!other || other.size !== ids.size) return false;
+    const ordered = other.values();
+    for (const id of ids) if (ordered.next().value !== id) return false;
+  }
+  return true;
 }
 
 /** Observations age out between observation cycles. */

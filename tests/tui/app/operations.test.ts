@@ -248,7 +248,6 @@ type Provided = Stream.Services<
   | ReturnType<typeof runWorkspaceOperation>
   | ReturnType<typeof handOffSession>
   | ReturnType<typeof registerProjectPath>
-  | ReturnType<typeof removeProject>
 >;
 
 function collect(w: World, stream: Stream.Stream<AppMessage, never, Provided>) {

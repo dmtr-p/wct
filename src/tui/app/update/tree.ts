@@ -107,18 +107,9 @@ function changeExpansion(
   const { selectedWorktree } = derive(model);
   if (!selectedWorktree) return to(model);
   const { index, repo, worktree } = selectedWorktree;
-  if (
-    isLifecycleActive(
-      model.lifecycle,
-      worktreeLifecycleTarget(repo.repoPath, worktree),
-    )
-  )
-    return to(model);
-  const workspaceKey = worktreeExpansionKey(
-    repo.repoPath,
-    worktree.branch,
-    worktree.path,
-  );
+  const target = worktreeLifecycleTarget(repo.repoPath, worktree);
+  if (isLifecycleActive(model.lifecycle, target)) return to(model);
+  const workspaceKey = worktreeExpansionKey(target);
   if (action === "toggle")
     return to(
       model.expandedWorkspaceKeys.has(workspaceKey)

@@ -2,7 +2,6 @@ import type { OpenTui } from "@effect/ui-opentui";
 import { TextAttributes } from "@opentui/core";
 import { agentPaneLabel, type AgentState } from "../../services/agent-model";
 import { worktreeIdentityKey } from "../../services/identities";
-import type { WorkspacePrEntry } from "../../services/pr-cache-service";
 import {
   findWorkspaceSession,
   workspaceSessionTarget,
@@ -20,6 +19,7 @@ import {
   lifecyclePhaseLabel,
   lifecycleProgressContent,
   workspaceIdentityKey,
+  worktreeLifecycleTarget,
 } from "../lifecycle";
 import { prMenuOptions, prMenuTitle } from "../pr-actions";
 import { PR_SUBROW_INDENT } from "../pr-layout";
@@ -192,9 +192,7 @@ interface RowContext {
 function worktreeLine(
   h: H,
   options: {
-    branch: string;
-    worktreePath?: string;
-    showWorktreePath?: boolean;
+    label: string;
     agentSummary?: string;
     hasSession: boolean;
     isAttached: boolean;
@@ -223,11 +221,7 @@ function worktreeLine(
       )
     : "";
   const label = truncateBranch(
-    worktreeLabel(
-      options.branch,
-      options.worktreePath,
-      options.showWorktreePath,
-    ),
+    options.label,
     Math.max(
       0,
       maxWidth -
@@ -395,7 +389,7 @@ function treeRowContent(h: H, row: TreeRow, ctx: RowContext) {
       return line(h, span(h, "   "), span(h, "(no worktrees)", { dim: true }));
     case "pending-workspace":
       return worktreeLine(h, {
-        branch: row.branch,
+        label: row.branch,
         hasSession: false,
         isAttached: false,
         isSelected: false,
@@ -476,14 +470,13 @@ function treeRowContent(h: H, row: TreeRow, ctx: RowContext) {
         worktreeIdentityKey(repo.repoPath, wt.path),
       );
       const workspaceKey = workspaceIdentityKey(repo.repoPath, wt.branch);
-      const association: WorkspacePrEntry | undefined =
-        model.pr.associations.get(workspaceKey);
+      const association = wt.isDetached
+        ? undefined
+        : model.pr.associations.get(workspaceKey);
       const panes = derived.panes.get(worktreeSessionName(repo.repoPath, wt));
       const isSelected = row.itemIndex === selectedIndex;
       return worktreeLine(h, {
-        branch: wt.branch,
-        worktreePath: wt.path,
-        showWorktreePath: derived.detachedPaths.has(wt.path),
+        label: worktreeLabel(wt, derived.detachedPaths.has(wt.path)),
         agentSummary:
           derived.agents.summaries.get(
             worktreeIdentityKey(repo.repoPath, wt.path),
@@ -500,12 +493,10 @@ function treeRowContent(h: H, row: TreeRow, ctx: RowContext) {
         isExpanded: isWorktreeEffectivelyExpanded({
           expandedWorkspaceKeys: model.expandedWorkspaceKeys,
           lifecycle: model.lifecycle,
-          repoPath: repo.repoPath,
-          branch: wt.branch,
-          worktreePath: wt.path,
+          ...worktreeLifecycleTarget(repo.repoPath, wt),
         }),
         hasExpandableData:
-          derived.prData.has(workspaceKey) ||
+          !!association?.pr ||
           !!association?.candidates.length ||
           (panes?.length ?? 0) > 0,
         maxWidth,
@@ -620,8 +611,7 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
         truncateBranch(
           `${toSingleLine(
             worktreeLabel(
-              entry.branch,
-              entry.worktreePath,
+              entry,
               entry.worktreePath !== undefined &&
                 derived.detachedPaths.has(entry.worktreePath),
             ),
@@ -686,11 +676,7 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
     const content = truncateBranch(
       row.part === "name"
         ? `  ${STATE_MARKERS[state]} ${toSingleLine(
-            worktreeLabel(
-              item.branch,
-              item.worktreePath,
-              derived.detachedPaths.has(item.worktreePath),
-            ),
+            worktreeLabel(item, derived.detachedPaths.has(item.worktreePath)),
           )}${item.title ? ` · ${item.title}` : ""}`
         : `    ${state} · ${observation.agent}${freshness}`,
       maxWidth,

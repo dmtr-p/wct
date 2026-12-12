@@ -23,6 +23,7 @@ export type LifecyclePhase = typeof LifecyclePhase.Type;
 export const LifecycleTarget = Schema.Struct({
   repoPath: Schema.String,
   branch: Schema.String,
+  isDetached: Schema.optional(Schema.Boolean),
   /** An open can start before the checkout path is known. */
   worktreePath: Schema.optional(Schema.String),
 });
@@ -50,9 +51,14 @@ export type LifecycleState = ReadonlyMap<WorkspaceIdentityKey, LifecycleEntry>;
 
 export function worktreeLifecycleTarget(
   repoPath: string,
-  worktree: Pick<WorktreeInfo, "branch" | "path">,
-): LifecycleTarget {
-  return { repoPath, branch: worktree.branch, worktreePath: worktree.path };
+  worktree: Pick<WorktreeInfo, "branch" | "path" | "isDetached">,
+) {
+  return {
+    repoPath,
+    branch: worktree.branch,
+    worktreePath: worktree.path,
+    ...(worktree.isDetached ? { isDetached: true } : {}),
+  };
 }
 
 export function lifecycleIdentityKey({
@@ -71,7 +77,9 @@ export function lifecycleEntryFor(
 ): LifecycleEntry | undefined {
   return (
     lifecycle.get(lifecycleIdentityKey(target)) ??
-    lifecycle.get(workspaceIdentityKey(target.repoPath, target.branch))
+    (target.isDetached
+      ? undefined
+      : lifecycle.get(workspaceIdentityKey(target.repoPath, target.branch)))
   );
 }
 
@@ -92,8 +100,11 @@ export function lifecycleBusyMessage(
 
 export function worktreeWaitCancellationTarget(
   lifecycle: LifecycleState,
-  repo: { repoPath: string; worktrees: readonly { branch: string }[] },
-  worktree?: Pick<WorktreeInfo, "branch" | "path">,
+  repo: {
+    repoPath: string;
+    worktrees: readonly Pick<WorktreeInfo, "branch" | "isDetached">[];
+  },
+  worktree?: Pick<WorktreeInfo, "branch" | "path" | "isDetached">,
 ): LifecycleEntry | undefined {
   const selected =
     worktree &&
@@ -107,7 +118,9 @@ export function worktreeWaitCancellationTarget(
       entry.repoPath === repo.repoPath &&
       entry.operation === "open" &&
       entry.phase._tag === "Waiting" &&
-      !repo.worktrees.some((worktree) => worktree.branch === entry.branch),
+      !repo.worktrees.some(
+        (worktree) => !worktree.isDetached && worktree.branch === entry.branch,
+      ),
   );
 }
 

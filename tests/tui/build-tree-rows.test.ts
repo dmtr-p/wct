@@ -625,12 +625,13 @@ describe("anchored confirmation rows", () => {
     expect(confirmationRowRange(rows)).toEqual({ start: 2, end: 6 });
   });
 
-  test("anchors a detached confirmation by path and dismisses it after a branch change", () => {
+  test("dismisses a detached confirmation when Git switches to a branch named (detached)", () => {
     const repoPath = "/tmp/repo-1";
     const branch = "(detached)";
     const worktreePath = "/tmp/second";
     const worktrees = ["/tmp/first", worktreePath].map((path) => ({
       branch,
+      isDetached: true,
       path,
       isMainWorktree: false,
       changedFiles: 0,
@@ -644,6 +645,7 @@ describe("anchored confirmation rows", () => {
     const mode: Mode = {
       type: "ConfirmDown",
       sessionName: "second",
+      isDetached: true,
       repoPath,
       branch,
       worktreePath,
@@ -657,7 +659,7 @@ describe("anchored confirmation rows", () => {
     const changedRepo = {
       ...detachedRepo,
       worktrees: worktrees.map((wt) =>
-        wt.path === worktreePath ? { ...wt, branch: "feature" } : wt,
+        wt.path === worktreePath ? { ...wt, isDetached: false } : wt,
       ),
     };
     expect(

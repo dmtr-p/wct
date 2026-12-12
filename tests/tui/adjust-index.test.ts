@@ -125,6 +125,7 @@ describe("treeItemId", () => {
       worktrees: fake.worktrees.map((checkout) => ({
         ...checkout,
         branch: "(detached)",
+        isDetached: true,
       })),
     };
     const after = { ...before, worktrees: [...before.worktrees].reverse() };

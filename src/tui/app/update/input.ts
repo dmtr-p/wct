@@ -131,8 +131,7 @@ function handleAgentKey(model: AppModel, key: string): Transition {
   if (key === "x") {
     const label = `${toSingleLine(
       worktreeLabel(
-        selected.branch,
-        selected.worktreePath,
+        selected,
         derive(model).detachedPaths.has(selected.worktreePath),
       ),
     )}${selected.title ? ` · ${selected.title}` : ""}`;

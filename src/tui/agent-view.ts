@@ -2,6 +2,7 @@ import type { AgentObservation } from "../services/agent-model";
 import type { AgentSnapshot } from "../services/agent-service";
 import { worktreeSessionName } from "../services/session-identity";
 import type { TmuxPaneInfo } from "../services/tmux";
+import { worktreeLifecycleTarget } from "./lifecycle";
 import type { RepoInfo } from "./types";
 import { terminalSingleLine } from "./utils/truncate";
 
@@ -11,6 +12,7 @@ export interface AgentListItem {
   repoPath: string;
   worktreePath: string;
   branch: string;
+  isDetached?: boolean;
   title: string;
   observation: AgentObservation;
 }
@@ -67,9 +69,7 @@ export function buildAgentList(
         projectItems.push({
           id: JSON.stringify([repo.repoPath, paneId, observation.generation]),
           paneId,
-          repoPath: repo.repoPath,
-          worktreePath: worktree.path,
-          branch: worktree.branch,
+          ...worktreeLifecycleTarget(repo.repoPath, worktree),
           title: terminalSingleLine(sessionPanes.get(paneId)?.title ?? ""),
           observation,
         });

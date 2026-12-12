@@ -423,6 +423,22 @@ describe("PrHub hydration", () => {
     expect((await hub.state()).associations.size).toBe(0);
   });
 
+  test("only hydrates a (detached) branch when Git reports a named branch", async () => {
+    const path = "/tmp/repo";
+    const named = repo(path, ["(detached)"]);
+    const hub = mount([
+      {
+        ...named,
+        worktrees: named.worktrees.map((wt) => ({ ...wt, isDetached: true })),
+      },
+    ]);
+    await hub.waitForIdle();
+    expect(hydrationRead.mock.calls).toEqual([[path, [], true]]);
+    await hub.update([named]);
+    await hub.waitForIdle();
+    expect(hydrationRead).toHaveBeenLastCalledWith(path, ["(detached)"], false);
+  });
+
   test.each(["hit", "miss"])(
     "hydrates a cache %s once across startup and unchanged registry scans",
     async (result) => {

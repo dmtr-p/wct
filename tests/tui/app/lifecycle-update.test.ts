@@ -15,10 +15,7 @@ import {
   lifecyclePhaseLabel,
   workspaceIdentityKey,
 } from "../../../src/tui/lifecycle";
-import {
-  isWorktreeEffectivelyExpanded,
-  worktreeExpansionKey,
-} from "../../../src/tui/tree-helpers";
+import { isWorktreeEffectivelyExpanded } from "../../../src/tui/tree-helpers";
 import type { RepoInfo } from "../../../src/tui/types";
 import { prFacts } from "../../helpers/pr";
 import { verifiedSession } from "../../helpers/session-projections";
@@ -35,12 +32,14 @@ import {
 
 const RUN = "wct/tui/RunWorkspaceOperation";
 const FEATURE = `${REPO}-feature`;
-const featureKey = worktreeExpansionKey(REPO, "feature", FEATURE);
+const featureKey = workspaceIdentityKey(REPO, "feature");
 const client = { tty: "/dev/pts/1", session: "outside" };
 
 function repoAt(
   repoPath: string,
-  branches: readonly (string | { branch: string; path: string })[],
+  branches: readonly (
+    string | { branch: string; path: string; isDetached?: boolean }
+  )[],
   project = "demo",
 ): RepoInfo {
   return {
@@ -49,7 +48,7 @@ function repoAt(
     project,
     profileNames: [],
     worktrees: branches.map((entry, index) => {
-      const { branch, path } =
+      const worktree =
         typeof entry === "string"
           ? {
               branch: entry,
@@ -57,8 +56,7 @@ function repoAt(
             }
           : entry;
       return {
-        branch,
-        path,
+        ...worktree,
         isMainWorktree: index === 0,
         changedFiles: 0,
         sync: { ahead: 0, behind: 0 },
@@ -133,6 +131,7 @@ function layout(model: AppModel): string[] {
           lifecycle: model.lifecycle,
           repoPath: repoInfo.repoPath,
           branch: wt.branch,
+          isDetached: wt.isDetached,
           worktreePath: wt.path,
         });
         return `${expanded ? "▼ " : ""}${wt.branch}`;
@@ -250,11 +249,12 @@ describe("lifecycle claims", () => {
   test("detached checkouts claim and cancel their waits independently", () => {
     const detached = repoAt("/repos/one", [
       "main",
-      { branch: "(detached)", path: "/worktrees/a" },
-      { branch: "(detached)", path: "/worktrees/b" },
+      { branch: "(detached)", isDetached: true, path: "/worktrees/a" },
+      { branch: "(detached)", isDetached: true, path: "/worktrees/b" },
     ]);
     const first = send(loaded([detached]), ...keys("down", "down", "space"));
     const second = send(first.model, key("down"), key("space"));
+    expect(requestOf(first).entry.isDetached).toBe(true);
     const aKey = keyOf(first);
     const bKey = keyOf(second);
     expect(aKey).not.toBe(bKey);

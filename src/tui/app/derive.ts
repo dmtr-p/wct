@@ -8,6 +8,7 @@ import {
 } from "../agent-view";
 import {
   presentAgentSnapshot,
+  sameSnapshotPresentation,
   workspaceAgents,
   type WorkspaceAgentSnapshot,
 } from "../agents";
@@ -78,15 +79,9 @@ const prDataFor = memo((associations: AppModel["pr"]["associations"]) => {
       });
   return data;
 });
-const agentsFor = memo(
-  (
-    repos: RepoInfo[],
-    sessions: AppModel["sessions"],
-    snapshot: AppModel["agents"],
-    now: number,
-  ): WorkspaceAgentSnapshot =>
-    workspaceAgents(repos, sessions, presentAgentSnapshot(snapshot, now)),
-);
+// Expiry uses the latest raw timestamps. Only the view can reuse older observations.
+const presentationFor = memo(presentAgentSnapshot, sameSnapshotPresentation);
+const agentsFor = memo(workspaceAgents);
 const treeItemsFor = memo(
   (
     repos: RepoInfo[],
@@ -197,8 +192,7 @@ function compute(model: AppModel): Derived {
   const agents = agentsFor(
     model.repos,
     model.sessions,
-    model.agents,
-    model.agentsObservedAt,
+    presentationFor(model.agents, model.agentsObservedAt),
   );
   const treeItems = treeItemsFor(
     filteredRepos,

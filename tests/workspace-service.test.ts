@@ -11,11 +11,13 @@ import {
   type GitHubServiceImplementation as GitHubService,
   liveGitHubService,
 } from "../src/services/github-service";
+import { RegistrationId } from "../src/services/identities";
 import {
   livePrCacheService,
   type PrCacheServiceApi,
 } from "../src/services/pr-cache-service";
 import { execProcess } from "../src/services/process";
+import { liveRegistryService } from "../src/services/registry-service";
 import type { WorkspaceSessionTarget } from "../src/services/session-identity";
 import {
   liveSetupService,
@@ -2446,7 +2448,7 @@ setup:
   });
 });
 
-describe("WorkspaceService close against a real repository", () => {
+describe("WorkspaceService against a real repository", () => {
   let root: string;
   let repo: string;
   let worktreePath: string;
@@ -2525,6 +2527,84 @@ describe("WorkspaceService close against a real repository", () => {
       ),
     );
   }
+
+  test.each([true, false])(
+    "rechecks registration before shutdown with session present=%s",
+    async (present) => {
+      await writeConfig(
+        repo,
+        'down:\n  - name: cleanup\n    command: "touch removed"\n',
+      );
+      const killSession = vi.fn(() => Effect.void);
+      let id = RegistrationId("original");
+      const down = runBunPromise(
+        withTestServices(
+          WorkspaceService.use((service) =>
+            service.down({
+              path: worktreePath,
+              projectRegistration: { repoPath: repo, id },
+              reporter: {
+                event: (event) =>
+                  Effect.sync(() => {
+                    if (event._tag === "TargetResolved")
+                      id = RegistrationId("replacement");
+                  }),
+              },
+            }),
+          ),
+          {
+            registry: {
+              ...liveRegistryService,
+              findByPath: (repo_path) =>
+                Effect.succeed({
+                  repo_path,
+                  id,
+                  project: "myapp",
+                  created_at: 0,
+                }),
+            },
+            tmux: {
+              ...noopTmuxService,
+              resolveSession: (target) =>
+                Effect.succeed(present ? verifiedSession(target) : null),
+              killSession,
+            },
+          },
+        ),
+      );
+      await expect(down).rejects.toMatchObject({ code: "registry_error" });
+      expect(killSession).not.toHaveBeenCalled();
+      expect(await Bun.file(join(worktreePath, "removed")).exists()).toBe(
+        false,
+      );
+    },
+  );
+
+  test("Down rejects a session created after confirmation", async () => {
+    const confirmation = await captureConfirmation();
+    const killSession = vi.fn(() => Effect.void);
+    await expect(
+      runBunPromise(
+        withTestServices(
+          WorkspaceService.use((service) =>
+            service.down({
+              path: worktreePath,
+              confirmation,
+            }),
+          ),
+          {
+            tmux: {
+              ...noopTmuxService,
+              resolveSession: (target) =>
+                Effect.succeed(verifiedSession(target)),
+              killSession,
+            },
+          },
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "worktree_error" });
+    expect(killSession).not.toHaveBeenCalled();
+  });
 
   test("closes the Workspace when the confirmed target is unchanged", async () => {
     const confirmation = await captureConfirmation();

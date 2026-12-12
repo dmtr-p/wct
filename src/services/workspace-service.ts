@@ -26,6 +26,12 @@ import {
 import { getIncludeCopyState } from "./include-copy-state";
 import { PrCacheService, type PrCacheServiceApi } from "./pr-cache-service";
 import {
+  assertProjectRegistration,
+  type ProjectRegistration,
+  RegistryService,
+  type RegistryServiceApi,
+} from "./registry-service";
+import {
   canonicalSessionTarget,
   workspaceSessionName,
 } from "./session-identity";
@@ -223,6 +229,7 @@ export interface WorkspaceUpOptions extends ResolveWorkspaceTargetOptions {
 }
 
 export interface WorkspaceDownOptions extends ResolveWorkspaceTargetOptions {
+  projectRegistration?: ProjectRegistration;
   profile?: string;
   reporter?: WorkspaceReporter;
 }
@@ -1108,6 +1115,8 @@ function stopSession(request: ShutdownRequest, reporter?: WorkspaceReporter) {
           "Verified tmux session ID is missing",
         );
       yield* emitPhase(reporter, operation, { _tag: "StoppingTmuxSession" });
+      if (request.projectRegistration)
+        yield* assertProjectRegistration(request.projectRegistration);
       yield* TmuxService.use((service) => service.killSession(id));
     }
     yield* emitReporter(reporter, {
@@ -1212,7 +1221,10 @@ export function executeWorkspaceShutdown(
 ): Effect.Effect<
   WorkspaceDownResult | WorkspaceCloseResult,
   WctError,
-  WorktreeServiceApi | TmuxServiceApi | BunServices.BunServices
+  | RegistryServiceApi
+  | WorktreeServiceApi
+  | TmuxServiceApi
+  | BunServices.BunServices
 > {
   return Effect.gen(function* () {
     const { operation, worktreePath } = request;
@@ -1220,6 +1232,8 @@ export function executeWorkspaceShutdown(
       request,
       reporter,
     );
+    if (request.projectRegistration)
+      yield* assertProjectRegistration(request.projectRegistration);
     const { down, warnings } = yield* runDownScripts(
       request.shutdown,
       operation,
@@ -1354,7 +1368,10 @@ function downImpl(
 ): Effect.Effect<
   WorkspaceDownResult,
   WctError,
-  WorktreeServiceApi | TmuxServiceApi | BunServices.BunServices
+  | RegistryServiceApi
+  | WorktreeServiceApi
+  | TmuxServiceApi
+  | BunServices.BunServices
 > {
   return Effect.gen(function* () {
     const { reporter } = options;
@@ -1376,7 +1393,12 @@ function downImpl(
     });
     const shutdown = yield* prepareShutdown(worktreePath, options.profile);
     const result = yield* finishShutdown(
-      { operation: "down", worktreePath, shutdown },
+      {
+        operation: "down",
+        worktreePath,
+        shutdown,
+        projectRegistration: options.projectRegistration,
+      },
       evidence,
       reporter,
     );
@@ -1474,7 +1496,10 @@ function closeImpl(
 ): Effect.Effect<
   WorkspaceCloseResult,
   WctError,
-  WorktreeServiceApi | TmuxServiceApi | BunServices.BunServices
+  | RegistryServiceApi
+  | WorktreeServiceApi
+  | TmuxServiceApi
+  | BunServices.BunServices
 > {
   return Effect.gen(function* () {
     const { cwd, force = false, reporter } = options;
@@ -1789,6 +1814,7 @@ type WorkspaceServiceDependencies =
   | SetupServiceApi
   | GitHubServiceApi
   | PrCacheServiceApi
+  | RegistryServiceApi
   | WorkspaceCoordinationServiceApi;
 
 export type WorkspaceServiceImplementation = ServiceImplementation<
@@ -1845,6 +1871,7 @@ export function makeWorkspaceService(
         SetupService,
         GitHubService,
         PrCacheService,
+        RegistryService,
         WorkspaceCoordinationService,
       )(context),
     ),

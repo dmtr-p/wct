@@ -317,7 +317,13 @@ function collect(w: World, stream: Stream.Stream<AppMessage, never, Provided>) {
         return true;
       }),
     listRepos: Effect.succeed([]),
-    findByPath: () => Effect.succeed(null),
+    findByPath: (repo_path) =>
+      Effect.succeed({
+        id: RegistrationId("repo-id"),
+        repo_path,
+        project: "project",
+        created_at: 0,
+      }),
     ...w.registry,
   };
   const program = Stream.runCollect(stream).pipe(
@@ -1193,7 +1199,28 @@ describe("project removal", () => {
     return last;
   };
 
-  test("stops each Workspace with its expected target, then unregisters that registration", async () => {
+  test("rejects a stale registration before client relocation or shutdown", async () => {
+    const w = world({
+      resolve: verifiedSession,
+      registry: {
+        findByPath: (repo_path) =>
+          Effect.succeed({
+            id: RegistrationId("replacement"),
+            repo_path,
+            project: "project",
+            created_at: 1,
+          }),
+      },
+    });
+    const messages = await collect(w, removeProject(project, keys, []));
+    expect(removal(messages).error).toBe(
+      "Project registration changed. Retry removal.",
+    );
+    expect(w.log).toEqual(["repositories"]);
+    expect(w.calls).toEqual([]);
+  });
+
+  test("stops each Workspace with its confirmed target, then unregisters that registration", async () => {
     const w = world({
       resolve: verifiedSession,
       down: reporting(
@@ -1203,26 +1230,18 @@ describe("project removal", () => {
     });
     const messages = await collect(w, removeProject(project, keys, []));
 
-    expect(w.calls.map(({ options }) => options)).toEqual([
-      {
-        path: "/repos/project",
-        expectedTarget: {
-          mainRepoPath: "/repos/project",
-          worktreePath: "/repos/project",
-          branch: "main",
-        },
-        reporter: expect.anything(),
-      },
-      {
-        path: "/worktrees/project-feature",
-        expectedTarget: {
-          mainRepoPath: "/repos/project",
-          worktreePath: "/worktrees/project-feature",
-          branch: "feature",
-        },
-        reporter: expect.anything(),
-      },
-    ]);
+    expect(w.calls.map(({ options }) => options)).toMatchObject(
+      project.worktrees.map((worktree) => {
+        const target = workspaceSessionTarget(project.repoPath, worktree);
+        const { name, id, server } = verifiedSession(target);
+        return {
+          path: worktree.path,
+          confirmation: { target, session: { name, id, server } },
+          projectRegistration: { repoPath: project.repoPath, id: project.id },
+          reporter: expect.anything(),
+        };
+      }),
+    );
     // Each Workspace reports its own progress.
     expect(messages).toContainEqual(
       expect.objectContaining({
@@ -1261,7 +1280,13 @@ describe("project removal", () => {
           (session) => session.ownership.worktreePath === target.worktreePath,
         ) ?? null,
     });
+    w.switchClient = Effect.sync(() => {
+      if (sessions[0]) sessions[0] = { ...sessions[0], id: "$2" };
+    });
     await collect(w, removeProject(project, keys, []));
+    expect(w.calls[0]?.options.confirmation).toMatchObject({
+      session: { name: "project", id: "$1" },
+    });
     const switched = w.log.indexOf("switch:project->=elsewhere");
     expect(switched).toBeGreaterThan(-1);
     expect(switched).toBeLessThan(w.log.indexOf("down"));

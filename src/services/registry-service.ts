@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { Context, type Effect } from "effect";
-import type { WctError } from "../errors";
+import { Context, Effect } from "effect";
+import { commandError, type WctError } from "../errors";
 import { withDb } from "./db";
 import { RegistrationId } from "./identities";
 import { sqlInvalidate } from "./pr-cache-service";
@@ -47,6 +47,27 @@ export interface RegistryServiceApi {
 export const RegistryService = Context.Service<RegistryServiceApi>(
   "wct/RegistryService",
 );
+
+export interface ProjectRegistration {
+  repoPath: string;
+  id: RegistrationId;
+}
+
+export function assertProjectRegistration({
+  repoPath,
+  id,
+}: ProjectRegistration) {
+  return RegistryService.use((registry) =>
+    Effect.gen(function* () {
+      const current = yield* registry.findByPath(repoPath);
+      if (current?.id !== id)
+        return yield* commandError(
+          "registry_error",
+          "Project registration changed. Retry removal.",
+        );
+    }),
+  );
+}
 
 type RegistryRow = Omit<RegistryItem, "id"> & { id: string };
 

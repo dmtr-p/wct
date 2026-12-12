@@ -785,10 +785,20 @@ export const actionHandlers = {
       ? withReport(done, `Registered project at '${path}'`)
       : done;
   },
-  CompletedProjectRemoval: (model, { keys, error, warnings }) => {
-    let next = endWork({ ...model, confirmPending: null });
+  CompletedProjectRemoval: (model, { repoPath, keys, error, warnings }) => {
+    const { confirmPending } = model;
+    const ownsDialog =
+      confirmPending?.type === "ConfirmRemoveProject" &&
+      confirmPending.repoPath === repoPath &&
+      keys.every(
+        (key) => model.operations.get(key)?.confirm === confirmPending,
+      );
+    let next = endWork(model);
     for (const key of keys) next = releaseLifecycle(next, key);
-    next = restoreProjectUi(next);
+    if (ownsDialog) {
+      next = { ...next, confirmPending: null };
+      if (model.mode === confirmPending) next = restoreProjectUi(next);
+    }
     const message = error ?? (warnings.length > 0 ? warnings.join("; ") : "");
     return to(
       withError(next, message),

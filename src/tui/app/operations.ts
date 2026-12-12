@@ -3,6 +3,7 @@ import { toWctError } from "../../errors";
 import { registerProject } from "../../services/project-registration";
 import {
   assertProjectRegistration,
+  type ProjectRegistration,
   RegistryService,
 } from "../../services/registry-service";
 import {
@@ -146,6 +147,7 @@ const switchClientAwayFromSessions = (
   sessionNames: readonly string[],
   targets: readonly WorkspaceSessionTarget[] | undefined,
   activeEntries: readonly LifecycleEntry[],
+  projectRegistration?: ProjectRegistration,
 ) =>
   Effect.gen(function* () {
     const tmux = yield* TmuxService;
@@ -196,6 +198,9 @@ const switchClientAwayFromSessions = (
         : sessionNames,
       sessions: latestSessions,
     });
+    // Client and session discovery can outlive the registration we checked.
+    if (projectRegistration)
+      yield* assertProjectRegistration(projectRegistration);
     if (handoff.type === "not-needed") return true;
     if (handoff.type === "blocked" || client.type !== "single") return false;
     if (handoff.type === "detach") {
@@ -209,7 +214,7 @@ const switchClientAwayFromSessions = (
       );
     }
     return yield* switchClient(emit, client.client, handoff.sessionName);
-  }).pipe(Effect.catchCause(() => Effect.succeed(false)));
+  }).pipe(Effect.catchDefect(() => Effect.succeed(false)));
 
 const reporterFor = (
   emit: Emit,
@@ -604,6 +609,7 @@ export const removeProject = (
       const { repoPath, project } = repo;
       const program = Effect.gen(function* () {
         const projectRegistration = { repoPath, id: repo.id };
+        yield* assertProjectRegistration(projectRegistration);
         const targets = yield* Effect.forEach(
           repo.worktrees,
           (worktree, index) =>
@@ -621,13 +627,13 @@ export const removeProject = (
         const sessionNames = targets.flatMap(({ confirmation }) =>
           confirmation.session ? [confirmation.session.name] : [],
         );
-        yield* assertProjectRegistration(projectRegistration);
         if (
           !(yield* switchClientAwayFromSessions(
             emit,
             sessionNames,
             undefined,
             activeEntries,
+            projectRegistration,
           ))
         )
           return yield* commandError(

@@ -1220,6 +1220,38 @@ describe("project removal", () => {
     expect(w.calls).toEqual([]);
   });
 
+  test.each(["switch", "detach", "no client"] as const)(
+    "rejects registration replacement during tmux discovery before handoff (%s)",
+    async (handoff) => {
+      const w = world({
+        resolve: verifiedSession,
+        clients:
+          handoff === "no client"
+            ? { type: "none" }
+            : { type: "single", client: { ...client, session: "project" } },
+        sessions: [{ name: "project", attached: true }],
+      });
+      if (handoff === "switch")
+        w.sessions.push({ name: "elsewhere", attached: false });
+      w.registry.findByPath = (repo_path) =>
+        Effect.succeed({
+          id: w.log.includes("sessions")
+            ? RegistrationId("replacement")
+            : project.id,
+          repo_path,
+          project: project.project,
+          created_at: 0,
+        });
+
+      const messages = await collect(w, removeProject(project, keys, []));
+      expect(removal(messages).error).toBe(
+        "Project registration changed. Retry removal.",
+      );
+      expect(w.log).toEqual(["clients", "sessions", "repositories"]);
+      expect(w.calls).toEqual([]);
+    },
+  );
+
   test("stops each Workspace with its confirmed target, then unregisters that registration", async () => {
     const w = world({
       resolve: verifiedSession,

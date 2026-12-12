@@ -323,8 +323,16 @@ export const PrHubLayer = Layer.effect(
 
     return PrHub.of({
       state: Stream.fromPubSub(pubsub),
-      updateRepositories: (repos) =>
-        Effect.andThen(hydrate(repos), session.updateRepositories(repos)),
+      updateRepositories: (repos) => {
+        const branches = repos.map((repo) => ({
+          ...repo,
+          worktrees: repo.worktrees.filter((wt) => !wt.isDetached),
+        }));
+        return Effect.andThen(
+          hydrate(branches),
+          session.updateRepositories(branches),
+        );
+      },
       refresh: (kind, repoPath) => session.refresh(kind, repoPath),
       setExplicit: (repoPath, branch, pr) =>
         session.setExplicit(repoPath, branch, pr),

@@ -15,6 +15,7 @@ export interface Worktree {
   branch: string;
   commit: string;
   isBare: boolean;
+  isDetached?: boolean;
 }
 
 export type CreateWorktreeResult =
@@ -190,6 +191,7 @@ export function parseWorktreeListOutput(output: string): Worktree[] {
       current.isBare = true;
     } else if (line === "detached") {
       current.branch = "(detached)";
+      current.isDetached = true;
     }
   }
 
@@ -448,7 +450,7 @@ export const liveWorktreeService: WorktreeServiceImplementation = {
         if (exists) {
           const worktrees = yield* listWorktreesImpl(cwd);
           const existing = worktrees.find((worktree) => worktree.path === path);
-          if (existing?.branch === branch) {
+          if (existing?.branch === branch && !existing.isDetached) {
             yield* finishPendingPushRemote(branch, cwd);
             return {
               _tag: "AlreadyExists" as const,
@@ -590,7 +592,11 @@ export const liveWorktreeService: WorktreeServiceImplementation = {
   findWorktreeByBranch: (branch, cwd) =>
     Effect.gen(function* () {
       const worktrees = yield* listWorktreesImpl(cwd);
-      return worktrees.find((worktree) => worktree.branch === branch) ?? null;
+      return (
+        worktrees.find(
+          (worktree) => !worktree.isDetached && worktree.branch === branch,
+        ) ?? null
+      );
     }).pipe(
       Effect.mapError((error) =>
         commandError(

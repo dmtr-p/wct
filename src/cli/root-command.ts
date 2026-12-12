@@ -28,10 +28,6 @@ import {
 } from "./command-metadata";
 import { JsonFlag } from "./json-flag";
 
-function optionToUndefined<A>(option: Option.Option<A>): A | undefined {
-  return Option.isSome(option) ? option.value : undefined;
-}
-
 function validateWorkspaceTarget({
   path,
   branch,
@@ -39,7 +35,7 @@ function validateWorkspaceTarget({
   path: Option.Option<string>;
   branch: Option.Option<string>;
 }) {
-  return optionToUndefined(path) && optionToUndefined(branch)
+  return Option.getOrUndefined(path) && Option.getOrUndefined(branch)
     ? Effect.fail(
         new CliError.ValidationError({
           message: "--path and --branch are mutually exclusive",
@@ -60,7 +56,7 @@ const closeCliCommand = Command.make(
   ({ branches, yes, force, profile }) =>
     closeCommand({
       branches: [...branches],
-      profile: optionToUndefined(profile),
+      profile: Option.getOrUndefined(profile),
       yes,
       force,
     }),
@@ -71,9 +67,9 @@ const downCliCommand = Command.make(
   commandConfig(defs.down),
   ({ path, branch, profile }) =>
     downCommand({
-      profile: optionToUndefined(profile),
-      path: optionToUndefined(path),
-      branch: optionToUndefined(branch),
+      profile: Option.getOrUndefined(profile),
+      path: Option.getOrUndefined(path),
+      branch: Option.getOrUndefined(branch),
     }),
 ).pipe(
   commandMetadata(defs.down),
@@ -104,9 +100,9 @@ const upCliCommand = Command.make(
   ({ noAttach, path, branch, profile }) =>
     upCommand({
       noAttach,
-      path: optionToUndefined(path),
-      branch: optionToUndefined(branch),
-      profile: optionToUndefined(profile),
+      path: Option.getOrUndefined(path),
+      branch: Option.getOrUndefined(branch),
+      profile: Option.getOrUndefined(profile),
     }),
 ).pipe(
   commandMetadata(defs.up),
@@ -118,20 +114,20 @@ const openCliCommand = Command.make(
   commandConfig(defs.open),
   ({ branch, base, existing, noAttach, pr, profile }) =>
     openCommand({
-      branch: optionToUndefined(branch),
-      base: optionToUndefined(base),
+      branch: Option.getOrUndefined(branch),
+      base: Option.getOrUndefined(base),
       existing,
       noAttach,
-      pr: optionToUndefined(pr),
-      profile: optionToUndefined(profile),
+      pr: Option.getOrUndefined(pr),
+      profile: Option.getOrUndefined(profile),
     }),
 ).pipe(
   commandMetadata(defs.open),
   Command.validate(({ branch, base, existing, pr }) => {
-    const prValue = optionToUndefined(pr);
-    const baseValue = optionToUndefined(base);
+    const prValue = Option.getOrUndefined(pr);
+    const baseValue = Option.getOrUndefined(base);
     const message =
-      prValue && optionToUndefined(branch)
+      prValue && Option.getOrUndefined(branch)
         ? "Cannot use --pr together with a branch argument"
         : prValue && baseValue
           ? "Cannot use --pr together with --base"
@@ -151,15 +147,15 @@ const projectsAddCliCommand = Command.make(
   commandConfig(projectDefinitions.add),
   ({ path, name }) =>
     projectsAddCommand({
-      path: optionToUndefined(path),
-      name: optionToUndefined(name),
+      path: Option.getOrUndefined(path),
+      name: Option.getOrUndefined(name),
     }),
 ).pipe(commandMetadata(projectDefinitions.add));
 
 const projectsRemoveCliCommand = Command.make(
   projectDefinitions.remove.name,
   commandConfig(projectDefinitions.remove),
-  ({ path }) => projectsRemoveCommand(optionToUndefined(path)),
+  ({ path }) => projectsRemoveCommand(Option.getOrUndefined(path)),
 ).pipe(commandMetadata(projectDefinitions.remove));
 
 const projectsListCliCommand = Command.make(
@@ -184,7 +180,7 @@ const operationsCliCommand = Command.make(defs.operations.name).pipe(
       operationDefinitions.inspect.name,
       commandConfig(operationDefinitions.inspect),
       ({ branch, repo }) =>
-        inspectOperationCommand({ branch, repo: optionToUndefined(repo) }),
+        inspectOperationCommand({ branch, repo: Option.getOrUndefined(repo) }),
     ).pipe(commandMetadata(operationDefinitions.inspect)),
     Command.make(
       operationDefinitions.reconcile.name,
@@ -199,10 +195,10 @@ const operationsCliCommand = Command.make(defs.operations.name).pipe(
       }) =>
         reconcileOperationCommand({
           branch,
-          repo: optionToUndefined(repo),
-          operation: optionToUndefined(operation),
-          generation: optionToUndefined(generation),
-          reason: optionToUndefined(reason),
+          repo: Option.getOrUndefined(repo),
+          operation: Option.getOrUndefined(operation),
+          generation: Option.getOrUndefined(generation),
+          reason: Option.getOrUndefined(reason),
           acknowledgeUncertainSideEffects,
         }),
     ).pipe(commandMetadata(operationDefinitions.reconcile)),
@@ -211,7 +207,7 @@ const operationsCliCommand = Command.make(defs.operations.name).pipe(
       commandConfig(repositoryOperationDefinitions.inspect),
       ({ repo }) =>
         inspectOperationCommand(
-          { branch: "repository-mutation", repo: optionToUndefined(repo) },
+          { branch: "repository-mutation", repo: Option.getOrUndefined(repo) },
           true,
         ),
     ).pipe(commandMetadata(repositoryOperationDefinitions.inspect)),
@@ -228,10 +224,10 @@ const operationsCliCommand = Command.make(defs.operations.name).pipe(
         reconcileOperationCommand(
           {
             branch: "repository-mutation",
-            repo: optionToUndefined(repo),
-            operation: optionToUndefined(operation),
-            generation: optionToUndefined(generation),
-            reason: optionToUndefined(reason),
+            repo: Option.getOrUndefined(repo),
+            operation: Option.getOrUndefined(operation),
+            generation: Option.getOrUndefined(generation),
+            reason: Option.getOrUndefined(reason),
             acknowledgeUncertainSideEffects,
           },
           true,

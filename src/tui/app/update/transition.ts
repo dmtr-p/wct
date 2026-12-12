@@ -1,54 +1,12 @@
+import type { Layer } from "effect";
 import type { Command, Component } from "effect/ui";
-import type {
-  CancelAllWaits,
-  CancelWait,
-  CaptureConfirmation,
-  DiscoverClients,
-  FetchMergeSnapshot,
-  HandOffSession,
-  JumpToPane,
-  KillPane,
-  OpenPrInBrowser,
-  RefreshPrs,
-  RegisterProject,
-  RemoveProject,
-  RunWorkspaceOperation,
-  ScanRepositories,
-  ScanSessions,
-  SubmitMerge,
-  SwitchToSession,
-  UpdatePrRepositories,
-  WritePrAssociation,
-  ZoomPane,
-} from "../commands";
+import type { CommandsLayer } from "../commands";
 import type { AppMessage } from "../messages";
 import type { AppModel } from "../model";
 
-export type AppCommandServices =
-  | CancelAllWaits
-  | CancelWait
-  | CaptureConfirmation
-  | DiscoverClients
-  | FetchMergeSnapshot
-  | HandOffSession
-  | JumpToPane
-  | KillPane
-  | OpenPrInBrowser
-  | RefreshPrs
-  | RegisterProject
-  | RemoveProject
-  | RunWorkspaceOperation
-  | ScanRepositories
-  | ScanSessions
-  | SubmitMerge
-  | SwitchToSession
-  | UpdatePrRepositories
-  | WritePrAssociation
-  | ZoomPane;
-
 export type AppCommand = Command.Command<
   AppMessage | Component.Noop,
-  AppCommandServices
+  Layer.Success<typeof CommandsLayer>
 >;
 
 /**

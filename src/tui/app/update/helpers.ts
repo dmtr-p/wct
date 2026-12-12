@@ -58,7 +58,7 @@ export const restorePosition = (
 export function refuseIfBusy(
   model: AppModel,
   repoPath: string,
-  worktree: Pick<WorktreeInfo, "branch" | "path">,
+  worktree: Pick<WorktreeInfo, "branch" | "path" | "isDetached">,
 ): AppModel | null {
   const target = worktreeLifecycleTarget(repoPath, worktree);
   const entry = lifecycleEntryFor(model.lifecycle, target);
@@ -84,6 +84,7 @@ export function claimLifecycle(
       ? [...model.lifecycle.values()].find(
           (current) =>
             current.repoPath === entry.repoPath &&
+            !current.isDetached &&
             current.branch === entry.branch,
         )
       : undefined);

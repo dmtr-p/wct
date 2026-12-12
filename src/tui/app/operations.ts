@@ -19,6 +19,7 @@ import {
 } from "../../services/tmux";
 import {
   WorkspaceCloseResult,
+  type WorkspaceOpenResult,
   type WorkspaceOperation,
   type WorkspaceReporter,
   WorkspaceService,
@@ -169,6 +170,7 @@ const switchClientAwayFromSessions = (
         continue;
       const target = workspaceSessionTarget(entry.repoPath, {
         branch: entry.branch,
+        isDetached: entry.isDetached,
         path: entry.worktreePath,
       });
       const owned = findWorkspaceSession(latestSessions, target);
@@ -253,17 +255,10 @@ const runRequest = (
         const message = resolveStartActionMessage(result);
         return {
           warnings: message ? [message] : [],
-          followUp: handoffFollowUp(
-            result.attempts.tmux,
-            request.autoSwitch,
-            result.sessionName,
-            {
-              mainRepoPath: entry.repoPath,
-              worktreePath: request.worktreePath,
-              branch: entry.branch,
-            },
-            { action: "start", completed: "Started" },
-          ),
+          followUp: handoffFollowUp(result, request.autoSwitch, {
+            action: "start",
+            completed: "Started",
+          }),
         } satisfies OperationOutcome;
       }
       case "open": {
@@ -279,81 +274,56 @@ const runRequest = (
         });
         return {
           warnings: result.warnings.map(formatWorkspaceWarning),
-          followUp: handoffFollowUp(
-            result.attempts.tmux,
-            !options.noAttach,
-            result.sessionName,
-            {
-              mainRepoPath: result.mainRepoPath,
-              worktreePath: result.worktreePath,
-              branch: result.branch,
-            },
-            { action: "open", completed: "Opened" },
-          ),
+          followUp: handoffFollowUp(result, !options.noAttach, {
+            action: "open",
+            completed: "Opened",
+          }),
         } satisfies OperationOutcome;
       }
-      case "down": {
-        const moved = yield* switchClientAwayFromSessions(
-          emit,
-          [request.sessionName],
-          [
-            {
-              mainRepoPath: entry.repoPath,
-              worktreePath: request.worktreePath,
-              branch: entry.branch,
-            },
-          ],
-          request.activeEntries,
-        );
-        if (!moved)
-          return yield* commandError(
-            "Cannot safely stop the tmux session because the active client could not be moved away",
-          );
-        emit(AppMessage.MovedClientAway({ key }));
-        const result = yield* service.down({
-          path: request.worktreePath,
-          reporter,
-          ...(request.confirmation
-            ? { confirmation: request.confirmation }
-            : {}),
-        });
-        return {
-          warnings: result.warnings.map(formatWorkspaceWarning),
-          followUp: null,
-        } satisfies OperationOutcome;
-      }
+      case "down":
       case "close": {
         const moved = yield* switchClientAwayFromSessions(
           emit,
           [request.sessionName],
           [
-            {
-              mainRepoPath: entry.repoPath,
-              worktreePath: request.worktreePath,
+            workspaceSessionTarget(entry.repoPath, {
               branch: entry.branch,
-            },
+              isDetached: entry.isDetached,
+              path: request.worktreePath,
+            }),
           ],
           request.activeEntries,
         );
         if (!moved)
           return yield* commandError(
-            "Cannot safely close the worktree because the active tmux client could not be moved away",
+            request.kind === "down"
+              ? "Cannot safely stop the tmux session because the active client could not be moved away"
+              : "Cannot safely close the worktree because the active tmux client could not be moved away",
           );
         emit(AppMessage.MovedClientAway({ key }));
         const options = {
           path: request.worktreePath,
-          cwd: entry.repoPath,
           reporter,
-          ...(request.force ? { force: true } : {}),
           ...(request.confirmation
             ? { confirmation: request.confirmation }
             : {}),
         };
+        if (request.kind === "down") {
+          const result = yield* service.down(options);
+          return {
+            warnings: result.warnings.map(formatWorkspaceWarning),
+            followUp: null,
+          } satisfies OperationOutcome;
+        }
         const result = request.previousClose
           ? yield* service.retryCloseRemoval(request.previousClose, {
               reporter,
             })
-          : yield* service.close(options);
+          : yield* service.close({
+              ...options,
+              cwd: entry.repoPath,
+              ...(request.force ? { force: true } : {}),
+            });
         return {
           warnings: result.warnings.map(formatWorkspaceWarning),
           followUp:
@@ -366,14 +336,24 @@ const runRequest = (
   });
 
 function handoffFollowUp(
-  tmux: WorkspaceUpResult["attempts"]["tmux"],
+  result: WorkspaceOpenResult | WorkspaceUpResult,
   autoSwitch: boolean,
-  sessionName: string,
-  target: { mainRepoPath: string; worktreePath: string; branch: string },
   wording: { action: "open" | "start"; completed: "Opened" | "Started" },
 ): LifecycleFollowUp | null {
+  const {
+    attempts: { tmux },
+    sessionName,
+    mainRepoPath,
+    worktreePath,
+    branch,
+  } = result;
   if (!autoSwitch || !tmux.attempted || !tmux.ok) return null;
-  return { type: "handoff", sessionName, target, wording };
+  return {
+    type: "handoff",
+    sessionName,
+    target: { mainRepoPath, worktreePath, branch },
+    wording,
+  };
 }
 
 /**

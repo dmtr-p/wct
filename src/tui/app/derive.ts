@@ -54,8 +54,8 @@ const filterRepos = memo(
         ...repo,
         worktrees: repo.worktrees.filter(
           (wt) =>
-            worktreeLabel(wt.branch, wt.path).toLowerCase().includes(q) ||
-            (wt.branch === "(detached)" && wt.path.toLowerCase().includes(q)) ||
+            worktreeLabel(wt).toLowerCase().includes(q) ||
+            (wt.isDetached && wt.path.toLowerCase().includes(q)) ||
             repo.project.toLowerCase().includes(q),
         ),
       }))
@@ -137,7 +137,6 @@ export interface Derived {
   readonly filteredRepos: RepoInfo[];
   readonly detachedPaths: ReadonlySet<string>;
   readonly panes: Map<string, PaneInfo[]>;
-  readonly prData: Map<WorkspaceIdentityKey, PrFacts>;
   readonly agents: WorkspaceAgentSnapshot;
   readonly treeItems: TreeItem[];
   readonly rows: TreeRow[];
@@ -270,7 +269,8 @@ function compute(model: AppModel): Derived {
           repo.worktrees.some(
             (wt) =>
               wt.path === agentCloseMode.worktreePath &&
-              wt.branch === agentCloseMode.branch,
+              wt.branch === agentCloseMode.branch &&
+              Boolean(wt.isDetached) === Boolean(agentCloseMode.isDetached),
           ),
       )
     : false;
@@ -322,7 +322,6 @@ function compute(model: AppModel): Derived {
     filteredRepos,
     detachedPaths: detachedPaths(model.repos),
     panes,
-    prData,
     agents,
     treeItems,
     rows,

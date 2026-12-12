@@ -8,7 +8,6 @@ import type { AppModel } from "../../../src/tui/app/model";
 import type { OperationRequest } from "../../../src/tui/app/operations";
 import { workspaceIdentityKey } from "../../../src/tui/lifecycle";
 import { prMenuOptions } from "../../../src/tui/pr-actions";
-import { worktreeExpansionKey } from "../../../src/tui/tree-helpers";
 import { prFacts } from "../../helpers/pr";
 import {
   commandArgs,
@@ -22,7 +21,7 @@ import {
 } from "./fixtures";
 
 const FEATURE = `${REPO}-feature`;
-const featureKey = worktreeExpansionKey(REPO, "feature", FEATURE);
+const featureKey = workspaceIdentityKey(REPO, "feature");
 const RUN = "wct/tui/RunWorkspaceOperation";
 
 function selectFeature(model = loaded()): AppModel {

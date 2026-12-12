@@ -31,6 +31,7 @@ export function project(name: string, paths?: readonly string[]): RepoInfo {
     profileNames: [],
     worktrees: (paths ?? [`${repoPath}/${name}-branch`]).map((path) => ({
       branch: paths ? "(detached)" : basename(path),
+      isDetached: Boolean(paths),
       path,
       isMainWorktree: false,
       changedFiles: 0,

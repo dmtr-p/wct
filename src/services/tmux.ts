@@ -391,7 +391,6 @@ function listSessionsImpl({
             ownership: {
               ...ownership,
               ...paths,
-              branch: ownership.branch === "(detached)" ? "" : ownership.branch,
             },
           };
         });

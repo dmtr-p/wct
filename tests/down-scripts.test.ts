@@ -398,6 +398,20 @@ describe("down scripts", () => {
     expect(await trace()).toEqual(["kill", "matched", "manual", "base"]);
   });
 
+  test("a branch named (detached) uses its profile and Git branch in down scripts", async () => {
+    branch = "(detached)";
+    await config({
+      profiles: {
+        matching: {
+          match: "*",
+          down: [script("matched", '; test "$WCT_BRANCH" = "(detached)"')],
+        },
+      },
+    });
+    await runBunPromise(withTestServices(operation("down"), overrides()));
+    expect(await trace()).toEqual(["kill", "matched"]);
+  });
+
   test("detached HEAD uses base scripts unless explicitly selecting a profile", async () => {
     branch = null;
     await config({

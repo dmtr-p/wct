@@ -27,20 +27,12 @@ export interface CloseOptions {
   force?: boolean;
 }
 
-function jsonAborted(
-  branch: string,
-  worktreePath: string,
-  sessionName: string,
-  reason: string,
-) {
-  return {
-    operation: "close",
-    status: "aborted",
-    branch,
-    worktreePath,
-    sessionName,
-    reason,
-  } as const;
+function confirmClose(message: string) {
+  return Effect.mapError(confirm(message), (error) =>
+    commandError("tmux_error", "Confirmation prompt failed", error),
+  ).pipe(
+    Effect.tap((accepted) => (accepted ? Effect.void : logger.info("Aborted"))),
+  );
 }
 
 export function closeCommand(
@@ -50,9 +42,7 @@ export function closeCommand(
     const { branches, yes = false, force = false } = options;
     const branchQueue = [...branches];
     let deferredCurrentSessionBranch = false;
-    const results: Array<
-      WorkspaceCloseResult | ReturnType<typeof jsonAborted>
-    > = [];
+    const results: WorkspaceCloseResult[] = [];
     const json = yield* JsonFlag;
     const reporter = withWorkspaceWaitReporter(
       json ? undefined : createDownHumanReporter(yield* Stdio.Stdio),
@@ -74,7 +64,6 @@ export function closeCommand(
         "worktree_error",
         "Could not determine repository root",
       );
-    let processedCount = 0;
 
     while (branchQueue.length > 0) {
       const branch = branchQueue.shift();
@@ -121,60 +110,37 @@ export function closeCommand(
 
       if (!json && branches.length > 1) {
         yield* logger.info(
-          `Closing branch '${branch}' (${processedCount + 1}/${branches.length})`,
+          `Closing branch '${branch}' (${results.length + 1}/${branches.length})`,
         );
       }
 
       if (!yes) {
-        const confirmed = yield* Effect.mapError(
-          confirm(
+        if (json) {
+          yield* jsonSuccess([
+            {
+              operation: "close",
+              status: "aborted",
+              branch,
+              worktreePath,
+              sessionName,
+              reason: "confirmation_declined",
+            },
+          ]);
+          return;
+        }
+        if (
+          !(yield* confirmClose(
             `Close worktree '${branch}' and stop tmux session '${sessionName}'?`,
-          ),
-          (error) =>
-            commandError("tmux_error", "Confirmation prompt failed", error),
-        );
-        if (!confirmed) {
-          if (!json) {
-            yield* logger.info("Aborted");
-          } else {
-            results.push(
-              jsonAborted(
-                branch,
-                worktreePath,
-                sessionName,
-                "confirmation_declined",
-              ),
-            );
-            yield* jsonSuccess(results);
-          }
+          ))
+        )
           return;
-        }
-      }
-
-      if (currentSession === sessionName && !yes) {
-        const confirmed = yield* Effect.mapError(
-          confirm(
+        if (
+          currentSession === sessionName &&
+          !(yield* confirmClose(
             "You are inside this tmux session. It will be stopped. Continue?",
-          ),
-          (error) =>
-            commandError("tmux_error", "Confirmation prompt failed", error),
-        );
-        if (!confirmed) {
-          if (!json) {
-            yield* logger.info("Aborted");
-          } else {
-            results.push(
-              jsonAborted(
-                branch,
-                worktreePath,
-                sessionName,
-                "current_session_confirmation_declined",
-              ),
-            );
-            yield* jsonSuccess(results);
-          }
+          ))
+        )
           return;
-        }
       }
 
       let result = yield* WorkspaceService.use((service) =>
@@ -192,43 +158,23 @@ export function closeCommand(
       );
       const stoppedSession = result.existed;
 
-      if (result.status === "blocked_by_changes") {
-        if (!force) {
-          if (!yes) {
-            const forceConfirmed = yield* Effect.mapError(
-              confirm("Worktree has uncommitted changes. Force remove anyway?"),
-              (error) =>
-                commandError("tmux_error", "Confirmation prompt failed", error),
-            );
-            if (!forceConfirmed) {
-              if (!json) {
-                yield* logger.info("Aborted");
-              } else {
-                results.push(
-                  jsonAborted(
-                    branch,
-                    worktreePath,
-                    sessionName,
-                    "force_confirmation_declined",
-                  ),
-                );
-                yield* jsonSuccess(results);
-              }
-              return;
-            }
-          }
-          result = yield* WorkspaceService.use((service) =>
-            service.retryCloseRemoval(result, reporter ? { reporter } : {}),
-          );
-        }
-
-        if (result.status === "blocked_by_changes") {
-          return yield* commandError(
-            "worktree_remove_failed",
-            "Failed to force remove worktree with uncommitted changes.",
-          );
-        }
+      if (result.status === "blocked_by_changes" && !force) {
+        if (
+          !yes &&
+          !(yield* confirmClose(
+            "Worktree has uncommitted changes. Force remove anyway?",
+          ))
+        )
+          return;
+        result = yield* WorkspaceService.use((service) =>
+          service.retryCloseRemoval(result, reporter ? { reporter } : {}),
+        );
       }
+      if (result.status === "blocked_by_changes")
+        return yield* commandError(
+          "worktree_remove_failed",
+          "Failed to force remove worktree with uncommitted changes.",
+        );
 
       if (!json) {
         if (stoppedSession) {
@@ -236,12 +182,9 @@ export function closeCommand(
         } else {
           yield* logger.info(`No tmux session '${result.sessionName}' found`);
         }
-      }
-      if (!json) {
         yield* logger.success(`Removed worktree '${branch}'`);
       }
       results.push(result);
-      processedCount += 1;
     }
 
     if (json) {

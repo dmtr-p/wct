@@ -43,19 +43,19 @@ export function copyFor(mode: ConfirmMode): {
     case "ConfirmDown":
       return {
         title: "Stop Session",
-        question: `Stop session for ${worktreeLabel(mode.branch, mode.worktreePath, true)}?`,
+        question: `Stop session for ${worktreeLabel(mode, true)}?`,
         confirmLabel: "enter:confirm",
       };
     case "ConfirmClose":
       return {
         title: "Close Worktree",
-        question: `Close worktree ${worktreeLabel(mode.branch, mode.worktreePath, true)}?`,
+        question: `Close worktree ${worktreeLabel(mode, true)}?`,
         confirmLabel: "enter:confirm",
       };
     case "ConfirmCloseForce":
       return {
         title: "Force Close Worktree",
-        question: `${worktreeLabel(mode.branch, mode.worktreePath, true)} has uncommitted changes`,
+        question: `${worktreeLabel(mode, true)} has uncommitted changes`,
         confirmLabel: "enter:force close",
       };
     case "ConfirmRemoveProject":

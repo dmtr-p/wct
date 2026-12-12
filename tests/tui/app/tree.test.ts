@@ -1,12 +1,15 @@
 import { describe, expect, test } from "vitest";
-import { RegistrationId } from "../../../src/services/identities";
+import {
+  RegistrationId,
+  worktreeIdentityKey,
+} from "../../../src/services/identities";
 import { derive } from "../../../src/tui/app/derive";
 import { AppMessage } from "../../../src/tui/app/messages";
 import type { AppModel } from "../../../src/tui/app/model";
 import { update } from "../../../src/tui/app/update";
 import { copyFor } from "../../../src/tui/confirm";
 import { workspaceIdentityKey } from "../../../src/tui/lifecycle";
-import { worktreeExpansionKey } from "../../../src/tui/tree-helpers";
+import { worktreeLabel } from "../../../src/tui/tree-helpers";
 import { Mode, type RepoInfo } from "../../../src/tui/types";
 import {
   clampListScrollOffset,
@@ -54,8 +57,8 @@ const twins = (name = "org/shared") => [
   project(A, "repo-a", [BRANCH], name),
   project(B, "repo-b", [BRANCH], name),
 ];
-const keyA = worktreeExpansionKey(A, BRANCH, `${A}-wt-0`);
-const keyB = worktreeExpansionKey(B, BRANCH, `${B}-wt-0`);
+const keyA = workspaceIdentityKey(A, BRANCH);
+const keyB = workspaceIdentityKey(B, BRANCH);
 
 let seq = 10;
 const scanned = (repos: RepoInfo[]) =>
@@ -289,6 +292,7 @@ describe("Workspace expansion identity", () => {
       ...detached,
       worktrees: ["scratch-one", "scratch-two"].map((name) => ({
         branch: "(detached)",
+        isDetached: true,
         path: `/tmp/wct-tree/${name}`,
         isMainWorktree: false,
         changedFiles: 0,
@@ -305,10 +309,53 @@ describe("Workspace expansion identity", () => {
     ).toEqual(["/tmp/wct-tree/scratch-two"]);
   });
 
+  test("a branch named (detached) keeps its own label, search results and expansion", () => {
+    const branch = "(detached)";
+    const base = project(A, "repo-a", [branch]);
+    const named = {
+      branch,
+      path: "/literal/scratch",
+      isMainWorktree: false,
+      changedFiles: 0,
+      sync: null,
+    };
+    const detached = { ...named, path: "/other/scratch", isDetached: true };
+    const current = loaded([{ ...base, worktrees: [named, detached] }]);
+    expect(worktreeLabel(named)).toBe(branch);
+    expect(worktreeLabel(detached)).toBe("scratch (detached)");
+    expect(derive(current).detachedPaths.size).toBe(0);
+    const search = send(
+      current,
+      key("/"),
+      AppMessage.UpdatedSearch({ value: "scratch" }),
+    ).model;
+    expect(derive(search).filteredRepos[0]?.worktrees).toEqual([detached]);
+    const expanded = send(current, ...keys("down", "right")).model;
+    expect(expanded.expandedWorkspaceKeys).toEqual(
+      new Set([workspaceIdentityKey(A, branch)]),
+    );
+    const dialog = send(current, ...keys("down", "d")).model.mode;
+    if (dialog.type !== "ConfirmDown")
+      throw new Error("expected Down confirmation");
+    expect(copyFor(dialog).question).toBe("Stop session for (detached)?");
+    expect(dialog.confirmation?.target.branch).toBe(branch);
+    const other = send(current, ...keys("down", "down", "d")).model.mode;
+    if (other.type !== "ConfirmDown")
+      throw new Error("expected Down confirmation");
+    expect(other.confirmation?.target.branch).toBe("");
+    expect(copyFor(other).question).toBe(
+      "Stop session for /other/scratch (detached)?",
+    );
+  });
+
   test("double-clicking detached checkouts toggles each path independently", () => {
-    const detached = project(A, "repo-a", ["(detached)", "(detached)"]);
-    const first = worktreeExpansionKey(A, "(detached)", `${A}-wt-0`);
-    const second = worktreeExpansionKey(A, "(detached)", `${A}-wt-1`);
+    const base = project(A, "repo-a", ["(detached)", "(detached)"]);
+    const detached = {
+      ...base,
+      worktrees: base.worktrees.map((wt) => ({ ...wt, isDetached: true })),
+    };
+    const first = worktreeIdentityKey(A, `${A}-wt-0`);
+    const second = worktreeIdentityKey(A, `${A}-wt-1`);
     const both = doubleClick(doubleClick(loaded([detached]), 1), 2);
     expect(both.expandedWorkspaceKeys).toEqual(new Set([first, second]));
     expect(doubleClick(both, 1).expandedWorkspaceKeys).toEqual(
@@ -676,6 +723,7 @@ describe("inline confirmation", () => {
   test("detached confirmations name the checkout path", () => {
     const target = {
       branch: "(detached)",
+      isDetached: true,
       worktreePath: "/tmp/other/scratch",
       repoPath: "/tmp/myapp",
       project: "myapp",

@@ -5,6 +5,7 @@ import {
   lifecycleBusyMessage,
   type LifecycleEntry,
   lifecycleIdentityKey,
+  worktreeLifecycleTarget,
 } from "../../lifecycle";
 import type { OpenModalResult } from "../../modals/OpenModal";
 import { resolveWorktreeSession } from "../../session-utils";
@@ -74,6 +75,7 @@ function startOperation(
 export interface StartWorkspaceTarget {
   readonly repoPath: string;
   readonly branch: string;
+  readonly isDetached?: boolean;
   readonly worktreePath: string;
   readonly project: string;
   readonly profile?: string | undefined;
@@ -91,6 +93,7 @@ function startWorkspace(
       repoPath: target.repoPath,
       project: target.project,
       branch: target.branch,
+      isDetached: target.isDetached,
       worktreePath: target.worktreePath,
       phase: { _tag: "Preparing" },
     },
@@ -164,10 +167,8 @@ export function handleSpaceSwitch(model: AppModel): Transition {
     );
   }
   return startWorkspace(clearError(model), {
-    worktreePath: worktree.path,
-    repoPath: repo.repoPath,
+    ...worktreeLifecycleTarget(repo.repoPath, worktree),
     project: repo.project,
-    branch: worktree.branch,
     autoSwitch: model.client !== null,
   });
 }
@@ -205,19 +206,14 @@ function confirmTarget(
     repo.repoPath,
     worktree,
   );
+  const lifecycleTarget = worktreeLifecycleTarget(repo.repoPath, worktree);
   return {
     target,
     session,
     fields: {
       sessionName: name,
-      branch: worktree.branch,
-      worktreePath: worktree.path,
-      workspaceKey: worktreeExpansionKey(
-        repo.repoPath,
-        worktree.branch,
-        worktree.path,
-      ),
-      repoPath: repo.repoPath,
+      ...lifecycleTarget,
+      workspaceKey: worktreeExpansionKey(lifecycleTarget),
       project: repo.project,
     },
   };
@@ -313,7 +309,9 @@ export function prepareRemoveProject(model: AppModel): Transition {
 
 export function prepareOpenModal(model: AppModel): Transition {
   const { selectedRepo: repo, selectedWorktree } = derive(model);
-  const base = repo?.baseBranch || selectedWorktree?.worktree.branch;
+  const selected = selectedWorktree?.worktree;
+  const base =
+    repo?.baseBranch || (selected?.isDetached ? undefined : selected?.branch);
   const next = withReturnMode(
     model,
     "modal",
@@ -343,11 +341,8 @@ export function prepareUpModal(model: AppModel): Transition {
   const { repo, worktree } = target;
   const refused = refuseIfBusy(model, repo.repoPath, worktree);
   if (refused) return to(refused);
-  const workspaceKey = worktreeExpansionKey(
-    repo.repoPath,
-    worktree.branch,
-    worktree.path,
-  );
+  const lifecycleTarget = worktreeLifecycleTarget(repo.repoPath, worktree);
+  const workspaceKey = worktreeExpansionKey(lifecycleTarget);
   const next = withReturnMode(
     capturePosition(model, "up"),
     "upModal",
@@ -358,10 +353,8 @@ export function prepareUpModal(model: AppModel): Transition {
   return to(
     withMode(next, {
       type: "UpModal",
-      worktreePath: worktree.path,
+      ...lifecycleTarget,
       workspaceKey,
-      repoPath: repo.repoPath,
-      branch: worktree.branch,
       project: repo.project,
       profileNames: repo.profileNames,
     }),
@@ -490,6 +483,7 @@ export function submitConfirm(model: AppModel): Transition {
           repoPath: mode.repoPath,
           project: mode.project,
           branch: mode.branch,
+          isDetached: mode.isDetached,
           worktreePath: mode.worktreePath,
           phase: { _tag: "Preparing" },
         },
@@ -518,6 +512,7 @@ export function submitConfirm(model: AppModel): Transition {
           repoPath: mode.repoPath,
           project: mode.project,
           branch: mode.branch,
+          isDetached: mode.isDetached,
           worktreePath: mode.worktreePath,
           phase: { _tag: "Preparing" },
         },
@@ -576,10 +571,8 @@ function removeProject(
       next,
       {
         operation: "down",
-        repoPath,
+        ...worktreeLifecycleTarget(repoPath, worktree),
         project,
-        branch: worktree.branch,
-        worktreePath: worktree.path,
         phase: { _tag: "Preparing" },
       },
       { confirm: model.mode },
@@ -613,12 +606,10 @@ function finishLifecycle(
   if (entry?.operation === "open" && validated) {
     const worktree = validated
       .find((repo) => repo.repoPath === entry.repoPath)
-      ?.worktrees.find((wt) => wt.branch === entry.branch);
+      ?.worktrees.find((wt) => !wt.isDetached && wt.branch === entry.branch);
     if (worktree) {
       const discovered = worktreeExpansionKey(
-        entry.repoPath,
-        worktree.branch,
-        worktree.path,
+        worktreeLifecycleTarget(entry.repoPath, worktree),
       );
       if (!next.expandedWorkspaceKeys.has(discovered))
         next = {
@@ -666,11 +657,7 @@ function closeBlocked(
     return model;
   }
   const worktreePath = entry.worktreePath ?? "";
-  const workspaceKey = worktreeExpansionKey(
-    entry.repoPath,
-    entry.branch,
-    worktreePath,
-  );
+  const workspaceKey = worktreeExpansionKey(entry);
   const captured = withReturnMode(
     context.agentItemId ? model : capturePosition(model, "close", true),
     "confirmClose",
@@ -682,6 +669,7 @@ function closeBlocked(
     ...(context.agentItemId ? { agentItemId: context.agentItemId } : {}),
     sessionName: entry.shutdownSession?.name ?? "",
     branch: entry.branch,
+    isDetached: entry.isDetached,
     worktreePath,
     workspaceKey,
     repoPath: entry.repoPath,
@@ -833,6 +821,7 @@ export const actionHandlers = {
       repoPath: mode.repoPath,
       project: mode.project,
       branch: mode.branch,
+      isDetached: mode.isDetached,
       profile,
       autoSwitch,
     });

@@ -13,6 +13,7 @@ interface WorkspaceDialogTarget {
   workspaceKey: WorkspaceIdentityKey;
   repoPath: string;
   branch: string;
+  isDetached?: boolean;
   project: string;
 }
 

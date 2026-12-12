@@ -449,6 +449,24 @@ describe("lifecycle progress and validation", () => {
     });
   });
 
+  test("handoff uses the resolved branch for detached HEAD", async () => {
+    const w = world({
+      up: () =>
+        Effect.succeed(
+          upResult({ branch: "", attempts: { tmux: startedTmux } }),
+        ),
+    });
+    const entry = lifecycleEntry("up", {
+      branch: "(detached)",
+      isDetached: true,
+    });
+    const result = finished(await run(w, up({ entry, autoSwitch: true })));
+    expect(result.followUp).toMatchObject({
+      type: "handoff",
+      target: { branch: "" },
+    });
+  });
+
   test("an up without a tmux attempt reports no tmux phase", async () => {
     const messages = await run(world(), up());
     expect(tags(messages)).toEqual([
@@ -974,6 +992,7 @@ describe("down and client handoff", () => {
         down([
           lifecycleEntry(operation, {
             branch: "(detached)",
+            isDetached: true,
             worktreePath: "/worktrees/closing",
             ...(listedWithoutOwnership ? { shutdownSession: closing } : {}),
           }),

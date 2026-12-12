@@ -13,7 +13,7 @@ import { Mode, type RepoInfo, type TmuxSessionInfo } from "../types";
 import { opaque } from "./opaque";
 import { emptyPrState, type PrState } from "./services";
 
-export interface AgentNavigationState {
+interface AgentNavigationState {
   /** Undefined allows initial selection once agents arrive; null keeps a lost
    * foreground generation deselected until the user selects a row. */
   readonly selection: string | null | undefined;
@@ -24,7 +24,7 @@ export interface AgentNavigationState {
   readonly revealKey: string;
 }
 
-export interface OpenModalContext {
+interface OpenModalContext {
   readonly instance: number;
   readonly base: string;
   readonly profileNames: string[];
@@ -33,7 +33,7 @@ export interface OpenModalContext {
 }
 
 /** Where a dialog returns when it closes. Captured when it opens. */
-export interface ReturnModes {
+interface ReturnModes {
   readonly confirmDown: Mode;
   readonly agentKill: Mode;
   readonly confirmClose: Mode;

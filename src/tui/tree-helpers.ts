@@ -713,7 +713,7 @@ export function scrollToKeepVisible(
   return offset;
 }
 
-export function lifecycleProgressRowIndex(
+function lifecycleProgressRowIndex(
   rows: TreeRow[],
   repos: RepoInfo[],
   mainRepoPath: string,
@@ -735,7 +735,7 @@ export function lifecycleProgressRowIndex(
   return null;
 }
 
-export interface LifecycleReveal {
+interface LifecycleReveal {
   /** The operation key to mark revealed, so this happens exactly once. */
   key: WorkspaceIdentityKey;
   scrollOffset: number;

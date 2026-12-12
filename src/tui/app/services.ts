@@ -68,7 +68,7 @@ export const ObservedClients = Schema.Struct({
 });
 export type ObservedClients = typeof ObservedClients.Type;
 
-export interface TuiObservationApi {
+interface TuiObservationApi {
   readonly nextSeq: Effect.Effect<number>;
   readonly repositories: Effect.Effect<ObservedRepos>;
   readonly sessions: Effect.Effect<ObservedSessions>;
@@ -138,7 +138,7 @@ export const TuiObservationLayer = Layer.effect(
  * Acquisition waits are cancelled from input, so their signals live outside
  * the Model, keyed by Workspace Identity.
  */
-export interface WaitCancellationsApi {
+interface WaitCancellationsApi {
   readonly register: (key: string) => Effect.Effect<AbortSignal>;
   readonly release: (key: string, signal: AbortSignal) => Effect.Effect<void>;
   readonly cancel: (key: string) => Effect.Effect<void>;
@@ -340,7 +340,7 @@ export const AgentObservation = Schema.Struct({
 });
 export type AgentObservation = typeof AgentObservation.Type;
 
-export interface AgentObserverApi {
+interface AgentObserverApi {
   /** Observes `targets` about once a second, starting from the last snapshot. */
   readonly observe: (
     targets: ReadonlySet<string>,

@@ -1,4 +1,3 @@
-// effect/ui and @effect/ui-opentui are @stability experimental throughout.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

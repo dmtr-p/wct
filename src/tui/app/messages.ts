@@ -34,19 +34,10 @@ export const LifecycleFollowUp = Schema.Union([
 ]);
 export type LifecycleFollowUp = typeof LifecycleFollowUp.Type;
 
-const KeyFields = {
-  key: Schema.String,
-  sequence: Schema.String,
-  ctrl: Schema.Boolean,
-  shift: Schema.Boolean,
-  meta: Schema.Boolean,
-  editable: Schema.Boolean,
-};
-
 export const AppMessage = UiSchema.TaggedEnum({
   // Terminal
   ResizedTerminal: { width: Schema.Int, height: Schema.Int },
-  PressedKey: KeyFields,
+  PressedKey: { key: Schema.String, ctrl: Schema.Boolean },
 
   // Mouse
   ClickedTreeRow: {

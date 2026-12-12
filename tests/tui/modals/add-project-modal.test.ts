@@ -348,7 +348,8 @@ describe("AddProjectModal terminal", () => {
       yield* app.pressArrow("right");
       yield* waitForReads(app);
       const completed = app.captureFrame();
-      assert.include(completed, `${root}/alpha-repo/`);
+      // Long temporary paths scroll horizontally. The submission checks the full path.
+      assert.include(completed, "/alpha-repo/");
       assert.include(completed, "Path ✓");
 
       yield* app.pressKey(CTRL_ENTER);
@@ -375,8 +376,8 @@ describe("AddProjectModal terminal", () => {
           Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
       );
       const app = yield* OpenTuiTest.mount(
-        Host,
-        {},
+        AddProjectModal,
+        { width: 90 },
         { width: 100, height: 24 },
       );
       yield* app.pressKey(BACKSPACE);
@@ -393,11 +394,13 @@ describe("AddProjectModal terminal", () => {
       app.setup.mockInput.pressArrow("right", { super: true });
       app.setup.mockInput.pressArrow("right", { meta: true });
       yield* waitForReads(app);
-      assert.notInclude(app.captureFrame(), `${root}/alpine/`);
+      assert.strictEqual(app.root.model()?.path, `${root}/al`);
+      assert.include(app.captureFrame(), "▸ alpine/");
 
       yield* app.pressArrow("right");
       yield* waitForReads(app);
-      assert.include(app.captureFrame(), `${root}/alpine/`);
+      assert.strictEqual(app.root.model()?.path, `${root}/alpine/`);
+      assert.include(app.captureFrame(), "/alpine/");
     }).pipe(Effect.provide(BunServices.layer), Effect.scoped),
   );
 

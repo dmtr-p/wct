@@ -17,7 +17,7 @@ Each permit covers one subprocess from launch through output collection and
 scoped cleanup. Sequential Git fallback reads acquire separately; enclosing
 scans do not acquire permits. Cancelling queued reads removes their wait, and
 cancelling running reads cleans up their subprocess before releasing the permit.
-Unmount cancels all outstanding observations.
+Closing the TUI scope interrupts outstanding observations.
 
 Lifecycle and setup actions and GitHub requests do not use this budget.
 Independent scans retain their own results; they are not coalesced or replaced
@@ -28,14 +28,13 @@ instance in one process, without coordinating separate CLI processes.
 
 Repository, session/pane, and client observations track separate request
 generations. Scans may overlap, but a result cannot replace state published by
-a newer request. Session and pane results publish together. Cancellation and
-unmount prevent later publication; successful client switching or detachment
-invalidates pending client observations.
+a newer request. Session and pane results publish together. A successful
+client switch or detach supersedes pending client observations.
 
 A refresh still returns its own snapshot to an active lifecycle caller when a
 newer snapshot is already displayed. This lets each Workspace Operation validate
-against the scan it requested. Failed or cancelled repository refreshes return
-null and retain the previous tree. Individual repository inspection failures
+against the scan it requested. Failed repository refreshes return null
+and retain the previous tree. Individual repository inspection failures
 produce repository-local errors; status failures use zero changed files and
 unknown sync status without printing CLI warnings. Failed session discovery
 clears the session and pane snapshot.

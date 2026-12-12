@@ -201,7 +201,16 @@ describe("periodic and secondary messages", () => {
     const onBranch = send(expanded, key("z"));
     expect(commandNames(onBranch)).not.toContain("wct/tui/ZoomPane");
 
-    const onPane = send(expanded, ...keys("down", "down"), key("z"));
+    expect(send(expanded, key("x")).model.mode).toEqual(expanded.mode);
+    const selected = send(expanded, ...keys("down", "down")).model;
+    expect(commandArgs(send(selected, key("r")), "wct/tui/RefreshPrs")).toEqual(
+      {
+        kind: "manual",
+        repoPath: REPO,
+      },
+    );
+    const onPane = send(selected, key("z"));
+    expect(commandNames(onPane)).toEqual(["wct/tui/ZoomPane"]);
     expect(commandArgs(onPane, "wct/tui/ZoomPane")).toEqual({ paneId: "%7" });
     expect(onPane.model.work).toBe(1);
     expect(send(onPane.model, AppMessage.CompletedPaneZoom()).model.work).toBe(

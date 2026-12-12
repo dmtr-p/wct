@@ -8,7 +8,6 @@ import {
 import type { OpenModalResult } from "../../modals/OpenModal";
 import { resolveWorktreeSession } from "../../session-utils";
 import {
-  resolveSelectedWorktreeTarget,
   resolveTreeReturnMode,
   worktreeExpansionKey,
 } from "../../tree-helpers";
@@ -138,17 +137,11 @@ export function activateDetail(
 }
 
 export function handleSpaceSwitch(model: AppModel): Transition {
-  const { treeItems, filteredRepos } = derive(model);
-  const selectedIndex = model.nav.selectedIndex;
-  const item = treeItems[selectedIndex];
+  const { treeItems, selectedWorktree: target } = derive(model);
+  const item = treeItems[model.nav.selectedIndex];
   if (!item) return to(model);
   if (item.type === "detail" && item.activation)
     return activateDetail(model, item.activation);
-  const target = resolveSelectedWorktreeTarget(
-    filteredRepos,
-    treeItems,
-    selectedIndex,
-  );
   if (!target) return to(model);
   const { repo, worktree } = target;
   const refused = refuseIfBusy(model, repo.repoPath, worktree);
@@ -230,12 +223,7 @@ function confirmTarget(
 }
 
 export function handleDownSelectedWorktree(model: AppModel): Transition {
-  const { treeItems, filteredRepos } = derive(model);
-  const target = resolveSelectedWorktreeTarget(
-    filteredRepos,
-    treeItems,
-    model.nav.selectedIndex,
-  );
+  const target = derive(model).selectedWorktree;
   if (!target) return to(model);
   const { repo, worktree } = target;
   const refused = refuseIfBusy(model, repo.repoPath, worktree);
@@ -287,24 +275,20 @@ function handleCloseWorktree(
 }
 
 export function handleCloseSelectedWorktree(model: AppModel): Transition {
-  const { treeItems, filteredRepos } = derive(model);
-  const target = resolveSelectedWorktreeTarget(
-    filteredRepos,
-    treeItems,
-    model.nav.selectedIndex,
-  );
-  return target
-    ? handleCloseWorktree(model, target.repo, target.worktree)
-    : to(model);
+  const target = derive(model).selectedWorktree;
+  if (
+    !target ||
+    (model.mode.type === "Navigate" && target.index !== model.nav.selectedIndex)
+  )
+    return to(model);
+  return handleCloseWorktree(model, target.repo, target.worktree);
 }
 
 export function prepareRemoveProject(model: AppModel): Transition {
-  const { treeItems, filteredRepos } = derive(model);
-  const item = treeItems[model.nav.selectedIndex];
-  if (item?.type !== "repo") return to(model);
-  const filtered = filteredRepos[item.repoIndex];
+  const { treeItems, selectedRepo } = derive(model);
+  if (treeItems[model.nav.selectedIndex]?.type !== "repo") return to(model);
   const repo = model.repos.find(
-    (candidate) => candidate.repoPath === filtered?.repoPath,
+    (candidate) => candidate.repoPath === selectedRepo?.repoPath,
   );
   if (!repo) return to(model);
   for (const active of model.lifecycle.values())
@@ -326,12 +310,8 @@ export function prepareRemoveProject(model: AppModel): Transition {
 }
 
 export function prepareOpenModal(model: AppModel): Transition {
-  const { treeItems, filteredRepos } = derive(model);
-  const selected = treeItems[model.nav.selectedIndex];
-  const repo = selected ? filteredRepos[selected.repoIndex] : undefined;
-  let base = repo?.baseBranch;
-  if (repo && selected && selected.type !== "repo" && !base)
-    base = repo.worktrees[selected.worktreeIndex]?.branch;
+  const { selectedRepo: repo, selectedWorktree } = derive(model);
+  const base = repo?.baseBranch || selectedWorktree?.worktree.branch;
   const next = withReturnMode(
     model,
     "modal",
@@ -356,12 +336,7 @@ export function prepareOpenModal(model: AppModel): Transition {
 }
 
 export function prepareUpModal(model: AppModel): Transition {
-  const { treeItems, filteredRepos } = derive(model);
-  const target = resolveSelectedWorktreeTarget(
-    filteredRepos,
-    treeItems,
-    model.nav.selectedIndex,
-  );
+  const target = derive(model).selectedWorktree;
   if (!target) return to(model);
   const { repo, worktree } = target;
   const refused = refuseIfBusy(model, repo.repoPath, worktree);
@@ -379,17 +354,15 @@ export function prepareUpModal(model: AppModel): Transition {
       : Mode.Navigate,
   );
   return to(
-    withMode(
-      next,
-      Mode.UpModal({
-        worktreePath: worktree.path,
-        workspaceKey,
-        repoPath: repo.repoPath,
-        branch: worktree.branch,
-        project: repo.project,
-        profileNames: repo.profileNames,
-      }),
-    ),
+    withMode(next, {
+      type: "UpModal",
+      worktreePath: worktree.path,
+      workspaceKey,
+      repoPath: repo.repoPath,
+      branch: worktree.branch,
+      project: repo.project,
+      profileNames: repo.profileNames,
+    }),
   );
 }
 

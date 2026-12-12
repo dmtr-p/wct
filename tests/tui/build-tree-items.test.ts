@@ -9,7 +9,7 @@ import {
   resolveConfirmationAnchorItemIndex,
   resolveSelectedPane,
 } from "../../src/tui/tree-helpers";
-import { Mode, type PaneInfo, type TreeItem } from "../../src/tui/types";
+import type { Mode, PaneInfo, TreeItem } from "../../src/tui/types";
 import { prFacts } from "../helpers/pr";
 
 describe("buildTreeItems", () => {
@@ -77,42 +77,29 @@ describe("buildTreeItems", () => {
     ).toMatchObject({ pane, workspaceKey });
     expect(
       resolveConfirmationAnchorItemIndex(
-        Mode.ConfirmKill("%2", "main:0 bash", workspaceKey),
+        {
+          type: "ConfirmKill",
+          paneId: "%2",
+          label: "main:0 bash",
+          workspaceKey,
+        },
         items,
         repos,
       ),
     ).toBe(paneIndex);
+    const target = {
+      sessionName: "b-shared",
+      branch,
+      worktreePath: "/repos/b-shared",
+      workspaceKey,
+      repoPath: "/repos/b",
+      project: "org/shared",
+    };
     for (const mode of [
-      Mode.ConfirmDown({
-        sessionName: workspaceSessionName({
-          mainRepoPath: "/repos/b",
-          branch,
-          worktreePath: "/repos/b-shared",
-        }),
-        branch,
-        worktreePath: "/repos/b-shared",
-        workspaceKey,
-        repoPath: "/repos/b",
-        project: "org/shared",
-      }),
-      Mode.ConfirmClose(
-        "b-shared",
-        branch,
-        "/repos/b-shared",
-        workspaceKey,
-        "/repos/b",
-        "org/shared",
-        0,
-      ),
-      Mode.ConfirmCloseForce(
-        "b-shared",
-        branch,
-        "/repos/b-shared",
-        workspaceKey,
-        "/repos/b",
-        "org/shared",
-      ),
-    ]) {
+      { ...target, type: "ConfirmDown" },
+      { ...target, type: "ConfirmClose", changedFiles: 0 },
+      { ...target, type: "ConfirmCloseForce" },
+    ] satisfies Mode[]) {
       expect(resolveConfirmationAnchorItemIndex(mode, items, repos)).toBe(3);
     }
   });

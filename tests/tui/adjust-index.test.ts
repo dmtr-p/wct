@@ -7,7 +7,6 @@ import {
 import { resolveSessionsHandoff } from "../../src/tui/session-utils";
 import {
   findOwningWorktreeIndex,
-  resolveExpandedRightArrowAction,
   resolveRecoveredSelectionIndex,
   resolveSelectedWorktreeTarget,
   resolveTreeReturnMode,
@@ -491,7 +490,11 @@ describe("resolveSelectedWorktreeTarget", () => {
       worktree(1, 0),
       detail(1, 0, "pr"),
     ];
-    const expected = { repo: repos[1], worktree: repos[1]?.worktrees[0] };
+    const expected = {
+      index: 3,
+      repo: repos[1],
+      worktree: repos[1]?.worktrees[0],
+    };
     expect(resolveSelectedWorktreeTarget(repos, items, 3)).toEqual(expected);
     expect(resolveSelectedWorktreeTarget(repos, items, 4)).toEqual(expected);
   });
@@ -504,31 +507,6 @@ describe("resolveSelectedWorktreeTarget", () => {
         resolveSelectedWorktreeTarget(repos, items, selectedIndex),
       ).toBeNull();
     }
-  });
-});
-
-describe("resolveExpandedRightArrowAction", () => {
-  test("expands another worktree without collapsing existing detail rows", () => {
-    const repos: RepoInfo[] = [fakeRepo("repo-a", ["main", "feature-b"])];
-    const items: TreeItem[] = [
-      repo(0),
-      worktree(0, 0),
-      detail(0, 0, "pr"),
-      detail(0, 0, "pane-header"),
-      worktree(0, 1),
-    ];
-
-    expect(
-      resolveExpandedRightArrowAction({
-        repos,
-        items,
-        selectedIndex: 4,
-      }),
-    ).toEqual({
-      type: "expand-worktree",
-      workspaceKey: workspaceIdentityKey("/tmp/repo-a", "feature-b"),
-      nextSelectedIndex: 4,
-    });
   });
 });
 

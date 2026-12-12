@@ -88,23 +88,3 @@ export function andThen(
       }
     : { model: result, commands: transition.commands };
 }
-
-/**
- * Accumulates a transition through imperative-style helpers, such as the
- * shared key handlers, without exposing mutation to `update`.
- */
-export class TransitionBuilder {
-  private current: Transition;
-  constructor(model: AppModel) {
-    this.current = to(model);
-  }
-  get model(): AppModel {
-    return this.current.model;
-  }
-  apply(next: (model: AppModel) => Transition | AppModel): void {
-    this.current = andThen(this.current, next);
-  }
-  build(): Transition {
-    return this.current;
-  }
-}

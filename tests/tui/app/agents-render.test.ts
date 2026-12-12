@@ -32,15 +32,8 @@ function viewOf(initial: AppModel, issued: string[]) {
   }).make({
     init: ($) => $.set(initial),
     subscriptions: () => [
-      OpenTuiSubscription.onKeyPress((payload) =>
-        AppMessage.PressedKey({
-          key: payload.key,
-          sequence: payload.sequence,
-          ctrl: payload.ctrl,
-          shift: payload.shift,
-          meta: payload.meta,
-          editable: payload.editable,
-        }),
+      OpenTuiSubscription.onKeyPress(({ key, ctrl }) =>
+        AppMessage.PressedKey({ key, ctrl }),
       ),
       OpenTuiSubscription.onResize(({ width, height }) =>
         AppMessage.ResizedTerminal({ width, height }),

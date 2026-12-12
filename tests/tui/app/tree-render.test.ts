@@ -22,7 +22,7 @@ import {
   confirmModalRowCount,
   type ConfirmMode,
 } from "../../../src/tui/confirm";
-import { HEADER_OFFSET } from "../../../src/tui/input/mouse";
+import { HEADER_ROWS } from "../../../src/tui/header";
 import { workspaceIdentityKey } from "../../../src/tui/lifecycle";
 import type { RepoInfo } from "../../../src/tui/types";
 import { prFacts } from "../../helpers/pr";
@@ -164,7 +164,7 @@ function prState(branch: string, pr: PrFacts): PrState {
 
 /** Screen line of the last tree row: the header and spacer sit above it. */
 function lastViewportLine(app: Mounted) {
-  return HEADER_OFFSET + derive(model(app)).viewportRows - 1;
+  return HEADER_ROWS + derive(model(app)).viewportRows - 1;
 }
 
 describe("tree rows on screen", () => {
@@ -207,7 +207,7 @@ describe("tree rows on screen", () => {
     expect(frame[0]).toContain("[Agents] [+Add]");
     expect(frame.join("\n")).not.toContain(" demo");
     expect(frame.join("\n")).not.toContain("○ main");
-    expect(frame[HEADER_OFFSET]).toContain("○ feature/1");
+    expect(frame[HEADER_ROWS]).toContain("○ feature/1");
   });
 
   test("a horizontal wheel leaves the tree where it is", async () => {

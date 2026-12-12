@@ -14,13 +14,12 @@ import {
   type ConfirmMode,
   copyFor,
 } from "../confirm";
-import { getHeaderLayout } from "../header";
+import { getHeaderLayout, HEADER_ROWS } from "../header";
 import { wheelDirection } from "../input/mouse";
 import {
   lifecyclePhaseLabel,
   lifecycleProgressContent,
   workspaceIdentityKey,
-  worktreeWaitCancellationTarget,
 } from "../lifecycle";
 import { prMenuOptions, prMenuTitle } from "../pr-actions";
 import { PR_SUBROW_INDENT } from "../pr-layout";
@@ -115,7 +114,7 @@ function header(h: H, model: AppModel) {
     .style({
       flexDirection: "column",
       flexShrink: 0,
-      height: 2,
+      height: HEADER_ROWS,
     })
     .children(
       h.box
@@ -129,8 +128,8 @@ function header(h: H, model: AppModel) {
           h.box
             .style({ flexDirection: "row", gap: layout.gap, flexShrink: 0 })
             .children(
-              button(layout.viewToggle.label, "toggle"),
-              button(layout.addProject.label, "add"),
+              button(layout.viewLabel, "toggle"),
+              button(layout.addLabel, "add"),
             ),
         ),
       line(h, span(h, " ")),
@@ -405,20 +404,7 @@ function treeRowContent(h: H, row: TreeRow, ctx: RowContext) {
       });
     case "lifecycle-progress": {
       const repo = repos[row.repoIndex];
-      const selectedRepo = selectedItem
-        ? repos[selectedItem.repoIndex]
-        : undefined;
-      const selectedWorktree =
-        selectedRepo && selectedItem && selectedItem.type !== "repo"
-          ? selectedRepo.worktrees[selectedItem.worktreeIndex]
-          : undefined;
-      const target = selectedRepo
-        ? worktreeWaitCancellationTarget(
-            model.lifecycle,
-            selectedRepo,
-            selectedWorktree,
-          )
-        : undefined;
+      const target = derived.cancellationTarget;
       const canCancel =
         target?.repoPath === repo?.repoPath &&
         (target?.worktreePath === undefined

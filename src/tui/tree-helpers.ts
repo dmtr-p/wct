@@ -127,24 +127,6 @@ export function isWorktreeEffectivelyExpanded({
   return isLifecycleActive(lifecycle, { repoPath, branch, worktreePath });
 }
 
-/**
- * Active lifecycles force expansion, so collapse and double-click are refused.
- */
-export function isWorktreeLifecycleActive(
-  item: TreeItem,
-  repos: RepoInfo[],
-  lifecycle: LifecycleState,
-): boolean {
-  if (item.type !== "worktree") return false;
-  const repo = repos[item.repoIndex];
-  const worktree = repo?.worktrees[item.worktreeIndex];
-  if (!repo || !worktree) return false;
-  return isLifecycleActive(
-    lifecycle,
-    worktreeLifecycleTarget(repo.repoPath, worktree),
-  );
-}
-
 interface BuildTreeOptions {
   agents?: ReadonlyMap<string, AgentObservation>;
   repos: RepoInfo[];
@@ -269,19 +251,6 @@ interface SelectedPaneResolution {
   workspaceKey: WorkspaceIdentityKey;
 }
 
-interface ResolveStatusBarPropsOptions {
-  mode: Mode;
-  items: TreeItem[];
-  selectedIndex: number;
-  repos?: RepoInfo[];
-}
-
-interface ResolveExpandedRightArrowActionOptions {
-  repos: RepoInfo[];
-  items: TreeItem[];
-  selectedIndex: number;
-}
-
 interface ResolveRecoveredSelectionIndexOptions {
   prevTree: TreeItem[];
   prevRepos: RepoInfo[];
@@ -349,20 +318,6 @@ export function resolveConfirmationAnchorItemIndex(
     );
   });
   return worktreeIndex === -1 ? null : worktreeIndex;
-}
-
-type ExpandedRightArrowAction =
-  | { type: "noop" }
-  | {
-      type: "expand-worktree";
-      workspaceKey: WorkspaceIdentityKey;
-      nextSelectedIndex: number;
-    };
-
-export interface ResolvedStatusBarProps {
-  mode: Mode;
-  selectedPaneRow?: boolean;
-  selectedProject?: string;
 }
 
 export function resolveTreeReturnMode(mode: Mode): Mode {
@@ -582,8 +537,8 @@ function pendingWorkspacesByRepoIndex(
 }
 
 /**
- * Each entry must occupy one terminal row in TreeView, including wrapped PR
- * text and lifecycle rows, so viewport slicing and mouse hit-testing agree.
+ * Each entry must occupy one terminal row so viewport slicing accounts for
+ * wrapped PR titles and lifecycle progress.
  */
 export function buildTreeRows({
   items,
@@ -649,7 +604,7 @@ export function buildTreeRows({
     }
 
     if (item.type === "detail") {
-      // Share wrapped text with DetailRow so rendering cannot change the row count.
+      // Wrap once so rendering cannot change the row count.
       if (item.detailKind === "pr-title") {
         const lines = wrapPrTitle(item.label, maxWidth);
         rows.push({ itemIndex: idx, kind: "detail", prLine: lines[0] ?? "" });
@@ -1016,41 +971,6 @@ export function resolveRecoveredSelectionIndex({
   return null;
 }
 
-export function resolveExpandedRightArrowAction({
-  repos,
-  items,
-  selectedIndex,
-}: ResolveExpandedRightArrowActionOptions): ExpandedRightArrowAction {
-  const current = items[selectedIndex];
-  if (!current) {
-    return { type: "noop" };
-  }
-
-  const repo = repos[current.repoIndex];
-  if (!repo) {
-    return { type: "noop" };
-  }
-
-  if (current.type !== "worktree") {
-    return { type: "noop" };
-  }
-
-  const worktree = repo.worktrees[current.worktreeIndex];
-  if (!worktree) {
-    return { type: "noop" };
-  }
-
-  return {
-    type: "expand-worktree",
-    workspaceKey: worktreeExpansionKey(
-      repo.repoPath,
-      worktree.branch,
-      worktree.path,
-    ),
-    nextSelectedIndex: selectedIndex,
-  };
-}
-
 export function findOwningWorktreeIndex(
   items: TreeItem[],
   selectedIndex: number,
@@ -1082,7 +1002,7 @@ export function resolveSelectedWorktreeTarget(
   repos: RepoInfo[],
   items: TreeItem[],
   selectedIndex: number,
-): { repo: RepoInfo; worktree: WorktreeInfo } | null {
+): { index: number; repo: RepoInfo; worktree: WorktreeInfo } | null {
   const worktreeIndex = findOwningWorktreeIndex(items, selectedIndex);
   if (worktreeIndex === null) return null;
 
@@ -1093,7 +1013,7 @@ export function resolveSelectedWorktreeTarget(
   const worktree = repo?.worktrees[item.worktreeIndex];
   if (!repo || !worktree) return null;
 
-  return { repo, worktree };
+  return { index: worktreeIndex, repo, worktree };
 }
 
 export function resolveSelectedPane({
@@ -1138,23 +1058,5 @@ export function resolveSelectedPane({
       worktree.branch,
       worktree.path,
     ),
-  };
-}
-
-export function resolveStatusBarProps({
-  mode,
-  items,
-  selectedIndex,
-  repos,
-}: ResolveStatusBarPropsOptions): ResolvedStatusBarProps {
-  const selectedItem = items[selectedIndex];
-  const selectedProject =
-    selectedItem && repos ? repos[selectedItem.repoIndex]?.project : undefined;
-
-  return {
-    mode,
-    selectedPaneRow:
-      selectedItem?.type === "detail" && selectedItem.detailKind === "pane",
-    selectedProject,
   };
 }

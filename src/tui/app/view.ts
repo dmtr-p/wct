@@ -877,6 +877,12 @@ function footer(h: H, model: AppModel, derived: Derived) {
       model.prOutcome
         ? line(h, span(h, model.prOutcome, { fg: "#40a02b" }))
         : null,
+      derived.removalStatus
+        ? line(
+            h,
+            span(h, toSingleLine(derived.removalStatus), { fg: "yellow" }),
+          )
+        : null,
       confirming ? null : statusBar(h, model, derived),
     );
 }

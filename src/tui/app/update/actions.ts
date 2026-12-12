@@ -4,6 +4,7 @@ import {
   closeRetentionMessage,
   lifecycleBusyMessage,
   type LifecycleEntry,
+  lifecycleIdentityKey,
 } from "../../lifecycle";
 import type { OpenModalResult } from "../../modals/OpenModal";
 import { resolveWorktreeSession } from "../../session-utils";
@@ -437,11 +438,12 @@ export function cancelConfirm(model: AppModel): Transition {
   // Leaving now would make it look cancelled while it continues.
   if (model.confirmPending === mode) {
     if (mode.type === "ConfirmRemoveProject") {
-      const waiting = [...model.lifecycle].find(
-        ([, entry]) =>
-          entry.repoPath === mode.repoPath && entry.phase._tag === "Waiting",
-      );
-      if (waiting) return to(model, CancelWait.make({ key: waiting[0] }));
+      const waiting = derive(model).cancellationTarget;
+      if (waiting)
+        return to(
+          model,
+          CancelWait.make({ key: lifecycleIdentityKey(waiting) }),
+        );
     }
     return to(model);
   }

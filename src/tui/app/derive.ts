@@ -146,6 +146,7 @@ export interface Derived {
   readonly agentCloseTargetExists: boolean;
   readonly confirmationWidth: number;
   readonly confirmationAnchorItemIndex: number | null;
+  readonly removalStatus: string | null;
   readonly repoError: string | undefined;
   readonly viewportRows: number;
   readonly navigation: TreeNavigationSnapshot;
@@ -218,8 +219,14 @@ function compute(model: AppModel): Derived {
     treeItems,
     selectedIndex,
   );
-  const cancellationTarget =
-    selectedRepo && model.lifecycle.size > 0
+  const pendingRemoval =
+    mode.type === "ConfirmRemoveProject" && model.confirmPending === mode;
+  const cancellationTarget = pendingRemoval
+    ? [...model.lifecycle.values()].find(
+        (entry) =>
+          entry.repoPath === mode.repoPath && entry.phase._tag === "Waiting",
+      )
+    : selectedRepo && model.lifecycle.size > 0
       ? worktreeWaitCancellationTarget(
           model.lifecycle,
           selectedRepo,
@@ -272,8 +279,12 @@ function compute(model: AppModel): Derived {
     mode,
     treeItems,
     filteredRepos,
-    model.confirmPending === mode,
+    pendingRemoval,
   );
+  const removalStatus =
+    pendingRemoval && confirmationAnchorItemIndex === null
+      ? `${cancellationTarget ? "Esc cancels wait · " : ""}Removing project ${mode.project}…`
+      : null;
   const rows =
     !confirmationMode || confirmationAnchorItemIndex === null
       ? baseRows
@@ -284,7 +295,13 @@ function compute(model: AppModel): Derived {
         );
 
   const viewportFor = (hasRepoError: boolean) =>
-    Math.max(0, height - HEADER_ROWS - bottomChromeRows(model, hasRepoError));
+    Math.max(
+      0,
+      height -
+        HEADER_ROWS -
+        bottomChromeRows(model, hasRepoError) -
+        (removalStatus ? 1 : 0),
+    );
   const viewportRows = viewportFor(Boolean(repoError));
   const navigation: TreeNavigationSnapshot = {
     items: treeItems,
@@ -314,6 +331,7 @@ function compute(model: AppModel): Derived {
     agentCloseTargetExists,
     confirmationWidth,
     confirmationAnchorItemIndex,
+    removalStatus,
     repoError,
     viewportRows,
     navigation,

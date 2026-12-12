@@ -969,77 +969,28 @@ function resolveTargetImpl(
 }
 
 function upImpl(
-  options: WorkspaceUpOptions = {},
+  options: WorkspaceUpOptions,
+  evidence: WorkspaceTargetEvidence,
 ): Effect.Effect<
   WorkspaceUpResult,
   WctError,
   WorktreeServiceApi | TmuxServiceApi | BunServices.BunServices
 > {
   return Effect.gen(function* () {
-    const { profile, reporter } = options;
-
-    yield* emitPhase(reporter, "up", { _tag: "Preparing" });
-    const targetPath = yield* resolveTargetImpl(options);
-
-    const isRepo = yield* WorktreeService.use((service) =>
-      service.isGitRepo(targetPath),
+    const { reporter } = options;
+    const { mainRepoPath, branch, worktreePath } = evidence.target;
+    const { config, env, profileName } = yield* prepareExistingWorkspace(
+      "up",
+      options,
+      evidence,
     );
-    if (!isRepo) {
-      return yield* commandError("not_git_repo", "Not a git repository");
-    }
-    const worktreePath = yield* WorktreeService.use((service) =>
-      service.getWorktreeRoot(targetPath),
-    );
-    yield* emitReporter(reporter, {
-      operation: "up",
-      _tag: "TargetResolved",
-      worktreePath,
-    });
-
-    const [mainRepoPath, currentBranch] = yield* Effect.all(
-      [
-        WorktreeService.use((service) => service.getMainRepoPath(worktreePath)),
-        WorktreeService.use((service) =>
-          service.getCurrentBranch(worktreePath),
-        ),
-      ],
-      { concurrency: 1 },
-    );
-
-    if (!mainRepoPath) {
-      return yield* commandError(
-        "worktree_error",
-        "Could not determine repository root",
-      );
-    }
-    const config = yield* Effect.mapError(loadConfig(mainRepoPath), (error) =>
-      commandError("config_error", error.message, error),
-    );
-    const { config: resolved, profileName } = yield* resolveWorkspaceProfile(
-      config,
-      currentBranch,
-      profile,
-    );
-
-    const branch = currentBranch ?? "";
-    const sessionName = workspaceSessionName(
-      yield* canonicalSessionTarget({ mainRepoPath, branch, worktreePath }),
-    );
-    const env = createWctEnv(
-      worktreePath,
-      resolved.work_dir,
-      mainRepoPath,
-      branch,
-      config.project_name,
-    );
-    const workingDir = env.WCT_WORK_DIR;
-
+    const sessionName = workspaceSessionName(evidence.target);
     const { tmux, warnings } = yield* startWorkspaceSession({
       operation: "up",
       reporter,
       sessionName,
-      workingDir,
-      tmuxConfig: resolved.tmux,
+      workingDir: env.WCT_WORK_DIR,
+      tmuxConfig: config.tmux,
       env,
     });
     return {
@@ -1063,37 +1014,54 @@ interface ShutdownConfig {
   env: WctEnv;
 }
 
-function prepareShutdown(worktreePath: string, profile?: string) {
+function prepareWorkspaceEnvironment(
+  evidence: WorkspaceTargetEvidence,
+  profile?: string,
+) {
   return Effect.gen(function* () {
-    const [mainRepoPath, branch] = yield* Effect.all(
-      [
-        WorktreeService.use((service) => service.getMainRepoPath(worktreePath)),
-        WorktreeService.use((service) =>
-          service.getCurrentBranch(worktreePath),
-        ),
-      ],
-      { concurrency: 1 },
-    );
-    if (!mainRepoPath) {
-      return yield* commandError(
-        "worktree_error",
-        "Could not determine repository root",
-      );
-    }
+    const { mainRepoPath, worktreePath, branch } = evidence.target;
     const config = yield* Effect.mapError(loadConfig(mainRepoPath), (error) =>
       commandError("config_error", error.message, error),
     );
-    const resolved = yield* resolveWorkspaceProfile(config, branch, profile);
+    const resolved = yield* resolveWorkspaceProfile(
+      config,
+      branch || null,
+      profile,
+    );
     return {
       config: resolved.config,
+      profileName: resolved.profileName,
       env: createWctEnv(
         worktreePath,
         resolved.config.work_dir,
         mainRepoPath,
-        branch ?? "",
+        branch,
         config.project_name,
       ),
-    } satisfies ShutdownConfig;
+    };
+  });
+}
+
+function prepareExistingWorkspace(
+  operation: "up" | "down",
+  { profile, reporter }: WorkspaceUpOptions | WorkspaceDownOptions,
+  evidence: WorkspaceTargetEvidence,
+) {
+  return Effect.gen(function* () {
+    yield* emitPhase(reporter, operation, { _tag: "Preparing" });
+    const { worktreePath } = evidence.target;
+    if (
+      !(yield* WorktreeService.use((service) =>
+        service.isGitRepo(worktreePath),
+      ))
+    )
+      return yield* commandError("not_git_repo", "Not a git repository");
+    yield* emitReporter(reporter, {
+      operation,
+      _tag: "TargetResolved",
+      worktreePath,
+    });
+    return yield* prepareWorkspaceEnvironment(evidence, profile);
   });
 }
 
@@ -1374,23 +1342,8 @@ function downImpl(
 > {
   return Effect.gen(function* () {
     const { reporter } = options;
-    yield* emitPhase(reporter, "down", { _tag: "Preparing" });
-    const targetPath = yield* resolveTargetImpl(options);
-    const isRepo = yield* WorktreeService.use((service) =>
-      service.isGitRepo(targetPath),
-    );
-    if (!isRepo) {
-      return yield* commandError("not_git_repo", "Not a git repository");
-    }
-    const worktreePath = yield* WorktreeService.use((service) =>
-      service.getWorktreeRoot(targetPath),
-    );
-    yield* emitReporter(reporter, {
-      operation: "down",
-      _tag: "TargetResolved",
-      worktreePath,
-    });
-    const shutdown = yield* prepareShutdown(worktreePath, options.profile);
+    const { worktreePath } = evidence.target;
+    const shutdown = yield* prepareExistingWorkspace("down", options, evidence);
     const result = yield* finishShutdown(
       {
         operation: "down",
@@ -1501,9 +1454,13 @@ function closeImpl(
   | BunServices.BunServices
 > {
   return Effect.gen(function* () {
-    const { cwd, force = false, reporter } = options;
+    const {
+      cwd = evidence.target.mainRepoPath,
+      force = false,
+      reporter,
+    } = options;
     yield* emitPhase(reporter, "close", { _tag: "Preparing" });
-    let worktreePath = yield* resolveTargetImpl(options);
+    const { worktreePath } = evidence.target;
 
     let missing = false;
     let isRepo = yield* WorktreeService.use((service) =>
@@ -1539,27 +1496,13 @@ function closeImpl(
       return yield* commandError("not_git_repo", "Not a git repository");
     }
 
-    if (!missing) {
-      worktreePath = yield* WorktreeService.use((service) =>
-        service.getWorktreeRoot(worktreePath),
-      );
-    }
     yield* emitReporter(reporter, {
       operation: "close",
       _tag: "TargetResolved",
       worktreePath,
     });
     if (missing && options.profile) {
-      // Resolve the Main Repository from the caller because the checkout is gone.
-      const mainRepoPath = yield* WorktreeService.use((service) =>
-        service.getMainRepoPath(cwd),
-      );
-      if (!mainRepoPath) {
-        return yield* commandError(
-          "worktree_error",
-          "Could not determine repository root",
-        );
-      }
+      const { mainRepoPath } = evidence.target;
       const config = yield* Effect.mapError(loadConfig(mainRepoPath), (error) =>
         commandError("config_error", error.message, error),
       );
@@ -1567,7 +1510,7 @@ function closeImpl(
     }
     const shutdown = missing
       ? undefined
-      : yield* prepareShutdown(worktreePath, options.profile);
+      : yield* prepareWorkspaceEnvironment(evidence, options.profile);
     const result = yield* finishShutdown(
       {
         operation: "close",
@@ -1575,7 +1518,7 @@ function closeImpl(
         shutdown,
         force,
         retryWithForce: options.retryWithForce,
-        cwd: cwd ?? shutdown?.env.WCT_MAIN_DIR,
+        cwd,
       },
       evidence,
       reporter,
@@ -1637,10 +1580,7 @@ function acquireWorkspace(
 function coordinatedTarget<A, E, R>(
   operation: WorkspaceOperation,
   options: WorkspaceDownOptions & { cwd?: string },
-  run: (
-    target: WorkspaceTargetEvidence,
-    path: string,
-  ) => Effect.Effect<A, E, R>,
+  run: (target: WorkspaceTargetEvidence) => Effect.Effect<A, E, R>,
 ) {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -1680,7 +1620,7 @@ function coordinatedTarget<A, E, R>(
         const current = yield* assertWorkspaceTarget(initial);
         if (options.confirmation)
           yield* assertWorkspaceConfirmation(options.confirmation, current);
-        return yield* run(current, current.target.worktreePath);
+        return yield* run(current);
       }).pipe(Effect.provideService(CurrentWorkspaceLease, lease));
     }),
   );
@@ -1808,36 +1748,11 @@ export type WorkspaceServiceImplementation = ServiceImplementation<
 export const liveWorkspaceService: WorkspaceServiceImplementation = {
   open: coordinatedOpen,
   up: (options = {}) =>
-    coordinatedTarget("up", options, (_target, path) =>
-      upImpl({
-        ...options,
-        path,
-        branch: undefined,
-      }),
-    ),
+    coordinatedTarget("up", options, (target) => upImpl(options, target)),
   down: (options = {}) =>
-    coordinatedTarget("down", options, (target, path) =>
-      downImpl(
-        {
-          ...options,
-          path,
-          branch: undefined,
-        },
-        target,
-      ),
-    ),
+    coordinatedTarget("down", options, (target) => downImpl(options, target)),
   close: (options = {}) =>
-    coordinatedTarget("close", options, (target, path) =>
-      closeImpl(
-        {
-          ...options,
-          path,
-          branch: undefined,
-          cwd: options.cwd ?? target.target.mainRepoPath,
-        },
-        target,
-      ),
-    ),
+    coordinatedTarget("close", options, (target) => closeImpl(options, target)),
   retryCloseRemoval: coordinatedRemoval,
 };
 

@@ -40,7 +40,7 @@ function currentDirectory(): Effect.Effect<string, WctError> {
   });
 }
 
-function resolveInputPath(
+export function resolveProjectPath(
   path?: string,
 ): Effect.Effect<string, WctError, BunServices.BunServices> {
   return Effect.gen(function* () {
@@ -50,11 +50,11 @@ function resolveInputPath(
       : resolve(yield* currentDirectory(), rawPath);
 
     const fs = yield* FileSystem.FileSystem;
-    const exists = yield* Effect.mapError(fs.exists(resolvedPath), (error) =>
+    const info = yield* Effect.mapError(fs.stat(resolvedPath), (error) =>
       commandError("invalid_options", `Invalid path: ${resolvedPath}`, error),
     );
 
-    if (!exists) {
+    if (info.type !== "Directory") {
       return yield* commandError(
         "invalid_options",
         `Invalid path: ${resolvedPath}`,
@@ -95,7 +95,7 @@ export function registerProject(
   WorktreeServiceApi | RegistryServiceApi | BunServices.BunServices
 > {
   return Effect.gen(function* () {
-    const inputPath = yield* resolveInputPath(options.path);
+    const inputPath = yield* resolveProjectPath(options.path);
     const repoPath = yield* WorktreeService.use((service) =>
       service.getMainRepoPath(inputPath),
     );

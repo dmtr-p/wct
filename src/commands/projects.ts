@@ -1,35 +1,15 @@
-import { resolve } from "node:path";
 import { Console, Effect } from "effect";
 import { JsonFlag } from "../cli/json-flag";
 import type { WctServices } from "../effect/services";
 import { commandError, type WctError } from "../errors";
-import { registerProject } from "../services/project-registration";
+import {
+  registerProject,
+  resolveProjectPath,
+} from "../services/project-registration";
 import { RegistryService } from "../services/registry-service";
 import { WorktreeService } from "../services/worktree-service";
 import { jsonSuccess } from "../utils/json-output";
 import * as logger from "../utils/logger";
-
-function changeDirectory(path: string): Effect.Effect<void, WctError> {
-  return Effect.try({
-    try: () => {
-      process.chdir(path);
-    },
-    catch: (error) =>
-      commandError("invalid_options", `Invalid path: ${path}`, error),
-  });
-}
-
-function currentDirectory(): Effect.Effect<string, WctError> {
-  return Effect.try({
-    try: () => process.cwd(),
-    catch: (error) =>
-      commandError(
-        "worktree_error",
-        "Could not determine current directory",
-        error,
-      ),
-  });
-}
 
 export function projectsAddCommand(opts?: {
   path?: string;
@@ -72,15 +52,9 @@ export function projectsRemoveCommand(
 ): Effect.Effect<void, WctError, WctServices | "effect/cli/GlobalFlag/json"> {
   return Effect.gen(function* () {
     const json = yield* JsonFlag;
-    const originalCwd = yield* currentDirectory();
-    const repoPath = resolve(path ?? originalCwd);
-    if (path) {
-      yield* changeDirectory(repoPath);
-    }
-
-    const mainDir = yield* Effect.ensuring(
-      WorktreeService.use((service) => service.getMainRepoPath()),
-      path ? Effect.ignore(changeDirectory(originalCwd)) : Effect.void,
+    const repoPath = yield* resolveProjectPath(path);
+    const mainDir = yield* WorktreeService.use((service) =>
+      service.getMainRepoPath(repoPath),
     );
 
     const targetPath = mainDir ?? repoPath;

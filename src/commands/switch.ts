@@ -11,8 +11,6 @@ import { WorktreeService } from "../services/worktree-service";
 import * as logger from "../utils/logger";
 import { resolveWorktreeTarget } from "./worktree-target";
 
-export { switchCommandDef as commandDef } from "../cli/command-metadata";
-
 export function switchCommand(branch: string) {
   return Effect.gen(function* () {
     const worktree = yield* resolveWorktreeTarget(branch);

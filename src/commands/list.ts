@@ -18,8 +18,6 @@ import {
 import { jsonSuccess } from "../utils/json-output";
 import * as logger from "../utils/logger";
 
-export { listCommandDef as commandDef } from "../cli/command-metadata";
-
 export function listCommand(opts?: {
   short?: boolean;
 }): Effect.Effect<void, WctError, WctServices | "effect/cli/GlobalFlag/json"> {

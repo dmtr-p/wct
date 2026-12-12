@@ -1,4 +1,4 @@
-import { Cause, Console, Effect, Queue, Schema, Stream } from "effect";
+import { Cause, Effect, Queue, Schema, Stream } from "effect";
 import { toWctError } from "../../errors";
 import { registerProject } from "../../services/project-registration";
 import {
@@ -536,28 +536,6 @@ export const killPane = (
     }),
   );
 
-const silentConsole: Console.Console = {
-  assert: () => {},
-  clear: () => {},
-  count: () => {},
-  countReset: () => {},
-  debug: () => {},
-  dir: () => {},
-  dirxml: () => {},
-  error: () => {},
-  group: () => {},
-  groupCollapsed: () => {},
-  groupEnd: () => {},
-  info: () => {},
-  log: () => {},
-  table: () => {},
-  time: () => {},
-  timeEnd: () => {},
-  timeLog: () => {},
-  trace: () => {},
-  warn: () => {},
-};
-
 export const registerProjectPath = (path: string, name: string | undefined) =>
   emitting((emit) =>
     Effect.gen(function* () {
@@ -568,9 +546,6 @@ export const registerProjectPath = (path: string, name: string | undefined) =>
         forceRename: name !== undefined,
         tolerateConfigErrors: true,
       }).pipe(
-        // Registration reports through the CLI console; the terminal belongs
-        // to the renderer.
-        Effect.provideService(Console.Console, silentConsole),
         Effect.as(null),
         Effect.catchCause((cause) => Effect.succeed(failureMessage(cause))),
       );

@@ -20,8 +20,6 @@ import { confirm } from "../utils/prompt";
 import { createDownHumanReporter } from "./down-reporter";
 import { withWorkspaceWaitReporter } from "./workspace-wait";
 
-export { closeCommandDef as commandDef } from "../cli/command-metadata";
-
 export interface CloseOptions {
   profile?: string;
   branches: string[];

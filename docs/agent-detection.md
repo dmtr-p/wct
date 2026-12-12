@@ -150,7 +150,9 @@ server: missing fields leave title/screen rules operational. Progress is not
 used alone to classify state. Live compatibility on Linux and with tmux 3.2
 and 3.7 is unverified.
 
-Only semantic, membership, and freshness changes update presentation.
+Each observation renews the raw snapshot used to schedule expiry. The tree and
+Agents view reuse rows when only timestamps or diagnostic evidence change.
+Pane order, membership, generation, agent, state, and freshness affect presentation.
 Repository and tmux state use the separate
 [TUI refresh loop](tui-refresh.md).
 

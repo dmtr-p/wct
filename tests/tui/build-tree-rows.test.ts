@@ -671,12 +671,20 @@ describe("anchored confirmation rows", () => {
     if (!targetRepo) throw new Error("missing repository fixture");
     const mode: Mode = {
       type: "ConfirmRemoveProject",
+      registrationId: targetRepo.id,
       repoPath: targetRepo.repoPath,
       project: "alpha",
     };
     const anchor = resolveConfirmationAnchorItemIndex(mode, items, repos);
 
     expect(anchor).toBe(0);
+    expect(
+      resolveConfirmationAnchorItemIndex(
+        { ...mode, registrationId: RegistrationId("replaced") },
+        items,
+        repos,
+      ),
+    ).toBeNull();
     const rows = insertConfirmationRows(baseRows, anchor ?? -1, 5);
     expect(rows.map((row) => row.kind)).toEqual([
       "repo",

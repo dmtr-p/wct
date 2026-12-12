@@ -4,7 +4,6 @@ import { describe, expect, test } from "vitest";
 import { runBunPromise } from "../../../src/effect/runtime";
 import { commandError, type WctError } from "../../../src/errors";
 import { RegistrationId } from "../../../src/services/identities";
-import type { PrCacheServiceApi } from "../../../src/services/pr-cache-service";
 import type { RegistryServiceApi } from "../../../src/services/registry-service";
 import {
   workspaceSessionName,
@@ -311,8 +310,9 @@ function collect(w: World, stream: Stream.Stream<AppMessage, never, Provided>) {
           },
         };
       }),
-    unregister: (repoPath) =>
+    unregister: (repoPath, id) =>
       Effect.sync(() => {
+        expect(id).toBe(RegistrationId("repo-id"));
         w.log.push(`unregister:${repoPath}`);
         return true;
       }),
@@ -320,12 +320,6 @@ function collect(w: World, stream: Stream.Stream<AppMessage, never, Provided>) {
     findByPath: () => Effect.succeed(null),
     ...w.registry,
   };
-  const prCache = {
-    invalidate: (repoPath: string) =>
-      Effect.sync(() => {
-        w.log.push(`invalidate:${repoPath}`);
-      }),
-  } as unknown as PrCacheServiceApi;
   const program = Stream.runCollect(stream).pipe(
     Effect.provide(Layer.merge(observation, WaitCancellationsLayer)),
   );
@@ -333,7 +327,6 @@ function collect(w: World, stream: Stream.Stream<AppMessage, never, Provided>) {
     withTestServices(program, {
       workspace,
       registry,
-      prCache,
       worktree,
       tmux: {
         ...noopTmuxService,
@@ -1200,7 +1193,7 @@ describe("project removal", () => {
     return last;
   };
 
-  test("stops each Workspace with its expected target, then unregisters and invalidates", async () => {
+  test("stops each Workspace with its expected target, then unregisters that registration", async () => {
     const w = world({
       resolve: verifiedSession,
       down: reporting(
@@ -1243,9 +1236,8 @@ describe("project removal", () => {
         key: "key-feature",
       }),
     );
-    expect(w.log.slice(-3)).toEqual([
+    expect(w.log.slice(-2)).toEqual([
       "unregister:/repos/project",
-      "invalidate:/repos/project",
       "repositories",
     ]);
     expect(removal(messages)).toMatchObject({

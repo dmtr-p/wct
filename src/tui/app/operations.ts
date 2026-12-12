@@ -1,6 +1,5 @@
 import { Cause, Console, Effect, Queue, Schema, Stream } from "effect";
 import { toWctError } from "../../errors";
-import { PrCacheService } from "../../services/pr-cache-service";
 import { registerProject } from "../../services/project-registration";
 import { RegistryService } from "../../services/registry-service";
 import {
@@ -594,7 +593,6 @@ export const removeProject = (
       const tmux = yield* TmuxService;
       const service = yield* WorkspaceService;
       const registry = yield* RegistryService;
-      const cache = yield* PrCacheService;
       const observation = yield* TuiObservation;
       const waits = yield* WaitCancellations;
       const { repoPath, project } = repo;
@@ -648,8 +646,10 @@ export const removeProject = (
               .map(({ branch, error }) => `${branch}: ${error.message}`)
               .join("; ")}`,
           );
-        yield* registry.unregister(repoPath);
-        yield* Effect.ignore(cache.invalidate(repoPath));
+        if (!(yield* registry.unregister(repoPath, repo.id)))
+          return yield* commandError(
+            "Project registration changed. Retry removal.",
+          );
         const observed = yield* observation.repositories;
         emit(AppMessage.ReceivedRepos({ observed }));
         if (observed.repos === null)

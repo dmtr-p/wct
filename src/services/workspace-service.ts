@@ -1316,21 +1316,17 @@ function shutdownSessionTarget(request: ShutdownRequest) {
 
 function finishShutdown(
   request: ShutdownRequest,
+  evidence: WorkspaceTargetEvidence,
   reporter?: WorkspaceReporter,
 ) {
   return Effect.gen(function* () {
-    const sessionTarget = yield* shutdownSessionTarget(request);
-    const session = yield* TmuxService.use((service) =>
-      service.resolveSession(sessionTarget),
-    );
+    const targetEvidence = yield* assertWorkspaceTarget(evidence);
+    const { session } = targetEvidence;
     const resolved = {
       ...request,
-      sessionTarget,
+      sessionTarget: targetEvidence.target,
       session,
-      targetEvidence: yield* inspectWorkspaceTarget(
-        request.worktreePath,
-        request.cwd ?? sessionTarget.mainRepoPath,
-      ),
+      targetEvidence,
     };
     const { tmux, pane } = yield* loadRuntimeConfig(
       Config.all({
@@ -1353,7 +1349,8 @@ function finishShutdown(
 }
 
 function downImpl(
-  options: WorkspaceDownOptions = {},
+  options: WorkspaceDownOptions,
+  evidence: WorkspaceTargetEvidence,
 ): Effect.Effect<
   WorkspaceDownResult,
   WctError,
@@ -1380,6 +1377,7 @@ function downImpl(
     const shutdown = yield* prepareShutdown(worktreePath, options.profile);
     const result = yield* finishShutdown(
       { operation: "down", worktreePath, shutdown },
+      evidence,
       reporter,
     );
     if (result.operation !== "down") {
@@ -1471,7 +1469,8 @@ function retryCloseRemovalImpl(
 }
 
 function closeImpl(
-  options: WorkspaceCloseOptions = {},
+  options: WorkspaceCloseOptions,
+  evidence: WorkspaceTargetEvidence,
 ): Effect.Effect<
   WorkspaceCloseResult,
   WctError,
@@ -1554,6 +1553,7 @@ function closeImpl(
         retryWithForce: options.retryWithForce,
         cwd: cwd ?? shutdown?.env.WCT_MAIN_DIR,
       },
+      evidence,
       reporter,
     );
     if (result.operation !== "close") {
@@ -1807,21 +1807,27 @@ export const liveWorkspaceService: WorkspaceServiceImplementation = {
       }),
     ),
   down: (options = {}) =>
-    coordinatedTarget("down", options, (_target, path) =>
-      downImpl({
-        ...options,
-        path,
-        branch: undefined,
-      }),
+    coordinatedTarget("down", options, (target, path) =>
+      downImpl(
+        {
+          ...options,
+          path,
+          branch: undefined,
+        },
+        target,
+      ),
     ),
   close: (options = {}) =>
     coordinatedTarget("close", options, (target, path) =>
-      closeImpl({
-        ...options,
-        path,
-        branch: undefined,
-        cwd: options.cwd ?? target.target.mainRepoPath,
-      }),
+      closeImpl(
+        {
+          ...options,
+          path,
+          branch: undefined,
+          cwd: options.cwd ?? target.target.mainRepoPath,
+        },
+        target,
+      ),
     ),
   retryCloseRemoval: coordinatedRemoval,
 };

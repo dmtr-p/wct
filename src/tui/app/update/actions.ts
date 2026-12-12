@@ -303,6 +303,7 @@ export function prepareRemoveProject(model: AppModel): Transition {
   return to(
     withMode(next, {
       type: "ConfirmRemoveProject",
+      registrationId: repo.id,
       repoPath: repo.repoPath,
       project: repo.project,
     }),
@@ -535,7 +536,7 @@ export function submitConfirm(model: AppModel): Transition {
       );
     }
     case "ConfirmRemoveProject":
-      return removeProject(pending, mode.repoPath, mode.project);
+      return removeProject(pending, mode);
   }
 }
 
@@ -548,10 +549,16 @@ function restoreProjectUi(model: AppModel): AppModel {
 
 function removeProject(
   model: AppModel,
-  repoPath: string,
-  project: string,
+  {
+    repoPath,
+    project,
+    registrationId,
+  }: Extract<Mode, { type: "ConfirmRemoveProject" }>,
 ): Transition {
-  const repo = model.repos.find((candidate) => candidate.repoPath === repoPath);
+  const repo = model.repos.find(
+    (candidate) =>
+      candidate.repoPath === repoPath && candidate.id === registrationId,
+  );
   if (!repo)
     return to(
       withError(

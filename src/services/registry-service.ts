@@ -3,6 +3,7 @@ import { Context, type Effect } from "effect";
 import type { WctError } from "../errors";
 import { withDb } from "./db";
 import { RegistrationId } from "./identities";
+import { sqlInvalidate } from "./pr-cache-service";
 
 export interface RegistryItem {
   id: RegistrationId;
@@ -33,7 +34,10 @@ export interface RegistryServiceApi {
     project: string,
     options?: RegistryRegisterOptions,
   ) => Effect.Effect<RegistryRegistrationResult, WctError>;
-  unregister: (repoPath: string) => Effect.Effect<boolean, WctError>;
+  unregister: (
+    repoPath: string,
+    registrationId: RegistrationId,
+  ) => Effect.Effect<boolean, WctError>;
   listRepos: Effect.Effect<RegistryItem[], WctError>;
   findByPath: (
     repoPath: string,
@@ -115,13 +119,20 @@ export const liveRegistryService: RegistryServiceApi = RegistryService.of({
       })();
     }),
 
-  unregister: (repoPath) =>
-    registryDb("unregister repo", (db) => {
-      const result = db.run("DELETE FROM registry WHERE repo_path = ?", [
-        repoPath,
-      ]);
-      return result.changes > 0;
-    }),
+  unregister: (repoPath, registrationId) =>
+    registryDb("unregister repo", (db) =>
+      db
+        .transaction(() => {
+          const result = db.run(
+            "DELETE FROM registry WHERE repo_path = ? AND id = ?",
+            [repoPath, registrationId],
+          );
+          if (result.changes === 0) return false;
+          sqlInvalidate(db, repoPath);
+          return true;
+        })
+        .immediate(),
+    ),
 
   listRepos: registryDb("list repos", (db) => {
     const rows = db

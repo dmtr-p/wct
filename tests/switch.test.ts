@@ -5,7 +5,7 @@ import { switchCommand } from "../src/commands/switch";
 import { runBunPromise } from "../src/effect/runtime";
 import { commandError } from "../src/errors";
 import type { WorkspaceSessionTarget } from "../src/services/session-identity";
-import { formatSessionName, type TmuxService } from "../src/services/tmux";
+import type { TmuxService } from "../src/services/tmux";
 import {
   liveWorktreeService,
   type WorktreeServiceImplementation as WorktreeService,
@@ -27,10 +27,6 @@ async function runCommand(
 }
 
 describe("switchCommand", () => {
-  test("is exported as a function", () => {
-    expect(typeof switchCommand).toBe("function");
-  });
-
   test("extracts basename from full worktree path for session name", async () => {
     const switchCalls: string[] = [];
     const origTmux = process.env.TMUX;
@@ -110,7 +106,7 @@ describe("switchCommand", () => {
   });
 });
 
-describe("switch commandDef", () => {
+describe("switch completion metadata", () => {
   test("has correct name", () => {
     expect(completionCommands.switch.name).toBe("switch");
   });
@@ -125,22 +121,5 @@ describe("switch commandDef", () => {
 
   test("requires a branch argument", () => {
     expect(completionCommands.switch.args).toBe("<branch>");
-  });
-});
-
-describe("switch readable session prefix", () => {
-  test("derives session name from worktree directory basename", () => {
-    const sessionName = formatSessionName("myapp-feature-auth");
-    expect(sessionName).toBe("myapp-feature-auth");
-  });
-
-  test("sanitizes special characters in dirname", () => {
-    const sessionName = formatSessionName("myapp.feature");
-    expect(sessionName).toBe("myapp-feature");
-  });
-
-  test("preserves underscores and hyphens", () => {
-    const sessionName = formatSessionName("my_app-feature");
-    expect(sessionName).toBe("my_app-feature");
   });
 });

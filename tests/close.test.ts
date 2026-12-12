@@ -151,10 +151,6 @@ describe("closeCommand", () => {
     vi.unstubAllEnvs();
   });
 
-  test("is exported as a function", () => {
-    expect(typeof closeCommand).toBe("function");
-  });
-
   test("closes multiple branches in order", async () => {
     await expect(
       runCommand(
@@ -675,98 +671,61 @@ describe("closeCommand", () => {
     }
   });
 
-  test("json output aborts without --yes instead of prompting", async () => {
-    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-    const workspace: WorkspaceService = {
-      open: () => Effect.die("unused"),
-      up: () => Effect.die("unused"),
-      down: () => Effect.die("unused"),
-      retryCloseRemoval: () => Effect.die("unused"),
-      close: () => Effect.die("close should not run after abort"),
-    };
+  test.each([
+    { branches: ["feature-a"] },
+    { branches: ["feature-a", "feature-b"] },
+  ])(
+    "json output without --yes skips prompts and mutations for $branches",
+    async ({ branches }) => {
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+      const closeCalls: unknown[] = [];
+      const workspace: WorkspaceService = {
+        open: () => Effect.die("unused"),
+        up: () => Effect.die("unused"),
+        down: () => Effect.die("unused"),
+        retryCloseRemoval: () => Effect.die("unused"),
+        close: (options) =>
+          Effect.sync(() => {
+            closeCalls.push(options);
+            return removedCloseResult("feature-a");
+          }),
+      };
 
-    try {
-      await runCommand(
-        {
-          branches: ["feature-a"],
-        },
-        {
-          json: true,
-          tmux: mocks.tmux,
-          worktree: mocks.worktree,
-          workspace,
-        },
-      );
-
-      expect(logSpy).toHaveBeenCalledTimes(1);
-      const output = JSON.parse(logSpy.mock.calls[0]?.[0] as string);
-      expect(output).toEqual({
-        ok: true,
-        data: [
+      try {
+        await runCommand(
           {
-            operation: "close",
-            status: "aborted",
-            branch: "feature-a",
-            worktreePath: join(realpathSync("/tmp"), "myapp-feature-a"),
-            sessionName: "myapp-feature-a",
-            reason: "confirmation_declined",
+            branches,
           },
-        ],
-      });
-    } finally {
-      logSpy.mockRestore();
-    }
-  });
-
-  test("json output without --yes stops before closing any queued branch", async () => {
-    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-    const closeCalls: unknown[] = [];
-    const workspace: WorkspaceService = {
-      open: () => Effect.die("unused"),
-      up: () => Effect.die("unused"),
-      down: () => Effect.die("unused"),
-      retryCloseRemoval: () => Effect.die("unused"),
-      close: (options) =>
-        Effect.sync(() => {
-          closeCalls.push(options);
-          return removedCloseResult("feature-a");
-        }),
-    };
-
-    try {
-      await runCommand(
-        {
-          branches: ["feature-a", "feature-b"],
-        },
-        {
-          json: true,
-          tmux: mocks.tmux,
-          worktree: mocks.worktree,
-          workspace,
-        },
-      );
-
-      expect(closeCalls).toMatchObject([]);
-      expect(mocks.confirmSpy).not.toHaveBeenCalled();
-      expect(logSpy).toHaveBeenCalledTimes(1);
-      const output = JSON.parse(logSpy.mock.calls[0]?.[0] as string);
-      expect(output).toEqual({
-        ok: true,
-        data: [
           {
-            operation: "close",
-            status: "aborted",
-            branch: "feature-a",
-            worktreePath: join(realpathSync("/tmp"), "myapp-feature-a"),
-            sessionName: "myapp-feature-a",
-            reason: "confirmation_declined",
+            json: true,
+            tmux: mocks.tmux,
+            worktree: mocks.worktree,
+            workspace,
           },
-        ],
-      });
-    } finally {
-      logSpy.mockRestore();
-    }
-  });
+        );
+
+        expect(closeCalls).toEqual([]);
+        expect(mocks.confirmSpy).not.toHaveBeenCalled();
+        expect(logSpy).toHaveBeenCalledTimes(1);
+        const output = JSON.parse(logSpy.mock.calls[0]?.[0] as string);
+        expect(output).toEqual({
+          ok: true,
+          data: [
+            {
+              operation: "close",
+              status: "aborted",
+              branch: "feature-a",
+              worktreePath: join(realpathSync("/tmp"), "myapp-feature-a"),
+              sessionName: "myapp-feature-a",
+              reason: "confirmation_declined",
+            },
+          ],
+        });
+      } finally {
+        logSpy.mockRestore();
+      }
+    },
+  );
 
   test("human output keeps final session and removal messages", async () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -957,7 +916,7 @@ describe("closeCommand", () => {
   });
 });
 
-describe("close commandDef", () => {
+describe("close completion metadata", () => {
   test("uses variadic branch args", () => {
     expect(completionCommands.close.args).toBe("<branch...>");
   });

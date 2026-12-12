@@ -1,4 +1,3 @@
-// effect/ui and @effect/ui-opentui are @stability experimental throughout.
 import type { OpenTui } from "@effect/ui-opentui";
 import { TextAttributes } from "@opentui/core";
 import { Schema } from "effect";
@@ -10,7 +9,7 @@ import {
 
 export const ACCENT = "cyan";
 export const MUTED = "gray";
-export const LIST_MAX_VISIBLE = 5;
+const LIST_MAX_VISIBLE = 5;
 
 export interface ListItem {
   readonly label: string;
@@ -105,8 +104,6 @@ export function scrollList(
   };
 }
 
-// Session options: profile selection and the Auto-switch toggle.
-
 export const SessionOptions = Schema.Struct({
   profile: ListState,
   autoSwitch: Schema.Boolean,
@@ -127,14 +124,14 @@ export function buildProfileItems(
   ];
 }
 
-export function filteredProfiles(
+function filteredProfiles(
   profileNames: readonly string[],
   options: SessionOptions,
 ): readonly ListItem[] {
   return filterItems(buildProfileItems(profileNames), options.profile.query);
 }
 
-export interface SessionOptionsSubmitState {
+interface SessionOptionsSubmitState {
   readonly canSubmit: boolean;
   readonly profile: string | undefined;
 }
@@ -212,8 +209,6 @@ export function sessionFields(
     : ["autoSwitch", "submit"];
 }
 
-// Keys
-
 export function isSubmitShortcut(key: OpenTui.KeyPayload): boolean {
   return key.key === "return" && key.ctrl;
 }
@@ -225,8 +220,6 @@ export function isPlainEnter(key: OpenTui.KeyPayload): boolean {
 export function isSpace(key: OpenTui.KeyPayload): boolean {
   return key.key === "space" || key.sequence === " ";
 }
-
-// View helpers
 
 const highlight = (active: boolean) => ({
   fg: active ? ACCENT : undefined,
@@ -241,7 +234,6 @@ export const INPUT_STYLE = {
   focusedBackgroundColor: "transparent",
 } as const;
 
-/** The outer frame of a modal: a focused rounded box with a title. */
 export const ModalFrame = <M>(
   h: OpenTui.H<M>,
   options: { readonly title: string; readonly width: number },
@@ -260,7 +252,6 @@ export const ModalFrame = <M>(
     })
     .title(options.title);
 
-/** A rounded box section with a title and an optional footer. */
 export const TitledBox = <M>(
   h: OpenTui.H<M>,
   options: {
@@ -383,7 +374,6 @@ export function positionFooter(index: number, count: number): string {
   return count > 0 ? `${clampIndex(index, count) + 1} of ${count}` : "0 of 0";
 }
 
-/** The visible rows of a list, with the selection marker and click handling. */
 export const ListRows = <M>(
   h: OpenTui.H<M>,
   options: {
@@ -461,7 +451,7 @@ export const ListRows = <M>(
   ];
 };
 
-export const ToggleRow = <M>(
+const ToggleRow = <M>(
   h: OpenTui.H<M>,
   options: {
     readonly label: string;
@@ -501,7 +491,6 @@ export const SubmitButton = <M>(
         .children(`${options.focused ? "▸ " : "  "}Submit`),
     );
 
-/** The footer hint row with a clickable Esc shortcut. */
 export const HintRow = <M>(
   h: OpenTui.H<M>,
   options: {
@@ -535,7 +524,6 @@ export const Subtitle = <M>(h: OpenTui.H<M>, text: string) =>
     .style({ attributes: TextAttributes.DIM, marginBottom: 1, height: 1 })
     .children(text);
 
-/** Profile list, Auto-switch toggle and Submit button shared by the forms. */
 export const SessionOptionsSection = <M>(
   h: OpenTui.H<M>,
   options: {

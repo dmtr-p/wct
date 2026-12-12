@@ -1,4 +1,3 @@
-// effect/ui and @effect/ui-opentui are @stability experimental throughout.
 import { OpenTui, OpenTuiSubscription } from "@effect/ui-opentui";
 import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
@@ -24,19 +23,19 @@ import {
   updateProfileQuery,
 } from "./form";
 
-export const UpModalProps = Schema.Struct({
+const UpModalProps = Schema.Struct({
   width: Schema.Int,
   profileNames: Schema.Array(Schema.String),
 });
-export type UpModalProps = typeof UpModalProps.Type;
+type UpModalProps = typeof UpModalProps.Type;
 
 const UpModalField = Schema.Literals(["profile", "autoSwitch", "submit"]);
 
-export const UpModalModel = Schema.Struct({
+const UpModalModel = Schema.Struct({
   field: UpModalField,
   session: SessionOptions,
 });
-export type UpModalModel = typeof UpModalModel.Type;
+type UpModalModel = typeof UpModalModel.Type;
 
 export const UpModalMessage = UiSchema.TaggedEnum({
   PressedTab: { direction: Direction },
@@ -93,7 +92,6 @@ const toggleAutoSwitch = UpModalDef.update(($) =>
   }),
 );
 
-/** Maps a key to a message; keys without one reach the focused input. */
 const keyMessage =
   (props: UpModalProps, model: UpModalModel) =>
   (key: OpenTui.KeyPayload): UpModalMessage | undefined => {

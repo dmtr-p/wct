@@ -185,19 +185,25 @@ describe.each(["Navigate", "Expanded"])("tree shortcuts in %s mode", (mode) => {
     },
   );
 
-  test("search clears an existing query and Escape restores the mode", () => {
-    const model = selected();
-    const searching = send(
-      model,
-      key("/"),
-      AppMessage.UpdatedSearch({ value: "demo" }),
-      key("enter"),
-      key("/"),
-    ).model;
-    expect(searching.mode.type).toBe("Search");
-    expect(searching.searchQuery).toBe("");
-    expect(send(searching, key("escape")).model.mode).toEqual(model.mode);
-  });
+  test.each(["enter", "return"])(
+    "%s keeps the query until search reopens and Escape restores the mode",
+    (name) => {
+      const model = selected();
+      const accepted = send(
+        model,
+        key("/"),
+        AppMessage.UpdatedSearch({ value: "demo" }),
+        AppMessage.PressedKey({ key: name, ctrl: false }),
+      ).model;
+      expect(accepted.mode).toEqual(model.mode);
+      expect(accepted.searchQuery).toBe("demo");
+
+      const reopened = send(accepted, key("/")).model;
+      expect(reopened.mode.type).toBe("Search");
+      expect(reopened.searchQuery).toBe("");
+      expect(send(reopened, key("escape")).model.mode).toEqual(model.mode);
+    },
+  );
 
   test("arrow keys and double-clicks preserve expansion during a Workspace Operation", () => {
     const model = selected();

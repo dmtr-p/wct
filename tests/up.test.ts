@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { Effect } from "effect";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { commandDef, upCommand } from "../src/commands/up";
+import { completionCommands } from "../src/cli/command-metadata";
+import { upCommand } from "../src/commands/up";
 import { runBunPromise } from "../src/effect/runtime";
 import { commandError } from "../src/errors";
 import { RegistrationId } from "../src/services/identities";
@@ -252,7 +253,7 @@ describe("upCommand", { concurrent: false }, () => {
   });
 
   test("completes --branch from worktree branches only", () => {
-    const branchOption = commandDef.options?.find(
+    const branchOption = completionCommands.up.options?.find(
       (option) => option.name === "branch",
     );
 

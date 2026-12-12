@@ -17,7 +17,6 @@ export const WorkspaceTargetEvidence = Schema.Struct({
   target: WorkspaceSessionTarget,
   path: Schema.String,
   repoPath: Schema.String,
-  coordinationBranch: Schema.String,
   checkout: Schema.NullOr(Schema.String),
   registration: Schema.NullOr(
     Schema.Struct({
@@ -193,8 +192,6 @@ export function inspectWorkspaceTarget(worktreePath: string, cwd?: string) {
     const session = yield* TmuxService.use((service) =>
       service.resolveSession(target),
     );
-    // Detached HEAD uses the empty branch consistently, including after its session stops.
-    const coordinationBranch = target.branch;
     if (exists)
       yield* loadConfig(target.mainRepoPath).pipe(
         Effect.mapError((error) =>
@@ -206,7 +203,6 @@ export function inspectWorkspaceTarget(worktreePath: string, cwd?: string) {
         target,
         path: root,
         repoPath: mainRepoPath,
-        coordinationBranch,
         checkout: stamp(target.worktreePath),
         registration: registration(target.worktreePath, target.mainRepoPath),
         config: captureWorkspaceConfirmation(target, session).configFiles,

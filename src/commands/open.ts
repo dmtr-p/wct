@@ -14,8 +14,6 @@ import * as logger from "../utils/logger";
 import { logTmuxResult, maybeAttachSession } from "./session";
 import { withWorkspaceWaitReporter } from "./workspace-wait";
 
-export { openCommandDef as commandDef } from "../cli/command-metadata";
-
 export interface OpenCommandOptions extends WorkspaceOpenOptions {
   noAttach?: boolean;
 }

@@ -6,8 +6,6 @@ import { spawnInteractive } from "../services/process";
 import * as logger from "../utils/logger";
 import { resolveWorktreeTarget } from "./worktree-target";
 
-export { cdCommandDef as commandDef } from "../cli/command-metadata";
-
 export function cdCommand(
   branch: string,
 ): Effect.Effect<void, WctError, WctServices> {

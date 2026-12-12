@@ -2,8 +2,6 @@ import { Effect } from "effect";
 import type { WctServices } from "../effect/services";
 import { toWctError, type WctError } from "../errors";
 
-export { tuiCommandDef as commandDef } from "../cli/command-metadata";
-
 export const tuiCommand: Effect.Effect<void, WctError, WctServices> =
   Effect.gen(function* () {
     // Load OpenTUI and its native renderer only for this command.

@@ -287,36 +287,7 @@ const runRequest = (
           ),
         } satisfies OperationOutcome;
       }
-      case "down": {
-        const moved = yield* switchClientAwayFromSessions(
-          emit,
-          [request.sessionName],
-          [
-            {
-              mainRepoPath: entry.repoPath,
-              worktreePath: request.worktreePath,
-              branch: entry.branch,
-            },
-          ],
-          request.activeEntries,
-        );
-        if (!moved)
-          return yield* commandError(
-            "Cannot safely stop the tmux session because the active client could not be moved away",
-          );
-        emit(AppMessage.MovedClientAway({ key }));
-        const result = yield* service.down({
-          path: request.worktreePath,
-          reporter,
-          ...(request.confirmation
-            ? { confirmation: request.confirmation }
-            : {}),
-        });
-        return {
-          warnings: result.warnings.map(formatWorkspaceWarning),
-          followUp: null,
-        } satisfies OperationOutcome;
-      }
+      case "down":
       case "close": {
         const moved = yield* switchClientAwayFromSessions(
           emit,
@@ -332,23 +303,34 @@ const runRequest = (
         );
         if (!moved)
           return yield* commandError(
-            "Cannot safely close the worktree because the active tmux client could not be moved away",
+            request.kind === "down"
+              ? "Cannot safely stop the tmux session because the active client could not be moved away"
+              : "Cannot safely close the worktree because the active tmux client could not be moved away",
           );
         emit(AppMessage.MovedClientAway({ key }));
         const options = {
           path: request.worktreePath,
-          cwd: entry.repoPath,
           reporter,
-          ...(request.force ? { force: true } : {}),
           ...(request.confirmation
             ? { confirmation: request.confirmation }
             : {}),
         };
+        if (request.kind === "down") {
+          const result = yield* service.down(options);
+          return {
+            warnings: result.warnings.map(formatWorkspaceWarning),
+            followUp: null,
+          } satisfies OperationOutcome;
+        }
         const result = request.previousClose
           ? yield* service.retryCloseRemoval(request.previousClose, {
               reporter,
             })
-          : yield* service.close(options);
+          : yield* service.close({
+              ...options,
+              cwd: entry.repoPath,
+              ...(request.force ? { force: true } : {}),
+            });
         return {
           warnings: result.warnings.map(formatWorkspaceWarning),
           followUp:

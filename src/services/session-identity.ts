@@ -69,9 +69,7 @@ export function canonicalSessionTarget(target: WorkspaceSessionTarget) {
     {
       mainRepoPath: canonicalSessionPath(target.mainRepoPath),
       worktreePath: canonicalSessionPath(target.worktreePath),
-      branch: Effect.succeed(
-        target.branch === "(detached)" ? "" : target.branch,
-      ),
+      branch: Effect.succeed(target.branch),
     },
     { concurrency: 1 },
   ).pipe(
@@ -85,7 +83,11 @@ export function canonicalSessionTarget(target: WorkspaceSessionTarget) {
   );
 }
 
-type WorktreeSessionRef = { path: string; branch: string };
+type WorktreeSessionRef = {
+  path: string;
+  branch: string;
+  isDetached?: boolean;
+};
 
 export function workspaceSessionTarget(
   mainRepoPath: string,
@@ -94,7 +96,7 @@ export function workspaceSessionTarget(
   return {
     mainRepoPath,
     worktreePath: worktree.path,
-    branch: worktree.branch === "(detached)" ? "" : worktree.branch,
+    branch: worktree.isDetached ? "" : worktree.branch,
   };
 }
 

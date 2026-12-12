@@ -219,20 +219,13 @@ describe("PR369 lifecycle integrity regressions", () => {
           Effect.scoped(
             Effect.gen(function* () {
               const service = yield* makeWorkspaceCoordinationService();
-              const lease = yield* service.acquire({
-                mainRepoPath: repo,
-                branch: "feature",
-              });
+              const targetEvidence = yield* inspectWorkspaceTarget(repo);
+              const lease = yield* service.acquire(targetEvidence.target);
               return yield* Effect.result(
                 runDetachedShutdown(
                   {
                     operation: "down",
-                    worktreePath: repo,
-                    sessionTarget: {
-                      mainRepoPath: repo,
-                      branch: "feature",
-                      worktreePath: repo,
-                    },
+                    targetEvidence,
                     cwd: repo,
                   },
                   undefined,

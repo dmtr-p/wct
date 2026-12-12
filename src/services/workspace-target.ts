@@ -182,7 +182,7 @@ export function inspectWorkspaceTarget(worktreePath: string, cwd?: string) {
           "worktree_not_found",
           `No registered Workspace at '${root}'`,
         );
-      branch = tree.branch === "(detached)" ? null : tree.branch;
+      branch = tree.isDetached ? null : tree.branch;
     }
     const target = yield* canonicalSessionTarget({
       mainRepoPath,
@@ -199,22 +199,26 @@ export function inspectWorkspaceTarget(worktreePath: string, cwd?: string) {
         ),
       );
     const evidence = yield* Effect.try({
-      try: () => ({
-        target,
-        path: root,
-        repoPath: mainRepoPath,
-        checkout: stamp(target.worktreePath),
-        registration: registration(target.worktreePath, target.mainRepoPath),
-        config: captureWorkspaceConfirmation(target, session).configFiles,
-        session: session
-          ? {
-              name: session.name,
-              id: session.id,
-              server: session.server,
-              ownership: session.ownership,
-            }
-          : null,
-      }),
+      try: () => {
+        const { checkout, registration, configFiles } =
+          captureWorkspaceConfirmation(target, session);
+        return {
+          target,
+          path: root,
+          repoPath: mainRepoPath,
+          checkout,
+          registration,
+          config: configFiles,
+          session: session
+            ? {
+                name: session.name,
+                id: session.id,
+                server: session.server,
+                ownership: session.ownership,
+              }
+            : null,
+        };
+      },
       catch: (error) =>
         commandError(
           "worktree_error",

@@ -54,7 +54,14 @@ function settle(model: AppModel): Transition {
   }
 
   const derived = derive(next);
-  if (derived.confirmationMode && derived.confirmationAnchorItemIndex === null)
+  if (
+    derived.confirmationMode &&
+    derived.confirmationAnchorItemIndex === null &&
+    !(
+      derived.confirmationMode.type === "ConfirmRemoveProject" &&
+      next.confirmPending === derived.confirmationMode
+    )
+  )
     next = returnFromConfirmation(next, derived.confirmationMode);
   const agentMode = derived.agentConfirmationMode;
   if (

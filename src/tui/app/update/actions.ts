@@ -4,6 +4,7 @@ import {
   closeRetentionMessage,
   lifecycleBusyMessage,
   type LifecycleEntry,
+  lifecycleIdentityKey,
 } from "../../lifecycle";
 import type { OpenModalResult } from "../../modals/OpenModal";
 import { resolveWorktreeSession } from "../../session-utils";
@@ -303,6 +304,7 @@ export function prepareRemoveProject(model: AppModel): Transition {
   return to(
     withMode(next, {
       type: "ConfirmRemoveProject",
+      registrationId: repo.id,
       repoPath: repo.repoPath,
       project: repo.project,
     }),
@@ -436,11 +438,12 @@ export function cancelConfirm(model: AppModel): Transition {
   // Leaving now would make it look cancelled while it continues.
   if (model.confirmPending === mode) {
     if (mode.type === "ConfirmRemoveProject") {
-      const waiting = [...model.lifecycle].find(
-        ([, entry]) =>
-          entry.repoPath === mode.repoPath && entry.phase._tag === "Waiting",
-      );
-      if (waiting) return to(model, CancelWait.make({ key: waiting[0] }));
+      const waiting = derive(model).cancellationTarget;
+      if (waiting)
+        return to(
+          model,
+          CancelWait.make({ key: lifecycleIdentityKey(waiting) }),
+        );
     }
     return to(model);
   }
@@ -535,7 +538,7 @@ export function submitConfirm(model: AppModel): Transition {
       );
     }
     case "ConfirmRemoveProject":
-      return removeProject(pending, mode.repoPath, mode.project);
+      return removeProject(pending, mode);
   }
 }
 
@@ -548,10 +551,16 @@ function restoreProjectUi(model: AppModel): AppModel {
 
 function removeProject(
   model: AppModel,
-  repoPath: string,
-  project: string,
+  {
+    repoPath,
+    project,
+    registrationId,
+  }: Extract<Mode, { type: "ConfirmRemoveProject" }>,
 ): Transition {
-  const repo = model.repos.find((candidate) => candidate.repoPath === repoPath);
+  const repo = model.repos.find(
+    (candidate) =>
+      candidate.repoPath === repoPath && candidate.id === registrationId,
+  );
   if (!repo)
     return to(
       withError(
@@ -778,10 +787,20 @@ export const actionHandlers = {
       ? withReport(done, `Registered project at '${path}'`)
       : done;
   },
-  CompletedProjectRemoval: (model, { keys, error, warnings }) => {
-    let next = endWork({ ...model, confirmPending: null });
+  CompletedProjectRemoval: (model, { repoPath, keys, error, warnings }) => {
+    const { confirmPending } = model;
+    const ownsDialog =
+      confirmPending?.type === "ConfirmRemoveProject" &&
+      confirmPending.repoPath === repoPath &&
+      keys.every(
+        (key) => model.operations.get(key)?.confirm === confirmPending,
+      );
+    let next = endWork(model);
     for (const key of keys) next = releaseLifecycle(next, key);
-    next = restoreProjectUi(next);
+    if (ownsDialog) {
+      next = { ...next, confirmPending: null };
+      if (model.mode === confirmPending) next = restoreProjectUi(next);
+    }
     const message = error ?? (warnings.length > 0 ? warnings.join("; ") : "");
     return to(
       withError(next, message),

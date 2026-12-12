@@ -74,8 +74,6 @@ export interface PrCacheServiceApi {
     previous?: PrDiscoverySnapshot | null,
     registrationId?: RegistrationId,
   ) => Effect.Effect<boolean, WctError>;
-  /** Clear a repository's cached PR payloads, retaining Explicit PR Associations. */
-  invalidate: (repoPath: string) => Effect.Effect<void, WctError>;
   setWorkspace: (
     repoPath: string,
     branch: string,
@@ -578,8 +576,6 @@ export const livePrCacheService: PrCacheServiceApi = PrCacheService.of({
     prCacheDb("setDiscovery", (db) =>
       sqlSetDiscovery(db, repoPath, snapshot, previous, registrationId),
     ),
-  invalidate: (repoPath) =>
-    prCacheDb("invalidate", (db) => sqlInvalidate(db, repoPath)),
   setWorkspace: (repoPath, branch, entry, registrationId) =>
     prCacheDb("setWorkspace", (db) => {
       sqlOwnedWrite(db, repoPath, registrationId, () =>

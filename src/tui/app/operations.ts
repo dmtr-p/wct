@@ -1,8 +1,11 @@
 import { Cause, Console, Effect, Queue, Schema, Stream } from "effect";
 import { toWctError } from "../../errors";
-import { PrCacheService } from "../../services/pr-cache-service";
 import { registerProject } from "../../services/project-registration";
-import { RegistryService } from "../../services/registry-service";
+import {
+  assertProjectRegistration,
+  type ProjectRegistration,
+  RegistryService,
+} from "../../services/registry-service";
 import {
   findWorkspaceSession,
   workspaceSessionName,
@@ -21,7 +24,10 @@ import {
   WorkspaceService,
   type WorkspaceUpResult,
 } from "../../services/workspace-service";
-import { WorkspaceConfirmation } from "../../services/workspace-target";
+import {
+  captureWorkspaceConfirmation,
+  WorkspaceConfirmation,
+} from "../../services/workspace-target";
 import { LifecycleEntry, lifecycleValidationWarning } from "../lifecycle";
 import { OpenModalResult } from "../modals/OpenModal";
 import {
@@ -141,6 +147,7 @@ const switchClientAwayFromSessions = (
   sessionNames: readonly string[],
   targets: readonly WorkspaceSessionTarget[] | undefined,
   activeEntries: readonly LifecycleEntry[],
+  projectRegistration?: ProjectRegistration,
 ) =>
   Effect.gen(function* () {
     const tmux = yield* TmuxService;
@@ -191,6 +198,9 @@ const switchClientAwayFromSessions = (
         : sessionNames,
       sessions: latestSessions,
     });
+    // Client and session discovery can outlive the registration we checked.
+    if (projectRegistration)
+      yield* assertProjectRegistration(projectRegistration);
     if (handoff.type === "not-needed") return true;
     if (handoff.type === "blocked" || client.type !== "single") return false;
     if (handoff.type === "detach") {
@@ -204,7 +214,7 @@ const switchClientAwayFromSessions = (
       );
     }
     return yield* switchClient(emit, client.client, handoff.sessionName);
-  }).pipe(Effect.catchCause(() => Effect.succeed(false)));
+  }).pipe(Effect.catchDefect(() => Effect.succeed(false)));
 
 const reporterFor = (
   emit: Emit,
@@ -594,19 +604,28 @@ export const removeProject = (
       const tmux = yield* TmuxService;
       const service = yield* WorkspaceService;
       const registry = yield* RegistryService;
-      const cache = yield* PrCacheService;
       const observation = yield* TuiObservation;
       const waits = yield* WaitCancellations;
       const { repoPath, project } = repo;
       const program = Effect.gen(function* () {
-        const resolved = yield* Effect.forEach(
+        const projectRegistration = { repoPath, id: repo.id };
+        yield* assertProjectRegistration(projectRegistration);
+        const targets = yield* Effect.forEach(
           repo.worktrees,
-          (worktree) =>
-            tmux.resolveSession(workspaceSessionTarget(repoPath, worktree)),
+          (worktree, index) =>
+            Effect.gen(function* () {
+              const target = workspaceSessionTarget(repoPath, worktree);
+              const session = yield* tmux.resolveSession(target);
+              const confirmation = captureWorkspaceConfirmation(
+                target,
+                session,
+              );
+              return { worktree, key: keys[index] ?? "", confirmation };
+            }),
           { concurrency: 1 },
         );
-        const sessionNames = resolved.flatMap((session) =>
-          session ? [session.name] : [],
+        const sessionNames = targets.flatMap(({ confirmation }) =>
+          confirmation.session ? [confirmation.session.name] : [],
         );
         if (
           !(yield* switchClientAwayFromSessions(
@@ -614,23 +633,22 @@ export const removeProject = (
             sessionNames,
             undefined,
             activeEntries,
+            projectRegistration,
           ))
         )
           return yield* commandError(
             "Cannot safely remove the project because the active tmux client could not be moved away",
           );
         const [stopped, failures] = yield* Effect.partition(
-          repo.worktrees.map((worktree, index) => ({
-            worktree,
-            key: keys[index] ?? "",
-          })),
-          ({ worktree, key }) =>
+          targets,
+          ({ worktree, key, confirmation }) =>
             Effect.acquireUseRelease(
               waits.register(key),
               (signal) =>
                 service.down({
                   path: worktree.path,
-                  expectedTarget: workspaceSessionTarget(repoPath, worktree),
+                  confirmation,
+                  projectRegistration,
                   reporter: reporterFor(emit, key, signal),
                 }),
               (signal) => waits.release(key, signal),
@@ -648,8 +666,10 @@ export const removeProject = (
               .map(({ branch, error }) => `${branch}: ${error.message}`)
               .join("; ")}`,
           );
-        yield* registry.unregister(repoPath);
-        yield* Effect.ignore(cache.invalidate(repoPath));
+        if (!(yield* registry.unregister(repoPath, repo.id)))
+          return yield* commandError(
+            "Project registration changed. Retry removal.",
+          );
         const observed = yield* observation.repositories;
         emit(AppMessage.ReceivedRepos({ observed }));
         if (observed.repos === null)

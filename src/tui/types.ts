@@ -1,5 +1,8 @@
 import { Schema } from "effect";
-import type { WorkspaceIdentityKey } from "../services/identities";
+import type {
+  RegistrationId,
+  WorkspaceIdentityKey,
+} from "../services/identities";
 import { TmuxClient } from "../services/terminal-attachments";
 import { TmuxSession } from "../services/tmux";
 import type { WorkspaceCloseResult } from "../services/workspace-service";
@@ -56,6 +59,7 @@ export type Mode =
     })
   | {
       type: "ConfirmRemoveProject";
+      registrationId: RegistrationId;
       repoPath: string;
       project: string;
     };

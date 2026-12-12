@@ -3,7 +3,6 @@ import { Console, Effect } from "effect";
 import { JsonFlag } from "../cli/json-flag";
 import type { WctServices } from "../effect/services";
 import { commandError, type WctError } from "../errors";
-import { PrCacheService } from "../services/pr-cache-service";
 import { registerProject } from "../services/project-registration";
 import { RegistryService } from "../services/registry-service";
 import { WorktreeService } from "../services/worktree-service";
@@ -99,11 +98,14 @@ export function projectsRemoveCommand(
       );
     }
 
-    yield* RegistryService.use((service) => service.unregister(targetPath));
-
-    yield* Effect.ignore(
-      PrCacheService.use((service) => service.invalidate(targetPath)),
+    const removed = yield* RegistryService.use((service) =>
+      service.unregister(targetPath, registryItem.id),
     );
+    if (!removed)
+      return yield* commandError(
+        "registry_error",
+        "Project registration changed. Retry removal.",
+      );
 
     if (json) {
       yield* jsonSuccess({ repo_path: targetPath, removed: true });

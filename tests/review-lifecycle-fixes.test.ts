@@ -20,7 +20,10 @@ import {
   CurrentWorkspaceLease,
   makeWorkspaceCoordinationService,
 } from "../src/services/workspace-coordination";
-import { WorkspaceService } from "../src/services/workspace-service";
+import {
+  type WorkspaceReporterEvent,
+  WorkspaceService,
+} from "../src/services/workspace-service";
 import {
   assertWorkspaceTarget,
   inspectWorkspaceTarget,
@@ -441,6 +444,49 @@ describe("PR369 lifecycle integrity regressions", () => {
     expect(await Bun.file(join(path, ".git")).exists()).toBe(true);
     expect(git(["branch", "--show-current"], path).trim()).toBe("replacement");
   });
+
+  test.each(["down", "close"] as const)(
+    "%s rejects a session replaced during preparation",
+    async (operation) => {
+      const path = join(root, "checkout");
+      git(["worktree", "add", "-b", "feature", path]);
+      let id = "$1";
+      const killed: string[] = [];
+      await expect(
+        runBunPromise(
+          withTestServices(
+            WorkspaceService.use((service) => {
+              const options = {
+                path,
+                reporter: {
+                  event: (event: WorkspaceReporterEvent) =>
+                    Effect.sync(() => {
+                      if (event._tag === "TargetResolved") id = "$2";
+                    }),
+                },
+              };
+              return operation === "down"
+                ? service.down(options).pipe(Effect.asVoid)
+                : service.close(options).pipe(Effect.asVoid);
+            }),
+            {
+              tmux: {
+                ...noopTmuxService,
+                resolveSession: (target) =>
+                  Effect.sync(() => ({ ...verifiedSession(target), id })),
+                killSession: (session) =>
+                  Effect.sync(() => {
+                    killed.push(session);
+                  }),
+              },
+            },
+          ),
+        ),
+      ).rejects.toThrow("changed");
+      expect(killed).toEqual([]);
+      expect(await Bun.file(join(path, ".git")).exists()).toBe(true);
+    },
+  );
 
   test("test service preserves replacement session IDs and server generations", async () => {
     const target = {

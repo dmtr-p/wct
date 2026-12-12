@@ -272,11 +272,16 @@ export function resolveConfirmationAnchorItemIndex(
   mode: Mode,
   items: TreeItem[],
   repos: RepoInfo[],
+  pendingRemoval = false,
 ): number | null {
   if (mode.type === "ConfirmRemoveProject") {
     const repoIndex = items.findIndex((item) => {
       if (item.type !== "repo") return false;
-      return repos[item.repoIndex]?.repoPath === mode.repoPath;
+      const repo = repos[item.repoIndex];
+      return (
+        repo?.repoPath === mode.repoPath &&
+        (pendingRemoval || repo.id === mode.registrationId)
+      );
     });
     return repoIndex === -1 ? null : repoIndex;
   }

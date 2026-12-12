@@ -1011,6 +1011,79 @@ describe("project removal", () => {
     );
   });
 
+  test("shows removal progress if a scan drops the last project before completion", () => {
+    const submitted = send(loaded(), key("delete"), key("enter"));
+    const missing = scanned(submitted.model, []);
+    expect(derive(missing).removalStatus).toBe("Removing project demo…");
+    const { keys: claims } = commandArgs<{ keys: string[] }>(
+      submitted,
+      "wct/tui/RemoveProject",
+    );
+    const done = send(
+      missing,
+      AppMessage.CompletedProjectRemoval({
+        repoPath: REPO,
+        keys: claims,
+        error: null,
+        warnings: [],
+      }),
+    ).model;
+    expect(derive(done).removalStatus).toBeNull();
+    expect(done.mode.type).toBe("Navigate");
+    expect(derive(done).viewportRows).toBe(derive(missing).viewportRows + 1);
+  });
+
+  test("replacement invalidates an unsubmitted removal but keeps a submitted wait cancellable", () => {
+    const replacement = { ...repo(), id: RegistrationId("new") };
+    const dialog = send(loaded(), key("delete")).model;
+    expect(scanned(dialog, [replacement]).mode.type).toBe("Navigate");
+    const submitted = send(dialog, key("enter"));
+    const { keys: claims } = commandArgs<{ keys: WorkspaceIdentityKey[] }>(
+      submitted,
+      "wct/tui/RemoveProject",
+    );
+    const [first] = claims;
+    if (!first) throw new Error("no claim");
+    const waiting = phase(submitted.model, first, {
+      _tag: "Waiting",
+      mainRepoPath: REPO,
+      branch: "main",
+    });
+    const missing = scanned(waiting, []);
+    expect(derive(missing).removalStatus).toBe(
+      "Esc cancels wait · Removing project demo…",
+    );
+    expect(derive(missing).viewportRows).toBe(derive(waiting).viewportRows - 1);
+    expect(commandNames(send(missing, key("escape")))).toEqual([
+      "wct/tui/CancelWait",
+    ]);
+    const refreshed = scanned(missing, [replacement]);
+    expect(derive(refreshed).removalStatus).toBeNull();
+    expect(refreshed.mode).toBe(dialog.mode);
+    expect(refreshed.confirmPending).toBe(dialog.mode);
+    expect(derive(refreshed).confirmationAnchorItemIndex).toBe(0);
+    expect(commandNames(send(refreshed, key("escape")))).toEqual([
+      "wct/tui/CancelWait",
+    ]);
+    const completed = AppMessage.CompletedProjectRemoval({
+      repoPath: REPO,
+      keys: claims,
+      error: "Registration changed",
+      warnings: [],
+    });
+    const done = send(refreshed, completed).model;
+    expect(done.mode.type).toBe("Navigate");
+    expect(done.confirmPending).toBeNull();
+    expect(done.lifecycle.size).toBe(0);
+    expect(done.work).toBe(0);
+    const newer = send(loaded([replacement]), key("delete")).model.mode;
+    const moved = send(
+      { ...refreshed, mode: newer, confirmPending: null },
+      completed,
+    ).model;
+    expect(moved.mode).toBe(newer);
+  });
+
   test("Escape cancels a pending removal's wait but neither Escape nor a click dismisses it", () => {
     const submitted = send(loaded(), key("delete"), key("enter"));
     const [mainKey] = commandArgs<{ keys: WorkspaceIdentityKey[] }>(

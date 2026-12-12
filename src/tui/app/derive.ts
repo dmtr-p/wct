@@ -45,7 +45,6 @@ import { clampListScrollOffset } from "../utils/list-scroll";
 import { memo } from "./memo";
 import type { AppModel } from "./model";
 
-/** Recompute only when an input changes by identity; update and view share results. */
 const filterRepos = memo(
   (repos: RepoInfo[], searchQuery: string): RepoInfo[] => {
     if (!searchQuery) return repos;
@@ -116,7 +115,7 @@ const baseRowsFor = memo(
 );
 const agentListFor = memo(buildAgentList);
 
-export interface AgentViewDerived {
+interface AgentViewDerived {
   readonly items: AgentListItem[];
   readonly rows: AgentListRow[];
   readonly selectedIndex: number;

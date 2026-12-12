@@ -1,4 +1,3 @@
-// effect/ui and @effect/ui-opentui are @stability experimental throughout.
 import { OpenTui, OpenTuiSubscription } from "@effect/ui-opentui";
 import { TextAttributes } from "@opentui/core";
 import { Effect, Schema } from "effect";
@@ -80,7 +79,7 @@ type OpenModalField = typeof OpenModalField.Type;
 
 const OpenModalList = Schema.Literals(["pr", "branch", "profile"]);
 
-export const OpenModalModel = Schema.Struct({
+const OpenModalModel = Schema.Struct({
   step: OpenModalStep,
   selectorIndex: Schema.Int,
   field: OpenModalField,
@@ -91,7 +90,7 @@ export const OpenModalModel = Schema.Struct({
   branchList: ListState,
   session: SessionOptions,
 });
-export type OpenModalModel = typeof OpenModalModel.Type;
+type OpenModalModel = typeof OpenModalModel.Type;
 
 export const OpenModalMessage = UiSchema.TaggedEnum({
   PressedTab: { direction: Direction },
@@ -306,7 +305,6 @@ const initialModel = (props: OpenModalProps): OpenModalModel => ({
   session: initialSessionOptions,
 });
 
-/** Entering a step starts its form over, as opening a fresh form would. */
 const enterStep = (step: OpenModalStep) =>
   OpenModalDef.update(($) => {
     const fresh: OpenModalModel = {
@@ -407,8 +405,6 @@ const clickedRow = OpenModalDef.update("ClickedRow", ($, { list, index }) => {
         $.props,
         $.model,
       );
-      // A second click on the selected refresh row refreshes, as a
-      // double click did.
       if (index === refreshRow && selected === refreshRow) {
         return $.combine(
           ($) => $.evolve({ field: "prList" }),
@@ -485,7 +481,6 @@ const updatedFilter = OpenModalDef.update(
   },
 );
 
-/** Maps a key to a message; keys without one reach the focused input. */
 const keyMessage =
   (props: OpenModalProps, model: OpenModalModel) =>
   (key: OpenTui.KeyPayload): OpenModalMessage | undefined => {
@@ -654,7 +649,7 @@ const existingBranchView = OpenModalDef.fragment(
   },
 );
 
-export const OpenModalNoDeps = OpenModalDef.make({
+const OpenModalNoDeps = OpenModalDef.make({
   init: ($) =>
     $.set(initialModel($.props)).emit(
       OpenModalEvents.RequestedPrRefresh({ full: false }),
@@ -746,7 +741,6 @@ export const OpenModalNoDeps = OpenModalDef.make({
   },
 });
 
-/** The Open modal; requires only `WorktreeService` from the runtime. */
 export const OpenModal = OpenModalNoDeps.pipe(
   Component.provide(ListBranches.layer),
 );

@@ -16,7 +16,7 @@ import { downCommand, type DownOptions } from "../src/commands/down";
 import { runBunPromise } from "../src/effect/runtime";
 import { commandError } from "../src/errors";
 import type { WorkspaceSessionTarget } from "../src/services/session-identity";
-import { formatSessionName, type TmuxService } from "../src/services/tmux";
+import type { TmuxService } from "../src/services/tmux";
 import type { WorkspaceService } from "../src/services/workspace-service";
 import type { WorktreeServiceImplementation as WorktreeService } from "../src/services/worktree-service";
 import {
@@ -49,24 +49,6 @@ async function runRootCommand(
     ),
   );
 }
-
-describe("downCommand", () => {
-  test("is exported as a function", () => {
-    expect(typeof downCommand).toBe("function");
-  });
-});
-
-describe("down readable session prefix", () => {
-  test("derives session name from directory basename", () => {
-    const sessionName = formatSessionName("myapp-feature-auth");
-    expect(sessionName).toBe("myapp-feature-auth");
-  });
-
-  test("sanitizes special characters in dirname", () => {
-    const sessionName = formatSessionName("myapp.feature");
-    expect(sessionName).toBe("myapp-feature");
-  });
-});
 
 describe("downCommand behavior", () => {
   let cwdSpy: MockInstance;

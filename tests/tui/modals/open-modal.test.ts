@@ -1,4 +1,3 @@
-// effect/ui and @effect/ui-opentui are @stability experimental throughout.
 import { OpenTui } from "@effect/ui-opentui";
 import { OpenTuiTest } from "@effect/ui-opentui/testing";
 import { assert, describe, it } from "@effect/vitest";

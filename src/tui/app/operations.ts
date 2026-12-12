@@ -231,7 +231,7 @@ const reporterFor = (
     }),
 });
 
-export interface OperationOutcome {
+interface OperationOutcome {
   readonly warnings: readonly string[];
   readonly followUp: LifecycleFollowUp | null;
 }

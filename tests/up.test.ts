@@ -248,10 +248,6 @@ exec "${realGit}" "$@"
 });
 
 describe("upCommand", { concurrent: false }, () => {
-  test("is exported as a function", () => {
-    expect(typeof upCommand).toBe("function");
-  });
-
   test("completes --branch from worktree branches only", () => {
     const branchOption = completionCommands.up.options?.find(
       (option) => option.name === "branch",

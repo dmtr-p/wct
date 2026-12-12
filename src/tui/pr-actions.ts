@@ -22,18 +22,18 @@ export type PrActionTarget = WorkspaceTarget &
   );
 export type AssociatedTarget = Extract<PrActionTarget, { kind: "pr" }>;
 
-export type MergeCheck =
+type MergeCheck =
   | { status: "refreshing" }
   | { status: "ready"; snapshot: MergeSnapshot }
   | { status: "error"; reason: string };
 
-export interface PrMenuOption {
+interface PrMenuOption {
   id: string;
   label: string;
   disabled?: boolean;
 }
 
-export interface DirectMerge {
+interface DirectMerge {
   route: "direct";
   snapshot: MergeSnapshot;
   methods: MergeMethod[];

@@ -1,4 +1,3 @@
-// effect/ui and @effect/ui-opentui are @stability experimental throughout.
 import * as path from "node:path";
 import { OpenTui, OpenTuiSubscription } from "@effect/ui-opentui";
 import type { InputRenderable } from "@opentui/core";
@@ -34,14 +33,13 @@ import {
   matchingDirectories,
 } from "./path-completion";
 
-export const AddProjectModalProps = Schema.Struct({ width: Schema.Int });
-export type AddProjectModalProps = typeof AddProjectModalProps.Type;
+const AddProjectModalProps = Schema.Struct({ width: Schema.Int });
 
 const AddProjectField = Schema.Literals(["path", "name", "submit"]);
 type AddProjectField = typeof AddProjectField.Type;
 const FIELDS: readonly AddProjectField[] = ["path", "name", "submit"];
 
-export const AddProjectModalModel = Schema.Struct({
+const AddProjectModalModel = Schema.Struct({
   field: AddProjectField,
   path: Schema.String,
   name: Schema.String,
@@ -52,7 +50,7 @@ export const AddProjectModalModel = Schema.Struct({
   directories: Schema.Array(Schema.String),
   completion: ListState,
 });
-export type AddProjectModalModel = typeof AddProjectModalModel.Type;
+type AddProjectModalModel = typeof AddProjectModalModel.Type;
 
 export const AddProjectModalMessage = UiSchema.TaggedEnum({
   PressedTab: { direction: Direction },
@@ -80,12 +78,11 @@ export const AddProjectModalMessage = UiSchema.TaggedEnum({
 });
 export type AddProjectModalMessage = typeof AddProjectModalMessage.Type;
 
-export const AddProjectModalResult = Schema.Struct({
+const AddProjectModalResult = Schema.Struct({
   path: Schema.String,
   name: Schema.String,
   nameManuallyEdited: Schema.Boolean,
 });
-export type AddProjectModalResult = typeof AddProjectModalResult.Type;
 
 export const AddProjectModalEvents = UiSchema.TaggedEnum({
   Submitted: AddProjectModalResult.fields,
@@ -141,7 +138,6 @@ export class ListDirectories extends Command.Service<ListDirectories>()(
   );
 }
 
-/** Checks whether `path` holds a `.git` entry. */
 export class CheckGitRepository extends Command.Service<CheckGitRepository>()(
   "wct/tui/CheckGitRepository",
   {
@@ -218,7 +214,6 @@ const INITIAL_PATH = "~/";
 const parentOf = (value: string) =>
   getParentAndPrefix(expandTilde(value)).parent;
 
-/** Completions for the typed prefix, once the parent's listing arrived. */
 function completions(model: AddProjectModalModel): readonly string[] {
   if (model.directoriesOf !== parentOf(model.path)) return [];
   return matchingDirectories(model.path, model.directories);
@@ -242,7 +237,6 @@ const setPath = (value: string) =>
       : step;
   });
 
-/** Fills the name from the path unless the user typed one. */
 const autoFillName = AddProjectModalDef.update(($) => {
   if ($.model.name !== "" && !$.model.nameAutoFilled) return $.model;
   const basename = path.basename(expandTilde($.model.path).replace(/\/+$/, ""));
@@ -298,7 +292,6 @@ const isPlainRight = (key: OpenTui.KeyPayload) =>
   !key.option &&
   !(key.sequence.startsWith("\x1b[1;") && key.sequence.endsWith("C"));
 
-/** Maps a key to a message; keys without one reach the focused input. */
 const keyMessage =
   (model: AddProjectModalModel) =>
   (key: OpenTui.KeyPayload): AddProjectModalMessage | undefined => {
@@ -326,7 +319,7 @@ const keyMessage =
     return undefined;
   };
 
-export const AddProjectModalNoDeps = AddProjectModalDef.make({
+const AddProjectModalNoDeps = AddProjectModalDef.make({
   init: ($) =>
     $.set({
       field: "path",
@@ -376,8 +369,6 @@ export const AddProjectModalNoDeps = AddProjectModalDef.make({
     ClickedName: ($) => $.combine(focus("name")),
     ClickedSubmit: ($) => $.combine(focus("submit"), submit),
     ClickedCompletion: ($, { index }) => {
-      // A second click on the selected completion completes it, as a
-      // double click did.
       const matches = completions($.model);
       if (index === clampIndex($.model.completion.index, matches.length)) {
         return $.combine(completePath(matches[index]));
@@ -475,7 +466,6 @@ export const AddProjectModalNoDeps = AddProjectModalDef.make({
   },
 });
 
-/** The Add Project modal; requires only `FileSystem` from the runtime. */
 export const AddProjectModal = AddProjectModalNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(ListDirectories.layer, CheckGitRepository.layer),

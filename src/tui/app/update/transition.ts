@@ -4,7 +4,7 @@ import type { CommandsLayer } from "../commands";
 import type { AppMessage } from "../messages";
 import type { AppModel } from "../model";
 
-export type AppCommand = Command.Command<
+type AppCommand = Command.Command<
   AppMessage | Component.Noop,
   Layer.Success<typeof CommandsLayer>
 >;
@@ -18,7 +18,7 @@ export interface Transition {
   readonly commands: readonly AppCommand[];
 }
 
-export type MessageTag = AppMessage["_tag"];
+type MessageTag = AppMessage["_tag"];
 
 export type Handler<K extends MessageTag> = (
   model: AppModel,

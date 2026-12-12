@@ -9,8 +9,6 @@ import * as logger from "../utils/logger";
 import { logTmuxResult, maybeAttachSession } from "./session";
 import { withWorkspaceWaitReporter } from "./workspace-wait";
 
-export { upCommandDef as commandDef } from "../cli/command-metadata";
-
 export interface UpOptions {
   noAttach?: boolean;
   profile?: string;

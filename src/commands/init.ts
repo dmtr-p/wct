@@ -5,8 +5,6 @@ import type { WctServices } from "../effect/services";
 import { commandError, type WctError } from "../errors";
 import * as logger from "../utils/logger";
 
-export { initCommandDef as commandDef } from "../cli/command-metadata";
-
 const TEMPLATE = `# wct configuration
 # See documentation at: https://github.com/dmtr-p/wct
 version: 1

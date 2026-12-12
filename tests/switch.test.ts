@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
-import { commandDef, switchCommand } from "../src/commands/switch";
+import { completionCommands } from "../src/cli/command-metadata";
+import { switchCommand } from "../src/commands/switch";
 import { runBunPromise } from "../src/effect/runtime";
 import { commandError } from "../src/errors";
 import type { WorkspaceSessionTarget } from "../src/services/session-identity";
@@ -111,19 +112,19 @@ describe("switchCommand", () => {
 
 describe("switch commandDef", () => {
   test("has correct name", () => {
-    expect(commandDef.name).toBe("switch");
+    expect(completionCommands.switch.name).toBe("switch");
   });
 
   test("has sw alias", () => {
-    expect(commandDef.aliases).toContain("sw");
+    expect(completionCommands.switch.aliases).toContain("sw");
   });
 
   test("has worktree completionType", () => {
-    expect(commandDef.completionType).toBe("worktree");
+    expect(completionCommands.switch.completionType).toBe("worktree");
   });
 
   test("requires a branch argument", () => {
-    expect(commandDef.args).toBe("<branch>");
+    expect(completionCommands.switch.args).toBe("<branch>");
   });
 });
 

@@ -212,10 +212,6 @@ export function sessionFields(
     : ["autoSwitch", "submit"];
 }
 
-export function isSessionField(field: string): field is SessionField {
-  return field === "profile" || field === "autoSwitch" || field === "submit";
-}
-
 // Keys
 
 export function isSubmitShortcut(key: OpenTui.KeyPayload): boolean {

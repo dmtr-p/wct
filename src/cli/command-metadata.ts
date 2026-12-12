@@ -329,16 +329,3 @@ export const completionCommands = Object.fromEntries(
     completionDefinition(definition),
   ]),
 ) as { [K in keyof typeof commandDefinitions]: CommandDef };
-
-export const {
-  cd: cdCommandDef,
-  close: closeCommandDef,
-  down: downCommandDef,
-  init: initCommandDef,
-  list: listCommandDef,
-  open: openCommandDef,
-  projects: projectsCommandDef,
-  switch: switchCommandDef,
-  tui: tuiCommandDef,
-  up: upCommandDef,
-} = completionCommands;

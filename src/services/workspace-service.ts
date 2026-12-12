@@ -220,7 +220,6 @@ export interface ResolveWorkspaceTargetOptions {
   confirmedTarget?: WorkspaceTargetEvidence;
   confirmation?: WorkspaceConfirmation;
   expectedTarget?: import("./session-identity").WorkspaceSessionTarget;
-  expectedSession?: import("./session-identity").WorkspaceSession | null;
 }
 
 export interface WorkspaceUpOptions extends ResolveWorkspaceTargetOptions {
@@ -1657,22 +1656,6 @@ function coordinatedTarget<A, E, R>(
             "Selected Workspace changed; confirm the action again",
           );
       }
-      if (options.expectedSession !== undefined) {
-        const expected = options.expectedSession;
-        const actual = initial.session;
-        if (
-          (expected === null) !== (actual === null) ||
-          (expected &&
-            actual &&
-            (expected.name !== actual.name ||
-              expected.id !== actual.id ||
-              expected.server !== actual.server))
-        )
-          return yield* commandError(
-            "tmux_error",
-            "Confirmed Workspace Session changed; confirm the action again",
-          );
-      }
       if (resolve(path) !== resolve(initial.target.worktreePath)) {
         // A caller in a subdirectory is resolved to the retained checkout below.
         const root = yield* WorktreeService.use((service) =>
@@ -1689,7 +1672,7 @@ function coordinatedTarget<A, E, R>(
           );
       }
       const lease = yield* acquireWorkspace(
-        { ...initial.target, branch: initial.coordinationBranch },
+        initial.target,
         operation,
         options.reporter,
       );
@@ -1792,7 +1775,7 @@ function coordinatedRemoval(
           "Removal retry requires retained canonical target evidence; inspect and confirm Close again",
         );
       const lease = yield* acquireWorkspace(
-        { ...target.target, branch: target.coordinationBranch },
+        target.target,
         "close",
         options.reporter,
       );

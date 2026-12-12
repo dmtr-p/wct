@@ -10,7 +10,8 @@ import {
   test,
   vi,
 } from "vitest";
-import { closeCommand, commandDef } from "../src/commands/close";
+import { completionCommands } from "../src/cli/command-metadata";
+import { closeCommand } from "../src/commands/close";
 import { runBunPromise } from "../src/effect/runtime";
 import type { WorkspaceSessionTarget } from "../src/services/session-identity";
 import { formatSessionName, type TmuxService } from "../src/services/tmux";
@@ -1005,6 +1006,6 @@ describe("closeCommand", () => {
 
 describe("close commandDef", () => {
   test("uses variadic branch args", () => {
-    expect(commandDef.args).toBe("<branch...>");
+    expect(completionCommands.close.args).toBe("<branch...>");
   });
 });

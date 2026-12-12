@@ -8,8 +8,6 @@ import * as logger from "../utils/logger";
 import { createDownHumanReporter } from "./down-reporter";
 import { withWorkspaceWaitReporter } from "./workspace-wait";
 
-export { downCommandDef as commandDef } from "../cli/command-metadata";
-
 export interface DownOptions {
   profile?: string;
   path?: string;

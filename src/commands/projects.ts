@@ -9,8 +9,6 @@ import { WorktreeService } from "../services/worktree-service";
 import { jsonSuccess } from "../utils/json-output";
 import * as logger from "../utils/logger";
 
-export { projectsCommandDef as commandDef } from "../cli/command-metadata";
-
 function changeDirectory(path: string): Effect.Effect<void, WctError> {
   return Effect.try({
     try: () => {

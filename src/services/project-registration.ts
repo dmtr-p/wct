@@ -83,7 +83,7 @@ function deriveProjectDisplayName(
         tolerateConfigErrors ? Effect.succeed(null) : Effect.fail(error),
     );
 
-    return loadResult?.project_name ?? basename(repoPath) ?? "unknown";
+    return loadResult?.project_name ?? basename(repoPath);
   });
 }
 

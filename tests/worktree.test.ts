@@ -50,6 +50,7 @@ detached
 
     expect(worktrees[2]?.path).toBe("/home/user/worktrees/myapp/detached");
     expect(worktrees[2]?.branch).toBe("(detached)");
+    expect(worktrees[2]?.isDetached).toBe(true);
   });
 
   test("handles bare repository", () => {

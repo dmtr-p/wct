@@ -385,14 +385,18 @@ function captureAttempt<A, E, R>(
   });
 }
 
-function startWorkspaceSession(options: {
-  operation: "open" | "up";
-  reporter?: WorkspaceReporter;
-  sessionName: string;
-  workingDir: string;
-  tmuxConfig: ResolvedConfig["tmux"];
-  env: WctEnv;
-}) {
+function startWorkspaceSession(
+  options: (
+    | { operation: "open" }
+    | { operation: "up"; evidence: WorkspaceTargetEvidence }
+  ) & {
+    reporter?: WorkspaceReporter;
+    sessionName: string;
+    workingDir: string;
+    tmuxConfig: ResolvedConfig["tmux"];
+    env: WctEnv;
+  },
+) {
   return Effect.gen(function* () {
     const { operation, reporter, sessionName, workingDir, tmuxConfig, env } =
       options;
@@ -409,6 +413,8 @@ function startWorkspaceSession(options: {
       _tag: "AttemptStarted",
       attempt: "tmux",
     });
+    if (options.operation === "up")
+      yield* assertWorkspaceTarget(options.evidence);
     const tmux = yield* captureAttempt(
       TmuxService.use((service) =>
         service.createSession(sessionName, workingDir, tmuxConfig, env),
@@ -987,6 +993,7 @@ function upImpl(
     const sessionName = workspaceSessionName(evidence.target);
     const { tmux, warnings } = yield* startWorkspaceSession({
       operation: "up",
+      evidence,
       reporter,
       sessionName,
       workingDir: env.WCT_WORK_DIR,
@@ -1068,9 +1075,9 @@ function prepareExistingWorkspace(
 function stopSession(request: ShutdownRequest, reporter?: WorkspaceReporter) {
   return Effect.gen(function* () {
     const { operation } = request;
-    const target = yield* shutdownSessionTarget(request);
+    const { target, session: expected } = request.targetEvidence;
     const session = yield* TmuxService.use((service) =>
-      service.resolveSession(target, request.session),
+      service.resolveSession(target, expected),
     );
     const sessionName = session?.name ?? workspaceSessionName(target);
     const existed = session !== null;
@@ -1194,7 +1201,8 @@ export function executeWorkspaceShutdown(
   | BunServices.BunServices
 > {
   return Effect.gen(function* () {
-    const { operation, worktreePath } = request;
+    const { operation, targetEvidence } = request;
+    const { worktreePath } = targetEvidence.target;
     const { sessionName, existed, kill } = yield* stopSession(
       request,
       reporter,
@@ -1217,12 +1225,10 @@ export function executeWorkspaceShutdown(
         warnings,
       };
     }
-    const removalTarget = request.targetEvidence
-      ? yield* assertWorkspaceTarget(
-          { ...request.targetEvidence, session: null },
-          { removalOnly: true, afterScripts: true },
-        )
-      : yield* inspectWorkspaceTarget(worktreePath, request.cwd);
+    const removalTarget = yield* assertWorkspaceTarget(
+      { ...targetEvidence, session: null },
+      { removalOnly: true, afterScripts: true },
+    );
     let removeResult = yield* removeWorkspace(
       worktreePath,
       request.force ?? false,
@@ -1257,58 +1263,14 @@ export function executeWorkspaceShutdown(
   });
 }
 
-function shutdownSessionTarget(request: ShutdownRequest) {
-  return Effect.gen(function* () {
-    if (request.sessionTarget) return request.sessionTarget;
-    if (request.shutdown) {
-      const env = request.shutdown.env;
-      return yield* canonicalSessionTarget({
-        mainRepoPath: env.WCT_MAIN_DIR,
-        branch: env.WCT_BRANCH,
-        worktreePath: request.worktreePath,
-      });
-    }
-    const mainRepoPath = yield* WorktreeService.use((service) =>
-      service.getMainRepoPath(request.cwd),
-    );
-    if (!mainRepoPath)
-      return yield* commandError(
-        "worktree_error",
-        "Cannot resolve repository for session shutdown",
-      );
-    const trees = yield* WorktreeService.use((service) =>
-      service.listWorktrees(request.cwd),
-    );
-    const tree = trees.find(
-      (tree) => resolve(tree.path) === resolve(request.worktreePath),
-    );
-    if (!tree)
-      return yield* commandError(
-        "worktree_error",
-        "Cannot resolve registered Workspace for session shutdown",
-      );
-    return yield* canonicalSessionTarget({
-      mainRepoPath,
-      worktreePath: tree.path,
-      branch: tree.branch,
-    });
-  });
-}
-
 function finishShutdown(
   request: ShutdownRequest,
-  evidence: WorkspaceTargetEvidence,
   reporter?: WorkspaceReporter,
 ) {
   return Effect.gen(function* () {
-    const targetEvidence = yield* assertWorkspaceTarget(evidence);
+    const targetEvidence = yield* assertWorkspaceTarget(request.targetEvidence);
     const { session } = targetEvidence;
-    const resolved = {
-      ...request,
-      sessionTarget: targetEvidence.target,
-      session,
-      targetEvidence,
-    };
+    const resolved = { ...request, targetEvidence };
     const { tmux, pane } = yield* loadRuntimeConfig(
       Config.all({
         tmux: Config.String("TMUX").pipe(Config.withDefault("")),
@@ -1342,16 +1304,14 @@ function downImpl(
 > {
   return Effect.gen(function* () {
     const { reporter } = options;
-    const { worktreePath } = evidence.target;
     const shutdown = yield* prepareExistingWorkspace("down", options, evidence);
     const result = yield* finishShutdown(
       {
         operation: "down",
-        worktreePath,
+        targetEvidence: evidence,
         shutdown,
         projectRegistration: options.projectRegistration,
       },
-      evidence,
       reporter,
     );
     if (result.operation !== "down") {
@@ -1514,13 +1474,12 @@ function closeImpl(
     const result = yield* finishShutdown(
       {
         operation: "close",
-        worktreePath,
+        targetEvidence: evidence,
         shutdown,
         force,
         retryWithForce: options.retryWithForce,
         cwd,
       },
-      evidence,
       reporter,
     );
     if (result.operation !== "close") {

@@ -7,10 +7,6 @@ import { commandError, type WctError } from "../errors";
 import type { WctEnv } from "../types/env";
 import { processEnvironment } from "./process";
 import type { ProjectRegistration } from "./registry-service";
-import type {
-  WorkspaceSession,
-  WorkspaceSessionTarget,
-} from "./session-identity";
 import { CurrentWorkspaceLease } from "./workspace-coordination";
 import type {
   WorkspaceCloseResult,
@@ -25,11 +21,8 @@ export const SHUTDOWN_WORKER_FLAG = "--wct-shutdown-worker";
 
 export interface ShutdownRequest {
   projectRegistration?: ProjectRegistration;
-  targetEvidence?: WorkspaceTargetEvidence;
-  sessionTarget?: WorkspaceSessionTarget;
-  session?: WorkspaceSession | null;
+  targetEvidence: WorkspaceTargetEvidence;
   operation: "down" | "close";
-  worktreePath: string;
   shutdown?: { config: ResolvedConfig; env: WctEnv };
   cwd?: string;
   force?: boolean;
@@ -105,7 +98,9 @@ export function runDetachedShutdown(
     const fs = yield* FileSystem.FileSystem;
     const context = yield* Effect.context();
     const directory = yield* Effect.gen(function* () {
-      const directory = yield* createShutdownDirectory(request.worktreePath);
+      const directory = yield* createShutdownDirectory(
+        request.targetEvidence.target.worktreePath,
+      );
       yield* Effect.try(() => JSON.stringify(request)).pipe(
         Effect.flatMap((content) =>
           fs.writeFileString(join(directory, "request.json"), content),

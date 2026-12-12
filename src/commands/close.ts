@@ -98,10 +98,12 @@ export function closeCommand(
       const target = yield* canonicalSessionTarget(
         workspaceSessionTarget(mainRepoPath, worktree),
       );
-      const session = yield* TmuxService.use((service) =>
-        service.resolveSession(target),
+      const confirmedTarget = yield* inspectWorkspaceTarget(
+        worktreePath,
+        mainRepoPath,
       );
-      const sessionName = session?.name ?? workspaceSessionName(target);
+      const sessionName =
+        confirmedTarget.session?.name ?? workspaceSessionName(target);
 
       if (
         currentSession &&
@@ -124,11 +126,6 @@ export function closeCommand(
           `Closing branch '${branch}' (${processedCount + 1}/${branches.length})`,
         );
       }
-
-      const confirmedTarget = yield* inspectWorkspaceTarget(
-        worktreePath,
-        mainRepoPath,
-      );
 
       if (!yes) {
         const confirmed = yield* Effect.mapError(

@@ -272,6 +272,7 @@ function compute(model: AppModel): Derived {
     mode,
     treeItems,
     filteredRepos,
+    model.confirmPending === mode,
   );
   const rows =
     !confirmationMode || confirmationAnchorItemIndex === null

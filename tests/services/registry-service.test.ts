@@ -47,7 +47,10 @@ describe("registry-service", { concurrent: false }, () => {
           repos.find((r) => r.repo_path === "/tmp/fake-repo"),
         ).toBeDefined();
 
-        const removed = yield* registry.unregister("/tmp/fake-repo");
+        const removed = yield* registry.unregister(
+          "/tmp/fake-repo",
+          result.item.id,
+        );
         expect(removed).toBe(true);
         const remainingRepos = yield* registry.listRepos;
         expect(
@@ -67,7 +70,48 @@ describe("registry-service", { concurrent: false }, () => {
           expect(result.status).toBe("already-registered");
           expect(result.item.project).toBe("old-name");
 
-          yield* registry.unregister("/tmp/idem-repo");
+          yield* registry.unregister("/tmp/idem-repo", result.item.id);
+        }),
+    );
+
+    it.effect(
+      "a stale removal preserves the replacement and its PR cache",
+      () =>
+        Effect.gen(function* () {
+          const registry = yield* RegistryService;
+          const path = "/tmp/replaced";
+          const first = yield* registry.register(path, "first");
+          expect(yield* registry.unregister(path, first.item.id)).toBe(true);
+          const next = yield* registry.register(path, "next");
+          const db = new Database(join(tempDir, ".wct", "wct.db"));
+          try {
+            db.run("INSERT INTO open_pr_cache VALUES (?, '[]', 0, NULL)", [
+              path,
+            ]);
+            expect(yield* registry.unregister(path, first.item.id)).toBe(false);
+            expect(yield* registry.findByPath(path)).toEqual(next.item);
+            expect(
+              db
+                .query("SELECT 1 FROM open_pr_cache WHERE repo_path = ?")
+                .get(path),
+            ).toBeTruthy();
+            db.run(
+              "CREATE TRIGGER block_delete BEFORE DELETE ON open_pr_cache BEGIN SELECT RAISE(ABORT, 'blocked'); END",
+            );
+            expect(
+              yield* Effect.flip(registry.unregister(path, next.item.id)),
+            ).toMatchObject({ code: "registry_error" });
+            expect(yield* registry.findByPath(path)).toEqual(next.item);
+            db.run("DROP TRIGGER block_delete");
+            expect(yield* registry.unregister(path, next.item.id)).toBe(true);
+            expect(
+              db
+                .query("SELECT 1 FROM open_pr_cache WHERE repo_path = ?")
+                .get(path),
+            ).toBeNull();
+          } finally {
+            db.close();
+          }
         }),
     );
 
@@ -75,7 +119,11 @@ describe("registry-service", { concurrent: false }, () => {
       Effect.gen(function* () {
         const registry = yield* RegistryService;
 
-        const removed = yield* registry.unregister("/tmp/does-not-exist");
+        const { item } = yield* registry.register("/tmp/other", "other");
+        const removed = yield* registry.unregister(
+          "/tmp/does-not-exist",
+          item.id,
+        );
         expect(removed).toBe(false);
       }),
     );

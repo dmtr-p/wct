@@ -6,6 +6,7 @@ import type { ResolvedConfig } from "../config/schema";
 import { commandError, type WctError } from "../errors";
 import type { WctEnv } from "../types/env";
 import { processEnvironment } from "./process";
+import type { ProjectRegistration } from "./registry-service";
 import type {
   WorkspaceSession,
   WorkspaceSessionTarget,
@@ -23,6 +24,7 @@ import { transferWorkspaceToWorker } from "./workspace-transfer";
 export const SHUTDOWN_WORKER_FLAG = "--wct-shutdown-worker";
 
 export interface ShutdownRequest {
+  projectRegistration?: ProjectRegistration;
   targetEvidence?: WorkspaceTargetEvidence;
   sessionTarget?: WorkspaceSessionTarget;
   session?: WorkspaceSession | null;

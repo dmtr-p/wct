@@ -16,6 +16,7 @@ export const WorktreeInfo = Schema.Struct({
   branch: Schema.String,
   path: Schema.String,
   isMainWorktree: Schema.Boolean,
+  isDetached: Schema.optional(Schema.Boolean),
   changedFiles: Schema.Finite,
   sync: Schema.NullOr(
     Schema.Struct({ ahead: Schema.Finite, behind: Schema.Finite }),
@@ -214,6 +215,7 @@ export const inspectRepository = (
             );
             return {
               branch: tree.branch,
+              ...(tree.isDetached ? { isDetached: true } : {}),
               path: tree.path,
               isMainWorktree: tree === trees[0],
               changedFiles,

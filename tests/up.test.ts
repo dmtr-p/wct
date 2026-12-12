@@ -455,6 +455,16 @@ profiles:
       const explicit = await start("manual");
       expect(explicit.profileName).toBe("manual");
       expect(explicit.env.WCT_WORK_DIR).toBe(join(path, "manual"));
+
+      await $`git switch -c "(detached)"`.quiet().cwd(path);
+      expect(await start()).toMatchObject({
+        branch: "(detached)",
+        profileName: "automatic",
+        env: {
+          WCT_BRANCH: "(detached)",
+          WCT_WORK_DIR: join(path, "automatic"),
+        },
+      });
     } finally {
       await cleanupLinkedWorktreeFixture(fixture, originalDir);
     }

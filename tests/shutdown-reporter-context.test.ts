@@ -44,6 +44,22 @@ const lease: WorkspaceLease = {
   closeTransferred: Effect.void,
 };
 
+function downRequest(path: string) {
+  const repoPath = "/project";
+  return {
+    operation: "down" as const,
+    targetEvidence: {
+      target: { mainRepoPath: repoPath, branch: "feature", worktreePath: path },
+      path,
+      repoPath,
+      checkout: null,
+      registration: null,
+      config: "",
+      session: null,
+    },
+  };
+}
+
 let directory: string | undefined;
 
 afterEach(async () => {
@@ -113,37 +129,34 @@ test.each(["success", "failure", "defect", "mixed"])(
     }
 
     const outcome = await runBunPromise(
-      runDetachedShutdown(
-        { operation: "down", worktreePath: result.worktreePath },
-        {
-          event: (event) =>
-            Effect.map(ReporterEvents, (contextEvents) => {
-              contextEvents.push(event);
-            }).pipe(
-              Effect.andThen(
-                mode === "failure"
-                  ? Effect.fail(
-                      commandError("unexpected_error", "reporter failure"),
-                    )
-                  : mode === "defect"
-                    ? Effect.die(new Error("reporter defect"))
-                    : mode === "mixed"
-                      ? Effect.failCause(
-                          Cause.combine(
-                            Cause.fail(
-                              commandError(
-                                "unexpected_error",
-                                "reporter failure",
-                              ),
+      runDetachedShutdown(downRequest(result.worktreePath), {
+        event: (event) =>
+          Effect.map(ReporterEvents, (contextEvents) => {
+            contextEvents.push(event);
+          }).pipe(
+            Effect.andThen(
+              mode === "failure"
+                ? Effect.fail(
+                    commandError("unexpected_error", "reporter failure"),
+                  )
+                : mode === "defect"
+                  ? Effect.die(new Error("reporter defect"))
+                  : mode === "mixed"
+                    ? Effect.failCause(
+                        Cause.combine(
+                          Cause.fail(
+                            commandError(
+                              "unexpected_error",
+                              "reporter failure",
                             ),
-                            Cause.die(new Error("reporter defect")),
                           ),
-                        )
-                      : Effect.void,
-              ),
+                          Cause.die(new Error("reporter defect")),
+                        ),
+                      )
+                    : Effect.void,
             ),
-        },
-      ).pipe(
+          ),
+      }).pipe(
         Effect.provideService(ReporterEvents, events),
         Effect.provideService(CurrentWorkspaceLease, lease),
       ),
@@ -185,10 +198,10 @@ test.each([false, true])(
       remove,
     });
     const result = await runBunPromise(
-      runDetachedShutdown({
-        operation: "down",
-        worktreePath: "/project/worktree",
-      }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.flip),
+      runDetachedShutdown(downRequest("/project/worktree")).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.flip,
+      ),
     );
     expect(result.message).toBe("Failed to prepare independent shutdown");
     expect(result.cause).toBe(failure);
@@ -217,10 +230,7 @@ test("spawn failures remain command errors when staging cleanup fails", async ()
     remove,
   });
   const result = await runBunPromise(
-    runDetachedShutdown({
-      operation: "down",
-      worktreePath: "/project/worktree",
-    }).pipe(
+    runDetachedShutdown(downRequest("/project/worktree")).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(CurrentWorkspaceLease, lease),
       Effect.flip,

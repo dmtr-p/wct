@@ -9,7 +9,7 @@ import type { RepoInfo, TmuxSessionInfo, WorktreeInfo } from "./types";
 export function resolveWorktreeSession(
   sessions: readonly TmuxSessionInfo[],
   repoPath: string,
-  worktree: Pick<WorktreeInfo, "branch" | "path">,
+  worktree: Pick<WorktreeInfo, "branch" | "path" | "isDetached">,
 ) {
   const target = workspaceSessionTarget(repoPath, worktree);
   const session = findWorkspaceSession(sessions, target);

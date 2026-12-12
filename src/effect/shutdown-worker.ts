@@ -58,8 +58,7 @@ export function runShutdownWorker(
         const lease = yield* acceptWorkspaceFromCaller;
         return yield* Effect.gen(function* () {
           const outcome: ShutdownOutcome = yield* Effect.gen(function* () {
-            if (request.targetEvidence)
-              yield* assertWorkspaceTarget(request.targetEvidence);
+            yield* assertWorkspaceTarget(request.targetEvidence);
             return yield* executeWorkspaceShutdown(request, {
               event: (event) =>
                 Effect.sync(() => send({ _tag: "Event", event })),

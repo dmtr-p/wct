@@ -182,7 +182,7 @@ export function inspectWorkspaceTarget(worktreePath: string, cwd?: string) {
           "worktree_not_found",
           `No registered Workspace at '${root}'`,
         );
-      branch = tree.branch === "(detached)" ? null : tree.branch;
+      branch = tree.isDetached ? null : tree.branch;
     }
     const target = yield* canonicalSessionTarget({
       mainRepoPath,

@@ -2580,6 +2580,34 @@ describe("WorkspaceService against a real repository", () => {
     },
   );
 
+  test("Up rejects a branch switch during preparation before creating a session", async () => {
+    await writeConfig(repo);
+    const createSession = vi.fn(noopTmuxService.createSession);
+    await expect(
+      runBunPromise(
+        withTestServices(
+          WorkspaceService.use((service) =>
+            service.up({
+              path: worktreePath,
+              reporter: {
+                event: (event) =>
+                  Effect.sync(() => {
+                    if (event._tag === "TargetResolved")
+                      git(["switch", "-c", "replacement"], worktreePath);
+                  }),
+              },
+            }),
+          ),
+          { tmux: { ...noopTmuxService, createSession } },
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "worktree_error" });
+    expect(git(["branch", "--show-current"], worktreePath).trim()).toBe(
+      "replacement",
+    );
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
   test("Down rejects a session created after confirmation", async () => {
     const confirmation = await captureConfirmation();
     const killSession = vi.fn(() => Effect.void);
@@ -2667,11 +2695,14 @@ describe("WorkspaceService against a real repository", () => {
   test("the shutdown runner's retryWithForce removes a dirty worktree without a prompt", async () => {
     await Bun.write(join(worktreePath, "scratch.txt"), "uncommitted\n");
 
+    const targetEvidence = await runBunPromise(
+      withTestServices(inspectWorkspaceTarget(worktreePath, repo)),
+    );
     const without = await runBunPromise(
       withTestServices(
         executeWorkspaceShutdown({
           operation: "close",
-          worktreePath,
+          targetEvidence,
           cwd: repo,
         }),
       ),
@@ -2684,7 +2715,7 @@ describe("WorkspaceService against a real repository", () => {
       withTestServices(
         executeWorkspaceShutdown({
           operation: "close",
-          worktreePath,
+          targetEvidence,
           cwd: repo,
           retryWithForce: true,
         }),

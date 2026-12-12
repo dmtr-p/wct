@@ -2580,33 +2580,36 @@ describe("WorkspaceService against a real repository", () => {
     },
   );
 
-  test("Up rejects a branch switch during preparation before creating a session", async () => {
-    await writeConfig(repo);
-    const createSession = vi.fn(noopTmuxService.createSession);
-    await expect(
-      runBunPromise(
-        withTestServices(
-          WorkspaceService.use((service) =>
-            service.up({
-              path: worktreePath,
-              reporter: {
-                event: (event) =>
-                  Effect.sync(() => {
-                    if (event._tag === "TargetResolved")
-                      git(["switch", "-c", "replacement"], worktreePath);
-                  }),
-              },
-            }),
+  test.each([true, false])(
+    "Up rejects a branch switch during preparation with tmux configured=%s",
+    async (configured) => {
+      if (configured) await writeConfig(repo);
+      const createSession = vi.fn(noopTmuxService.createSession);
+      await expect(
+        runBunPromise(
+          withTestServices(
+            WorkspaceService.use((service) =>
+              service.up({
+                path: worktreePath,
+                reporter: {
+                  event: (event) =>
+                    Effect.sync(() => {
+                      if (event._tag === "TargetResolved")
+                        git(["switch", "-c", "replacement"], worktreePath);
+                    }),
+                },
+              }),
+            ),
+            { tmux: { ...noopTmuxService, createSession } },
           ),
-          { tmux: { ...noopTmuxService, createSession } },
         ),
-      ),
-    ).rejects.toMatchObject({ code: "worktree_error" });
-    expect(git(["branch", "--show-current"], worktreePath).trim()).toBe(
-      "replacement",
-    );
-    expect(createSession).not.toHaveBeenCalled();
-  });
+      ).rejects.toMatchObject({ code: "worktree_error" });
+      expect(git(["branch", "--show-current"], worktreePath).trim()).toBe(
+        "replacement",
+      );
+      expect(createSession).not.toHaveBeenCalled();
+    },
+  );
 
   test("Down rejects a session created after confirmation", async () => {
     const confirmation = await captureConfirmation();

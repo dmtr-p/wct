@@ -400,6 +400,16 @@ function startWorkspaceSession(
   return Effect.gen(function* () {
     const { operation, reporter, sessionName, workingDir, tmuxConfig, env } =
       options;
+    if (tmuxConfig) {
+      yield* emitPhase(reporter, operation, { _tag: "StartingTmuxSession" });
+      yield* emitReporter(reporter, {
+        operation,
+        _tag: "AttemptStarted",
+        attempt: "tmux",
+      });
+    }
+    if (options.operation === "up")
+      yield* assertWorkspaceTarget(options.evidence);
     if (!tmuxConfig) {
       return {
         tmux: skippedAttempt<CreateSessionResult>("tmux_not_configured"),
@@ -407,14 +417,6 @@ function startWorkspaceSession(
       };
     }
 
-    yield* emitPhase(reporter, operation, { _tag: "StartingTmuxSession" });
-    yield* emitReporter(reporter, {
-      operation,
-      _tag: "AttemptStarted",
-      attempt: "tmux",
-    });
-    if (options.operation === "up")
-      yield* assertWorkspaceTarget(options.evidence);
     const tmux = yield* captureAttempt(
       TmuxService.use((service) =>
         service.createSession(sessionName, workingDir, tmuxConfig, env),

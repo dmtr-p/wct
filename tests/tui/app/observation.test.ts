@@ -479,6 +479,76 @@ describe("AgentObserver", () => {
 });
 
 describe("agent presentation expiry", () => {
+  test("timestamp-only updates preserve rows and move the expiry deadline", () => {
+    const observe = (model: AppModel, now: number) =>
+      send(
+        model,
+        AppMessage.ObservedAgents({
+          observation: { snapshot: snapshotOf(working(now)), now },
+        }),
+      ).model;
+    const first = observe(
+      loaded([agentRepo], { sessions: [agentSession] }),
+      1000,
+    );
+    const before = derive(first);
+    const second = observe(first, 2000);
+    expect(derive(second).rows).toBe(before.rows);
+    expect(derive(second).agentView.items).toBe(before.agentView.items);
+    expect(nextAgentExpiry(second.agents, second.agentsObservedAt)).toBe(
+      2000 + AGENT_FRESHNESS_MS,
+    );
+    const early = send(
+      second,
+      AppMessage.AgedAgents({ now: 1000 + AGENT_FRESHNESS_MS }),
+    ).model;
+    expect(derive(early).rows).toBe(before.rows);
+    const expired = send(
+      early,
+      AppMessage.AgedAgents({ now: 2000 + AGENT_FRESHNESS_MS }),
+    ).model;
+    expect(derive(expired).rows).not.toBe(before.rows);
+    expect(derive(expired).agents.observations.get("%1")?.freshness).toBe(
+      "unavailable",
+    );
+  });
+
+  test("pane order and generation changes rebuild the agent list", () => {
+    const observe = (model: AppModel, ids: string[], generation: string) =>
+      send(
+        model,
+        AppMessage.ObservedAgents({
+          observation: {
+            now: 1000,
+            snapshot: {
+              observations: new Map([
+                ["%1", working(1000, generation)],
+                ["%2", working(1000)],
+              ]),
+              memberships: new Map([[agentSession.name, new Set(ids)]]),
+            },
+          },
+        }),
+      ).model;
+    const first = observe(
+      loaded([agentRepo], { sessions: [agentSession] }),
+      ["%1", "%2"],
+      "old",
+    );
+    expect(derive(first).agentView.items.map((item) => item.paneId)).toEqual([
+      "%1",
+      "%2",
+    ]);
+    const reordered = observe(first, ["%2", "%1"], "old");
+    expect(
+      derive(reordered).agentView.items.map((item) => item.paneId),
+    ).toEqual(["%2", "%1"]);
+    const replaced = observe(reordered, ["%2", "%1"], "new");
+    expect(derive(replaced).agentView.items[1]?.observation.generation).toBe(
+      "new",
+    );
+  });
+
   test("ages out while an observation cycle is still in flight", () => {
     const model = send(
       loaded([agentRepo], { sessions: [agentSession] }),

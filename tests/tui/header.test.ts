@@ -3,7 +3,7 @@ import { getHeaderLayout } from "../../src/tui/header";
 
 const labels = (columns: number, agentsView = false) => {
   const layout = getHeaderLayout(columns, agentsView);
-  return [layout.title, layout.viewToggle.label, layout.addProject.label];
+  return [layout.title, layout.viewLabel, layout.addLabel];
 };
 
 describe("header layout", () => {
@@ -20,25 +20,24 @@ describe("header layout", () => {
   test("the smallest widths drop the gap, then the buttons", () => {
     expect(getHeaderLayout(2, false)).toMatchObject({
       gap: 0,
-      viewToggle: { label: "A" },
-      addProject: { label: "+" },
+      viewLabel: "A",
+      addLabel: "+",
     });
     expect(labels(1)).toEqual(["", "A", ""]);
     expect(labels(0)).toEqual(["", "", ""]);
   });
 
-  test("button columns end at the right edge, separated by the gap", () => {
-    for (const columns of [80, 17, 14, 8, 6, 3]) {
-      const { gap, viewToggle, addProject } = getHeaderLayout(columns, false);
-      expect(addProject.lastColumn).toBe(columns);
-      expect(addProject.lastColumn - addProject.firstColumn + 1).toBe(
-        addProject.label.length,
-      );
-      expect(viewToggle.lastColumn - viewToggle.firstColumn + 1).toBe(
-        viewToggle.label.length,
-      );
-      expect(addProject.firstColumn - viewToggle.lastColumn - 1).toBe(gap);
-      expect(viewToggle.firstColumn).toBeGreaterThanOrEqual(1);
+  test("the title and controls fit on one row in both views", () => {
+    for (const agentsView of [false, true]) {
+      for (let width = 0; width <= 24; width++) {
+        const { title, gap, viewLabel, addLabel } = getHeaderLayout(
+          width,
+          agentsView,
+        );
+        expect(
+          title.length + viewLabel.length + gap + addLabel.length,
+        ).toBeLessThanOrEqual(width);
+      }
     }
   });
 });

@@ -39,15 +39,8 @@ export function subscriptions({ model }: { readonly model: AppModel }) {
   const sessionsKey = agentSessionsKey(model.repos, model.sessions);
   const agentExpiry = nextAgentExpiry(model.agents, model.agentsObservedAt);
   return [
-    OpenTuiSubscription.onKeyPress((payload) =>
-      AppMessage.PressedKey({
-        key: payload.key,
-        sequence: payload.sequence,
-        ctrl: payload.ctrl,
-        shift: payload.shift,
-        meta: payload.meta,
-        editable: payload.editable,
-      }),
+    OpenTuiSubscription.onKeyPress(({ key, ctrl }) =>
+      AppMessage.PressedKey({ key, ctrl }),
     ),
     OpenTuiSubscription.onResize(({ width, height }) =>
       AppMessage.ResizedTerminal({ width, height }),

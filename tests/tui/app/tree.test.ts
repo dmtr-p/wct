@@ -3,6 +3,7 @@ import { RegistrationId } from "../../../src/services/identities";
 import { derive } from "../../../src/tui/app/derive";
 import { AppMessage } from "../../../src/tui/app/messages";
 import type { AppModel } from "../../../src/tui/app/model";
+import { update } from "../../../src/tui/app/update";
 import { copyFor } from "../../../src/tui/confirm";
 import { workspaceIdentityKey } from "../../../src/tui/lifecycle";
 import { worktreeExpansionKey } from "../../../src/tui/tree-helpers";
@@ -12,7 +13,16 @@ import {
   scrollToRevealListItem,
 } from "../../../src/tui/utils/list-scroll";
 import { prFacts } from "../../helpers/pr";
-import { commandNames, key, keys, loaded, REPO, repo, send } from "./fixtures";
+import {
+  commandArgs,
+  commandNames,
+  key,
+  keys,
+  loaded,
+  REPO,
+  repo,
+  send,
+} from "./fixtures";
 
 const BRANCH = "feature/shared";
 const A = "/tmp/wct-tree/a";
@@ -143,6 +153,135 @@ function withPrOn(
   ).model;
 }
 
+describe.each(["Navigate", "Expanded"])("tree shortcuts in %s mode", (mode) => {
+  function selected() {
+    const base = send(loaded(), ...keys("down", "down")).model;
+    return mode === "Expanded" ? send(base, key("right")).model : base;
+  }
+
+  test.each([
+    ["o", "OpenModal"],
+    ["u", "UpModal"],
+    ["a", "AddProjectModal"],
+    ["d", "ConfirmDown"],
+    ["c", "ConfirmClose"],
+  ] as const)("%s opens %s without a tmux client", (shortcut, expected) => {
+    const model = selected();
+    expect(model.client).toBeNull();
+    expect(send(model, key(shortcut)).model.mode.type).toBe(expected);
+  });
+
+  test.each(["delete", "backspace"])(
+    "%s targets the selected project",
+    (shortcut) => {
+      const onRepo = send(selected(), ...keys("up", "up")).model;
+      expect(send(onRepo, key(shortcut)).model.mode).toMatchObject({
+        type: "ConfirmRemoveProject",
+        repoPath: REPO,
+      });
+      const ignored = send(onRepo, ...keys("left", "right", "c"));
+      expect(ignored.model.mode).toEqual(onRepo.mode);
+      expect(ignored.commands).toEqual([]);
+    },
+  );
+
+  test.each(["enter", "return"])(
+    "%s keeps the query until search reopens and Escape restores the mode",
+    (name) => {
+      const model = selected();
+      const accepted = send(
+        model,
+        key("/"),
+        AppMessage.UpdatedSearch({ value: "demo" }),
+        AppMessage.PressedKey({ key: name, ctrl: false }),
+      ).model;
+      expect(accepted.mode).toEqual(model.mode);
+      expect(accepted.searchQuery).toBe("demo");
+
+      const reopened = send(accepted, key("/")).model;
+      expect(reopened.mode.type).toBe("Search");
+      expect(reopened.searchQuery).toBe("");
+      expect(send(reopened, key("escape")).model.mode).toEqual(model.mode);
+    },
+  );
+
+  test("arrow keys and double-clicks preserve expansion during a Workspace Operation", () => {
+    const model = selected();
+    const started = send(model, key("space"));
+    expect(commandNames(started)).toEqual(["wct/tui/RunWorkspaceOperation"]);
+    for (const action of ["left", "right", "escape"]) {
+      const next = send(started.model, key(action)).model;
+      expect(next.expandedWorkspaceKeys).toEqual(model.expandedWorkspaceKeys);
+      expect(next.mode).toEqual(model.mode);
+    }
+    expect(doubleClick(started.model, 2).expandedWorkspaceKeys).toEqual(
+      model.expandedWorkspaceKeys,
+    );
+  });
+});
+
+describe("selected repository", () => {
+  test("refresh and the error row follow the repository path when display names collide", () => {
+    const model = loaded(twins());
+    const errors = new Map([[B, "could not refresh"]]);
+    const first = send(
+      model,
+      AppMessage.ChangedPrState({ state: { ...model.pr, errors } }),
+    ).model;
+    expect(derive(first).repoError).toBeUndefined();
+    const onRepo = send(first, ...keys("down", "down")).model;
+    const onBranch = send(onRepo, key("down")).model;
+    for (const selected of [
+      onRepo,
+      onBranch,
+      send(onBranch, key("right")).model,
+    ]) {
+      const refresh = send(selected, key("r"));
+      expect(commandNames(refresh)).toEqual(["wct/tui/RefreshPrs"]);
+      expect(commandArgs(refresh, "wct/tui/RefreshPrs")).toEqual({
+        kind: "manual",
+        repoPath: B,
+      });
+      expect(refresh.model.nav.selectedIndex).toBe(selected.nav.selectedIndex);
+      expect(derive(refresh.model).repoError).toBe("could not refresh");
+      expect(derive(refresh.model).viewportRows).toBe(
+        derive(first).viewportRows - 1,
+      );
+    }
+    expect(derive(send(onBranch, key("g")).model).repoError).toBeUndefined();
+  });
+
+  test("refresh follows the owning repository through expanded PR details", () => {
+    const model = withPrOn(loaded(), "feature");
+    let current = send(
+      model,
+      ...keys("down", "down", "right", "down", "right"),
+    ).model;
+    const kinds = new Set<string>();
+    for (const item of derive(current).treeItems.slice(
+      current.nav.selectedIndex,
+    )) {
+      if (item.type !== "detail") break;
+      expect(derive(current).treeItems[current.nav.selectedIndex]).toEqual(
+        item,
+      );
+      kinds.add(item.detailKind);
+      expect(
+        commandArgs(send(current, key("r")), "wct/tui/RefreshPrs"),
+      ).toEqual({
+        kind: "manual",
+        repoPath: REPO,
+      });
+      current = send(current, key("down")).model;
+    }
+    expect(kinds).toEqual(new Set(["pr", "pr-title", "pr-fact"]));
+  });
+
+  test("refresh does nothing without a selection", () => {
+    expect(send(loaded([]), key("r")).commands).toEqual([]);
+  });
+});
+
 describe("Workspace expansion identity", () => {
   test("search finds detached checkouts by their displayed directory name", () => {
     const detached = project(A, "repo-a", []);
@@ -164,6 +303,17 @@ describe("Workspace expansion identity", () => {
     expect(
       derive(searching).filteredRepos[0]?.worktrees.map((wt) => wt.path),
     ).toEqual(["/tmp/wct-tree/scratch-two"]);
+  });
+
+  test("double-clicking detached checkouts toggles each path independently", () => {
+    const detached = project(A, "repo-a", ["(detached)", "(detached)"]);
+    const first = worktreeExpansionKey(A, "(detached)", `${A}-wt-0`);
+    const second = worktreeExpansionKey(A, "(detached)", `${A}-wt-1`);
+    const both = doubleClick(doubleClick(loaded([detached]), 1), 2);
+    expect(both.expandedWorkspaceKeys).toEqual(new Set([first, second]));
+    expect(doubleClick(both, 1).expandedWorkspaceKeys).toEqual(
+      new Set([second]),
+    );
   });
 
   test("keyboard and double-click expansion affect only the selected Workspace", () => {
@@ -435,6 +585,27 @@ describe("tree viewport", () => {
 });
 
 describe("inline confirmation", () => {
+  test("c ignores a PR row in Navigate mode after Open expands its Workspace", () => {
+    const expandedWorkspaceKeys = new Set([
+      workspaceIdentityKey(REPO, "feature"),
+    ]);
+    const model = withPrOn(
+      loaded([repo()], { expandedWorkspaceKeys }),
+      "feature",
+    );
+    const selected = send(model, ...keys("down", "down", "down")).model;
+    expect(selected.mode).toEqual(Mode.Navigate);
+    expect(
+      derive(selected).treeItems[selected.nav.selectedIndex],
+    ).toMatchObject({
+      detailKind: "pr",
+    });
+
+    const ignored = update(selected, key("c"));
+    expect(ignored.model.mode).toEqual(Mode.Navigate);
+    expect(ignored.commands).toEqual([]);
+  });
+
   test("close confirmation sits below its branch, in view, and owns input", () => {
     const model = send(
       tall(20, 10),

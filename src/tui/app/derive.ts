@@ -16,12 +16,11 @@ import {
   type ConfirmMode,
   isConfirmMode,
 } from "../confirm";
-import { HEADER_OFFSET } from "../input/mouse";
+import { HEADER_ROWS } from "../header";
 import {
-  isLifecycleActive,
   type LifecycleEntry,
   lifecycleEntryFor,
-  worktreeLifecycleTarget,
+  worktreeWaitCancellationTarget,
 } from "../lifecycle";
 import { workspacePaneMap } from "../session-utils";
 import { statusBarRowCount } from "../status-bar";
@@ -29,12 +28,9 @@ import {
   buildTreeItems,
   buildTreeRows,
   detachedPathsWithSharedNames,
-  findOwningWorktreeIndex,
   insertConfirmationRows,
-  isWorktreeEffectivelyExpanded,
   resolveConfirmationAnchorItemIndex,
-  type ResolvedStatusBarProps,
-  resolveStatusBarProps,
+  resolveSelectedWorktreeTarget,
   type TreeRow,
   worktreeLabel,
 } from "../tree-helpers";
@@ -43,7 +39,7 @@ import {
   type ReturnSlot,
   type TreeNavigationSnapshot,
 } from "../tree-navigation";
-import type { PaneInfo, RepoInfo, TreeItem, WorktreeInfo } from "../types";
+import type { PaneInfo, RepoInfo, TreeItem } from "../types";
 import { clampListScrollOffset } from "../utils/list-scroll";
 import { memo } from "./memo";
 import type { AppModel } from "./model";
@@ -125,12 +121,6 @@ const baseRowsFor = memo(
 );
 const agentListFor = memo(buildAgentList);
 
-export interface SelectedWorktree {
-  readonly index: number;
-  readonly repo: RepoInfo;
-  readonly worktree: WorktreeInfo;
-}
-
 export interface AgentViewDerived {
   readonly items: AgentListItem[];
   readonly rows: AgentListRow[];
@@ -153,7 +143,6 @@ export interface Derived {
   readonly rows: TreeRow[];
   readonly confirmationMode: ConfirmMode | null;
   readonly agentConfirmationMode: ConfirmMode | null;
-  readonly agentConfirmationItemId: string | undefined;
   readonly agentCloseTargetExists: boolean;
   readonly confirmationWidth: number;
   readonly confirmationAnchorItemIndex: number | null;
@@ -161,9 +150,9 @@ export interface Derived {
   readonly viewportRows: number;
   readonly navigation: TreeNavigationSnapshot;
   readonly scrollOffset: number;
-  readonly statusBar: ResolvedStatusBarProps;
-  readonly selectedWorktree: SelectedWorktree | undefined;
-  readonly canCollapse: boolean;
+  readonly selectedRepo: RepoInfo | undefined;
+  readonly selectedWorktree: ReturnType<typeof resolveSelectedWorktreeTarget>;
+  readonly cancellationTarget: LifecycleEntry | undefined;
   readonly agentView: AgentViewDerived;
 }
 
@@ -222,51 +211,29 @@ function compute(model: AppModel): Derived {
     agents,
   );
   const selectedIndex = model.nav.selectedIndex;
-  const statusBar = resolveStatusBarProps({
-    mode,
-    items: treeItems,
+  const selected = treeItems[selectedIndex];
+  const selectedRepo = selected ? filteredRepos[selected.repoIndex] : undefined;
+  const selectedWorktree = resolveSelectedWorktreeTarget(
+    filteredRepos,
+    treeItems,
     selectedIndex,
-    repos: filteredRepos,
-  });
-
-  const owner = findOwningWorktreeIndex(treeItems, selectedIndex);
-  const ownerItem = owner === null ? undefined : treeItems[owner];
-  const ownerRepo =
-    ownerItem?.type === "worktree"
-      ? filteredRepos[ownerItem.repoIndex]
-      : undefined;
-  const ownerWorktree =
-    ownerItem?.type === "worktree"
-      ? ownerRepo?.worktrees[ownerItem.worktreeIndex]
-      : undefined;
-  const selectedWorktree =
-    owner !== null && ownerRepo && ownerWorktree
-      ? { index: owner, repo: ownerRepo, worktree: ownerWorktree }
-      : undefined;
-  const canCollapse = Boolean(
-    selectedWorktree &&
-    !isLifecycleActive(
-      model.lifecycle,
-      worktreeLifecycleTarget(
-        selectedWorktree.repo.repoPath,
-        selectedWorktree.worktree,
-      ),
-    ) &&
-    isWorktreeEffectivelyExpanded({
-      expandedWorkspaceKeys: model.expandedWorkspaceKeys,
-      lifecycle: model.lifecycle,
-      repoPath: selectedWorktree.repo.repoPath,
-      branch: selectedWorktree.worktree.branch,
-      worktreePath: selectedWorktree.worktree.path,
-    }),
   );
+  const cancellationTarget =
+    selectedRepo && model.lifecycle.size > 0
+      ? worktreeWaitCancellationTarget(
+          model.lifecycle,
+          selectedRepo,
+          selectedWorktree?.worktree,
+        )
+      : undefined;
 
   const repoErrorFor = (itemIndex: number) => {
-    const path = filteredRepos[treeItems[itemIndex]?.repoIndex ?? -1]?.repoPath;
-    return path ? model.pr.errors.get(path) : undefined;
+    const item = treeItems[itemIndex];
+    const repo = item && filteredRepos[item.repoIndex];
+    return repo?.repoPath ? model.pr.errors.get(repo.repoPath) : undefined;
   };
   const repoError =
-    !model.agentsView && statusBar.selectedProject
+    !model.agentsView && selectedRepo?.project
       ? repoErrorFor(selectedIndex)
       : undefined;
 
@@ -316,7 +283,7 @@ function compute(model: AppModel): Derived {
         );
 
   const viewportFor = (hasRepoError: boolean) =>
-    Math.max(0, height - HEADER_OFFSET - bottomChromeRows(model, hasRepoError));
+    Math.max(0, height - HEADER_ROWS - bottomChromeRows(model, hasRepoError));
   const viewportRows = viewportFor(Boolean(repoError));
   const navigation: TreeNavigationSnapshot = {
     items: treeItems,
@@ -343,7 +310,6 @@ function compute(model: AppModel): Derived {
     rows,
     confirmationMode,
     agentConfirmationMode,
-    agentConfirmationItemId,
     agentCloseTargetExists,
     confirmationWidth,
     confirmationAnchorItemIndex,
@@ -351,9 +317,9 @@ function compute(model: AppModel): Derived {
     viewportRows,
     navigation,
     scrollOffset: effectiveTreeScrollOffset(model.nav, navigation),
-    statusBar,
+    selectedRepo,
     selectedWorktree,
-    canCollapse,
+    cancellationTarget,
     agentView: deriveAgentView(
       model,
       agents,

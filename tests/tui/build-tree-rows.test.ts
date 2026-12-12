@@ -23,8 +23,7 @@ import {
   scrollRangeToKeepVisible,
   scrollToKeepVisible,
 } from "../../src/tui/tree-helpers";
-import type { RepoInfo } from "../../src/tui/types";
-import { Mode } from "../../src/tui/types";
+import type { Mode, RepoInfo } from "../../src/tui/types";
 import { prFacts } from "../helpers/pr";
 
 function openLifecycle(
@@ -600,15 +599,16 @@ describe("anchored confirmation rows", () => {
       items,
       repos,
     });
-    const mode = Mode.ConfirmClose(
-      "alpha-x",
-      "feature/x",
-      "/tmp/alpha-x",
-      workspaceIdentityKey("/tmp/repo-1", "feature/x"),
-      "/tmp/repo-1",
-      "alpha",
-      0,
-    );
+    const mode: Mode = {
+      type: "ConfirmClose",
+      sessionName: "alpha-x",
+      branch: "feature/x",
+      worktreePath: "/tmp/alpha-x",
+      workspaceKey: workspaceIdentityKey("/tmp/repo-1", "feature/x"),
+      repoPath: "/tmp/repo-1",
+      project: "alpha",
+      changedFiles: 0,
+    };
     const anchor = resolveConfirmationAnchorItemIndex(mode, items, repos);
     expect(anchor).toBe(1);
 
@@ -641,14 +641,15 @@ describe("anchored confirmation rows", () => {
       repos: [detachedRepo],
       ...emptyOpts,
     });
-    const mode = Mode.ConfirmDown({
+    const mode: Mode = {
+      type: "ConfirmDown",
       sessionName: "second",
       repoPath,
       branch,
       worktreePath,
       project: "repo-1",
       workspaceKey: workspaceIdentityKey(repoPath, branch),
-    });
+    };
     expect(
       resolveConfirmationAnchorItemIndex(mode, detachedItems, [detachedRepo]),
     ).toBe(2);
@@ -668,7 +669,11 @@ describe("anchored confirmation rows", () => {
     const baseRows = buildTreeRows({ items, repos });
     const targetRepo = repos[0];
     if (!targetRepo) throw new Error("missing repository fixture");
-    const mode = Mode.ConfirmRemoveProject(targetRepo.repoPath, "alpha");
+    const mode: Mode = {
+      type: "ConfirmRemoveProject",
+      repoPath: targetRepo.repoPath,
+      project: "alpha",
+    };
     const anchor = resolveConfirmationAnchorItemIndex(mode, items, repos);
 
     expect(anchor).toBe(0);

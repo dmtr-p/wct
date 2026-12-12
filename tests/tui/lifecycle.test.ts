@@ -144,8 +144,6 @@ describe("lifecycleProgressContent", () => {
 });
 
 describe("forced expansion is presentation-only", () => {
-  // The row-model half; the orchestration half (a registry poll mid-operation
-  // can't disturb it) is in app-lifecycle-close.test.tsx.
   test("lifecycle expansion never touches the stored expandedWorkspaceKeys", () => {
     const repoPath = "/repos/alpha";
     const branch = "feature/x";

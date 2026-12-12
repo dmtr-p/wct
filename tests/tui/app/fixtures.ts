@@ -4,7 +4,6 @@ import { AppMessage } from "../../../src/tui/app/messages";
 import { type AppModel, initialModel } from "../../../src/tui/app/model";
 import { update } from "../../../src/tui/app/update";
 import type { Transition } from "../../../src/tui/app/update/transition";
-import { toKeyInput } from "../../../src/tui/input/key";
 import type { RepoInfo, TmuxSessionInfo } from "../../../src/tui/types";
 
 export const REPO = "/tmp/wct-tui-test/repo";
@@ -102,30 +101,11 @@ export function send(model: AppModel, ...messages: AppMessage[]): Transition {
   return transition;
 }
 
-const NAMED: Record<string, string> = {
-  up: "up",
-  down: "down",
-  left: "left",
-  right: "right",
-  enter: "return",
-  escape: "escape",
-  space: "space",
-  delete: "delete",
-};
-
 /** A key press as the OpenTUI host reports it. */
-export function key(
-  name: string,
-  modifiers: { ctrl?: boolean; shift?: boolean } = {},
-): AppMessage {
-  const value = NAMED[name] ?? name;
+export function key(name: string, { ctrl = false } = {}): AppMessage {
   return AppMessage.PressedKey({
-    key: value,
-    sequence: value.length === 1 ? value : "",
-    ctrl: modifiers.ctrl ?? false,
-    shift: modifiers.shift ?? false,
-    meta: false,
-    editable: false,
+    key: name === "enter" ? "return" : name,
+    ctrl,
   });
 }
 
@@ -151,5 +131,3 @@ export function session(
 ) {
   return { name, attached: false, ...overrides } as TmuxSessionInfo;
 }
-
-export { toKeyInput };

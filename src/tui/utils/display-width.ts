@@ -1,6 +1,5 @@
-// Approximate Ink's terminal column measurements without another dependency.
 // Multi-code-point graphemes count as two columns, including combining marks.
-// Rare clusters can differ from Ink; callers must also prevent soft wrapping.
+// The renderer can measure these differently, so rows also disable wrapping.
 
 const segmenter = new Intl.Segmenter();
 

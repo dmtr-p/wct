@@ -2,6 +2,21 @@ import { Schema } from "effect";
 import type { WorkspaceIdentityKey } from "../services/identities";
 import { TmuxClient } from "../services/terminal-attachments";
 import { TmuxSession } from "../services/tmux";
+import type { WorkspaceCloseResult } from "../services/workspace-service";
+import type { WorkspaceConfirmation } from "../services/workspace-target";
+
+interface WorkspaceDialogTarget {
+  worktreePath: string;
+  workspaceKey: WorkspaceIdentityKey;
+  repoPath: string;
+  branch: string;
+  project: string;
+}
+
+interface ShutdownDialogTarget extends WorkspaceDialogTarget {
+  sessionName: string;
+}
+
 export type Mode =
   | { type: "Navigate" }
   | { type: "Search" }
@@ -9,15 +24,7 @@ export type Mode =
   | { type: "OpenModal" }
   | { type: "PrMenu" }
   | { type: "AddProjectModal" }
-  | {
-      type: "UpModal";
-      worktreePath: string;
-      workspaceKey: WorkspaceIdentityKey;
-      repoPath: string;
-      branch: string;
-      project: string;
-      profileNames: string[];
-    }
+  | (WorkspaceDialogTarget & { type: "UpModal"; profileNames: string[] })
   | { type: "Expanded"; workspaceKey: WorkspaceIdentityKey }
   | {
       type: "ConfirmKill";
@@ -32,39 +39,21 @@ export type Mode =
       generation: string;
       label: string;
     }
-  | {
+  | (ShutdownDialogTarget & {
       type: "ConfirmDown";
-      confirmation?: import("../services/workspace-target").WorkspaceConfirmation;
-      sessionName: string;
-      branch: string;
-      worktreePath: string;
-      workspaceKey: WorkspaceIdentityKey;
-      repoPath: string;
-      project: string;
-    }
-  | {
+      confirmation?: WorkspaceConfirmation;
+    })
+  | (ShutdownDialogTarget & {
       type: "ConfirmClose";
-      confirmation?: import("../services/workspace-target").WorkspaceConfirmation;
+      confirmation?: WorkspaceConfirmation;
       agentItemId?: string;
-      sessionName: string;
-      branch: string;
-      worktreePath: string;
-      workspaceKey: WorkspaceIdentityKey;
-      repoPath: string;
-      project: string;
       changedFiles: number;
-    }
-  | {
+    })
+  | (ShutdownDialogTarget & {
       type: "ConfirmCloseForce";
-      previousClose?: import("../services/workspace-service").WorkspaceCloseResult;
+      previousClose?: WorkspaceCloseResult;
       agentItemId?: string;
-      sessionName: string;
-      branch: string;
-      worktreePath: string;
-      workspaceKey: WorkspaceIdentityKey;
-      repoPath: string;
-      project: string;
-    }
+    })
   | {
       type: "ConfirmRemoveProject";
       repoPath: string;
@@ -78,100 +67,9 @@ export const Mode = {
   OpenModal: { type: "OpenModal" } as Mode,
   PrMenu: { type: "PrMenu" } as Mode,
   AddProjectModal: { type: "AddProjectModal" } as Mode,
-  UpModal: ({
-    worktreePath,
-    workspaceKey,
-    repoPath,
-    branch,
-    project,
-    profileNames,
-  }: Omit<Extract<Mode, { type: "UpModal" }>, "type">): Mode => ({
-    type: "UpModal",
-    worktreePath,
-    workspaceKey,
-    repoPath,
-    branch,
-    project,
-    profileNames,
-  }),
   Expanded: (workspaceKey: WorkspaceIdentityKey): Mode => ({
     type: "Expanded",
     workspaceKey,
-  }),
-  ConfirmKill: (
-    paneId: string,
-    label: string,
-    workspaceKey: WorkspaceIdentityKey,
-  ): Mode => ({
-    type: "ConfirmKill",
-    paneId,
-    label,
-    workspaceKey,
-  }),
-  ConfirmAgentKill: (
-    itemId: string,
-    paneId: string,
-    generation: string,
-    label: string,
-  ): Mode => ({ type: "ConfirmAgentKill", itemId, paneId, generation, label }),
-  ConfirmDown: ({
-    sessionName,
-    branch,
-    worktreePath,
-    workspaceKey,
-    repoPath,
-    project,
-  }: Omit<Extract<Mode, { type: "ConfirmDown" }>, "type">): Mode => ({
-    type: "ConfirmDown",
-    sessionName,
-    branch,
-    worktreePath,
-    workspaceKey,
-    repoPath,
-    project,
-  }),
-  ConfirmClose: (
-    sessionName: string,
-    branch: string,
-    worktreePath: string,
-    workspaceKey: WorkspaceIdentityKey,
-    repoPath: string,
-    project: string,
-    changedFiles: number,
-    agentItemId?: string,
-  ): Mode => ({
-    type: "ConfirmClose",
-    sessionName,
-    branch,
-    worktreePath,
-    workspaceKey,
-    repoPath,
-    project,
-    changedFiles,
-    ...(agentItemId ? { agentItemId } : {}),
-  }),
-  ConfirmCloseForce: (
-    sessionName: string,
-    branch: string,
-    worktreePath: string,
-    workspaceKey: WorkspaceIdentityKey,
-    repoPath: string,
-    project: string,
-    agentItemId?: string,
-  ): Mode => ({
-    type: "ConfirmCloseForce",
-    ...(agentItemId ? { agentItemId } : {}),
-    sessionName,
-    branch,
-    worktreePath,
-    workspaceKey,
-    repoPath,
-    project,
-  }),
-  ConfirmRemoveProject: (repoPath: string, project: string): Mode => ({
-    type: "ConfirmRemoveProject",
-    repoPath,
-    project,
   }),
 };
 
@@ -251,8 +149,6 @@ export const TmuxSessionInfo = Schema.Struct({
   windows: Schema.optional(Schema.Finite),
 });
 export type TmuxSessionInfo = typeof TmuxSessionInfo.Type;
-
-export type TmuxSwitchResult = boolean | "inactive";
 
 export const TmuxClientDiscovery = Schema.Union([
   Schema.Struct({ type: Schema.Literal("none") }),

@@ -93,7 +93,8 @@ use the separate loop described in [agent detection](agent-detection.md#observat
 
 ## Rendering constraints
 
-The shared visual row model drives rendering, windowing, and mouse hit-testing.
+The shared visual row model drives rendering and windowing. OpenTUI sends
+mouse events to the rendered elements under the pointer.
 Every model row must occupy one terminal row. Wrapping and truncation use
 `src/tui/utils/display-width.ts` for consistent whole-string and grapheme widths;
 its approximation can differ from the renderer for complex Unicode clusters.

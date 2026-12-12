@@ -2,8 +2,6 @@ import { displayWidth, graphemeWidths } from "./display-width";
 
 const ELLIPSIS = "…";
 
-// Keep grapheme clusters intact; callers still need Ink truncation to prevent
-// soft wrapping when the width approximation differs from the renderer.
 export function truncateBranch(text: string, available: number): string {
   if (displayWidth(text) <= available) return text;
   if (available <= 0) return "";
@@ -18,8 +16,7 @@ export function truncateBranch(text: string, available: number): string {
   return `${out}${ELLIPSIS}`;
 }
 
-// Ink truncation does not remove embedded newlines from process errors.
-// Collapse them to preserve the footer's row budget and mouse hit-testing.
+// Embedded newlines in process errors would exceed the footer's row budget.
 export function toSingleLine(text: string): string {
   return text.replace(/[ \t]*(?:\r\n|[\r\n])[\s]*/g, " ").trim();
 }

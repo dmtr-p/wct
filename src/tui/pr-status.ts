@@ -1,7 +1,7 @@
 import { mergeBlocker } from "../services/pr-merge-service";
 import { countChecks, type PrFacts } from "../services/pr-model";
 import { displayWidth, graphemeWidths } from "./utils/display-width";
-import { terminalSingleLine } from "./utils/truncate";
+import { replaceTerminalControls, terminalSingleLine } from "./utils/truncate";
 
 export const PR_COLORS = {
   green: "#40a02b",
@@ -135,7 +135,7 @@ export function derivePrPresentation(pr: PrFacts): PrPresentation {
   const stale = pr.lastError !== null || !pr.checksComplete;
   const [primary, tone] = mergeStatus(pr, stale);
   const details: PrDetail[] = [
-    { key: "title", text: terminalSingleLine(pr.title) },
+    { key: "title", text: replaceTerminalControls(pr.title) },
   ];
   if (stale) {
     const updated = pr.fetchedAt

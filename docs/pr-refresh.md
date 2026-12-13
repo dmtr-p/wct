@@ -54,10 +54,28 @@ A failed associated PR retains stale data or an unresolved association without
 discarding discovery or blocking healthy Workspaces. Sibling candidate errors
 do not mark a healthy associated PR as stale.
 
-Push Destination reads run with at most four concurrent Workspaces per
-repository. Each Workspace reads its push reference, batches the relevant Git
+Each `PrRefreshService` shares two independent limits across all repositories
+and sessions. Up to four Workspaces can resolve Push Destinations while up to
+four GitHub reads run. A GitHub read covers one base resolution, discovery
+scan, summary batch or detail batch, including its pages. Read deadlines start
+after acquiring a permit. These limits are separate from the
+[local observation budget](tui-refresh.md#shared-subprocess-budget).
+
+Each Workspace reads its push reference, batches the relevant Git
 configuration into one NUL-delimited read, and resolves push URLs sequentially.
 This uses at most three subprocesses in total and one at a time per Workspace.
+The whole lookup has ten seconds after acquiring a Git permit. On timeout,
+refresh waits for process cleanup. Git receives one second to exit before the
+process runner escalates to SIGKILL.
+
+A timeout keeps a cached Automatic PR Association for the same base repository
+and marks it stale until a successful lookup. Refresh uses the saved PR Identity
+to update lifecycle and check facts without changing the association timestamp.
+If discovery lacks that PR, a batched GitHub lookup supplies its summary. A failed
+summary lookup preserves the saved facts. Without a matching cached PR, the
+Workspace shows candidates and the timeout error. Explicit choices still take
+precedence. A completed lookup with an unknown destination leaves the automatic
+choice unresolved.
 
 ## Refresh coordination and failures
 

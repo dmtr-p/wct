@@ -347,6 +347,19 @@ describe("association resolution", () => {
     expect(entry.pr?.number).toBe(1);
     expect(entry.newerOpenPr).toBe(2);
   });
+  test("a terminal external PR does not hide an open PR with the same number", () => {
+    const external = { ...pr(7, "MERGED"), baseRepository: "other/repo" };
+    const entry = resolveWorkspacePr(
+      [pr(7, "OPEN")],
+      "feature",
+      { repository: "alice/repo", branch: "feature" },
+      { baseRepository: "Other/Repo", number: 7 },
+      1,
+      external,
+    );
+    expect(entry.pr).toBe(external);
+    expect(entry.newerOpenPr).toBe(7);
+  });
   test("explicit PR outside the pool is selected only with matching identity", () => {
     const explicit = { baseRepository: "other/repo", number: 7 };
     const candidate = { ...pr(7, "MERGED"), baseRepository: "other/repo" };

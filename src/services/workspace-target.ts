@@ -1,11 +1,12 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { Effect, Schema } from "effect";
+import { Effect, Equivalence, Schema } from "effect";
 import { getGlobalConfigPath, loadConfig } from "../config/loader";
 import { commandError } from "../errors";
 import { gitCommonDirectory } from "./git-directory";
 import {
   canonicalSessionTarget,
+  sameSessionTarget,
   WorkspaceSession,
   WorkspaceSessionTarget,
 } from "./session-identity";
@@ -96,6 +97,19 @@ export const WorkspaceConfirmation = Schema.Struct({
 });
 export type WorkspaceConfirmation = typeof WorkspaceConfirmation.Type;
 
+const sameRegistration = Schema.toEquivalence(
+  WorkspaceConfirmation.fields.registration,
+);
+// A worker receives JSON, where optional properties with undefined values are absent.
+const sameConfirmedSession = Equivalence.make<WorkspaceConfirmation["session"]>(
+  (a, b) =>
+    a !== null &&
+    b !== null &&
+    a.name === b.name &&
+    a.id === b.id &&
+    a.server === b.server,
+);
+
 export function captureWorkspaceConfirmation(
   target: WorkspaceSessionTarget,
   session: WorkspaceSession | null,
@@ -144,12 +158,11 @@ export function assertWorkspaceConfirmation(
         ),
     });
     if (
-      JSON.stringify(target) !== JSON.stringify(current.target) ||
+      !sameSessionTarget(target, current.target) ||
       confirmed.checkout !== latest.checkout ||
-      JSON.stringify(confirmed.registration) !==
-        JSON.stringify(latest.registration) ||
+      !sameRegistration(confirmed.registration, latest.registration) ||
       confirmed.configFiles !== latest.configFiles ||
-      JSON.stringify(confirmed.session) !== JSON.stringify(latest.session)
+      !sameConfirmedSession(confirmed.session, latest.session)
     )
       return yield* commandError(
         "worktree_error",
@@ -241,26 +254,12 @@ export function assertWorkspaceTarget(
     );
     const missing = options.removalOnly && current.checkout === null;
     if (
-      JSON.stringify(current.target) !== JSON.stringify(expected.target) ||
+      !sameSessionTarget(current.target, expected.target) ||
       (!missing &&
         (current.checkout !== expected.checkout ||
-          JSON.stringify(current.registration) !==
-            JSON.stringify(expected.registration))) ||
+          !sameRegistration(current.registration, expected.registration))) ||
       (!options.afterScripts && current.config !== expected.config) ||
-      JSON.stringify(
-        current.session
-          ? [current.session.id, current.session.server, current.session.name]
-          : null,
-      ) !==
-        JSON.stringify(
-          expected.session
-            ? [
-                expected.session.id,
-                expected.session.server,
-                expected.session.name,
-              ]
-            : null,
-        )
+      !sameConfirmedSession(current.session, expected.session)
     ) {
       return yield* commandError(
         "worktree_error",

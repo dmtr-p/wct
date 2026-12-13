@@ -2,6 +2,10 @@ import { Effect, Layer, Schema, Stream } from "effect";
 import { Command } from "effect/ui";
 import { toWctError } from "../../errors";
 import { GitHubService } from "../../services/github-service";
+import {
+  type WorkspaceIdentityKey,
+  WorkspaceIdentityKeySchema,
+} from "../../services/identities";
 import { RepoInfo } from "../../services/local-observation-service";
 import {
   fetchMergeSnapshot,
@@ -92,7 +96,7 @@ export class RunWorkspaceOperation extends Command.Service<RunWorkspaceOperation
   "wct/tui/RunWorkspaceOperation",
   {
     args: {
-      key: Schema.String,
+      key: WorkspaceIdentityKeySchema,
       request: OperationRequest,
     },
     success: AppMessage,
@@ -100,8 +104,14 @@ export class RunWorkspaceOperation extends Command.Service<RunWorkspaceOperation
   },
 ) {
   static readonly layer = this.toLayer(
-    captured(({ key, request }: { key: string; request: OperationRequest }) =>
-      runWorkspaceOperation(key, request),
+    captured(
+      ({
+        key,
+        request,
+      }: {
+        key: WorkspaceIdentityKey;
+        request: OperationRequest;
+      }) => runWorkspaceOperation(key, request),
     ),
   );
 }
@@ -257,7 +267,7 @@ export class RemoveProject extends Command.Service<RemoveProject>()(
   {
     args: {
       repo: RepoInfo,
-      keys: Schema.Array(Schema.String),
+      keys: Schema.Array(WorkspaceIdentityKeySchema),
       activeEntries: Schema.Array(LifecycleEntry),
     },
     success: AppMessage,
@@ -272,7 +282,7 @@ export class RemoveProject extends Command.Service<RemoveProject>()(
         activeEntries,
       }: {
         repo: RepoInfo;
-        keys: readonly string[];
+        keys: readonly WorkspaceIdentityKey[];
         activeEntries: readonly LifecycleEntry[];
       }) => removeProject(repo, keys, activeEntries),
     ),
@@ -281,7 +291,7 @@ export class RemoveProject extends Command.Service<RemoveProject>()(
 
 export class CancelWait extends Command.Service<CancelWait>()(
   "wct/tui/CancelWait",
-  { args: { key: Schema.String } },
+  { args: { key: WorkspaceIdentityKeySchema } },
 ) {
   static readonly layer = this.toLayer(
     WaitCancellations.useSync(

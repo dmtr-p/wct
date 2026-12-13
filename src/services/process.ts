@@ -18,6 +18,7 @@ export const processEnvironment = Effect.sync(() => ({ ...process.env }));
 
 export interface ProcessOptions {
   cwd?: string;
+  forceKillAfter?: ChildProcess.KillOptions["forceKillAfter"];
   env?: Record<string, string | undefined>;
   extendEnv?: boolean;
   shell?: boolean | string;

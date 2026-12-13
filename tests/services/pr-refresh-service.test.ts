@@ -2,27 +2,64 @@ import { Database } from "bun:sqlite";
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber, Scheduler, Scope } from "effect";
 import { TestClock } from "effect/testing";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { commandError, type WctError } from "../../src/errors";
 import { runMigrations } from "../../src/services/db";
-import { RegistrationId } from "../../src/services/identities";
+import type { GitHubService } from "../../src/services/github-service";
+import {
+  RegistrationId,
+  type WorkspaceIdentityKey,
+  workspaceIdentityKey,
+} from "../../src/services/identities";
 import {
   livePrCacheService,
   type PrCacheServiceApi,
+  sqlGetExplicit,
   sqlGetWorkspace,
+  sqlPruneWorkspaces,
+  sqlSetExplicit,
   sqlSetWorkspace,
+  sqlSetWorkspaceError,
+  type WorkspacePrEntry,
 } from "../../src/services/pr-cache-service";
 import {
   type PrRefreshRepository,
   PrRefreshService,
 } from "../../src/services/pr-refresh-service";
+import * as processService from "../../src/services/process";
 import { wctTestLayer } from "../helpers/effect-vitest";
+import { prFacts } from "../helpers/pr";
 
 const repo: PrRefreshRepository = {
   id: RegistrationId("one"),
   repoPath: "/repo",
   worktrees: [],
 };
+
+const workspaceCache = Effect.gen(function* () {
+  const db = yield* Effect.acquireRelease(
+    Effect.sync(() => new Database(":memory:")),
+    (db) => Effect.sync(() => db.close()),
+  );
+  runMigrations(db);
+  const prCache: Partial<PrCacheServiceApi> = {
+    getWorkspaceInputs: (path, requested) =>
+      Effect.sync(() =>
+        requested.map((branch) => ({
+          branch,
+          explicit: sqlGetExplicit(db, path, branch),
+          cached: sqlGetWorkspace(db, path, branch),
+        })),
+      ),
+    setWorkspace: (path, branch, entry) =>
+      Effect.sync(() => sqlSetWorkspace(db, path, branch, entry)),
+    setWorkspaceError: (path, branch, error) =>
+      Effect.sync(() => sqlSetWorkspaceError(db, path, branch, error)),
+    pruneWorkspaces: (path, present) =>
+      Effect.sync(() => sqlPruneWorkspaces(db, path, present)),
+  };
+  return { db, prCache };
+});
 
 function fixture(
   fail = false,
@@ -31,6 +68,7 @@ function fixture(
     stopping?: Deferred.Deferred<void>;
     cleanup?: Deferred.Deferred<void>;
     resolveBaseRepo?: () => Effect.Effect<string, WctError>;
+    getRawPrs?: GitHubService["getRawPrs"];
     prCache?: Partial<PrCacheServiceApi>;
     repository?: PrRefreshRepository;
     discoveryPrs?: unknown[];
@@ -47,6 +85,8 @@ function fixture(
     let workspacePublications = 0;
     const openPublications: number[][] = [];
     const errors = new Map<string, string>();
+    let associations: ReadonlyMap<WorkspaceIdentityKey, WorkspacePrEntry> =
+      new Map();
     const layer = wctTestLayer({
       github: {
         isGhInstalled: Effect.succeed(true),
@@ -80,7 +120,7 @@ function fixture(
               return yield* commandError("pr_error", "discovery failed");
             return options.discoveryPrs ?? [];
           }),
-        getRawPrs: () => Effect.succeed([]),
+        getRawPrs: options.getRawPrs ?? (() => Effect.succeed([])),
         findRemoteForRepo: () => Effect.succeed(null),
       },
       prCache: {
@@ -100,7 +140,8 @@ function fixture(
         const scope = yield* Scope.fork(yield* Effect.scope);
         const session = yield* service
           .openSession({
-            associations: () => {
+            associations: (update) => {
+              associations = update(associations);
               workspacePublications++;
               publications++;
             },
@@ -137,6 +178,8 @@ function fixture(
       release,
       stopped,
       errors,
+      association: (branch: string) =>
+        associations.get(workspaceIdentityKey(repo.repoPath, branch)),
       scans: () => scans,
       resolutions: () => resolutions,
       scanModes,
@@ -151,14 +194,7 @@ it.effect(
   "refresh replaces corrupt Workspace caches without blocking healthy branches",
   () =>
     Effect.gen(function* () {
-      const db = yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const db = new Database(":memory:");
-          runMigrations(db);
-          return db;
-        }),
-        (db) => Effect.sync(() => db.close()),
-      );
+      const { db, prCache } = yield* workspaceCache;
       const branches = ["broken", "healthy"];
       db.run("INSERT INTO workspace_pr_cache VALUES (?, ?, ?, ?, ?)", [
         repo.repoPath,
@@ -190,18 +226,7 @@ it.effect(
           headRefName: branch,
           updatedAt: "2026-10-15T00:00:00Z",
         })),
-        prCache: {
-          getWorkspaceInputs: (path, requested) =>
-            Effect.sync(() =>
-              requested.map((branch) => ({
-                branch,
-                explicit: null,
-                cached: sqlGetWorkspace(db, path, branch),
-              })),
-            ),
-          setWorkspace: (path, branch, entry) =>
-            Effect.sync(() => sqlSetWorkspace(db, path, branch, entry)),
-        },
+        prCache,
       });
       yield* Deferred.succeed(f.release, undefined);
       yield* Fiber.join(f.initial);
@@ -596,6 +621,331 @@ it.effect(
       yield* TestClock.adjust("10 minutes");
       yield* f.session.refresh("action");
       expect(f.scanModes).toEqual(["all", "updated", "all"]);
+    }),
+);
+
+it.effect(
+  "hung Git lookups release their permits so another repository can refresh",
+  () =>
+    Effect.gen(function* () {
+      const full = yield* Deferred.make<void>();
+      let started = 0;
+      let cleaned = 0;
+      let healthyFinished = false;
+      const git = vi.spyOn(processService, "execProcess");
+      yield* Effect.addFinalizer(() => Effect.sync(() => git.mockRestore()));
+      git.mockImplementation((_command, _args, options) =>
+        Effect.gen(function* () {
+          if (options?.cwd === "/worktrees/healthy") {
+            yield* Effect.sleep("2 seconds");
+            healthyFinished = true;
+            return { stdout: "", stderr: "", exitCode: 0 };
+          }
+          if (++started === 4) yield* Deferred.succeed(full, undefined);
+          return yield* Effect.never.pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                cleaned++;
+              }),
+            ),
+          );
+        }),
+      );
+      const worktree = (branch: string) => ({
+        branch,
+        path: `/worktrees/${branch}`,
+        isMainWorktree: false,
+      });
+      const f = yield* fixture(false, {
+        repository: { ...repo, worktrees: ["a", "b", "c", "d"].map(worktree) },
+        prCache: { setWorkspace: () => Effect.void },
+      });
+      yield* Deferred.succeed(f.release, undefined);
+      yield* Deferred.await(full);
+      const other = yield* f.openSession();
+      const queued = yield* Effect.forkChild(
+        other.session.updateRepositories([
+          { ...repo, repoPath: "/other", worktrees: [worktree("healthy")] },
+        ]),
+      );
+      yield* TestClock.adjust("9 seconds");
+      expect(git).toHaveBeenCalledTimes(4);
+      for (const [, , options] of git.mock.calls)
+        expect(options?.forceKillAfter).toBe("1 second");
+      expect(cleaned).toBe(0);
+      expect(healthyFinished).toBe(false);
+      yield* TestClock.adjust("1 second");
+      expect(cleaned).toBe(4);
+      // The queued lookup still has its full deadline after waiting for a permit.
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(f.initial);
+      yield* Fiber.join(queued);
+      expect(healthyFinished).toBe(true);
+      expect(f.workspacePublications()).toBe(2);
+      expect(f.errors.get(repo.repoPath)).toContain(
+        "Push destination lookup timed out",
+      );
+      expect(f.errors.has("/other")).toBe(false);
+      expect(f.association("a")).toMatchObject({
+        pr: null,
+        lastError: "Push destination lookup timed out",
+      });
+    }),
+  { concurrent: false },
+);
+
+it.effect(
+  "a Git timeout keeps only valid automatic associations stale until the next completed lookup",
+  () =>
+    Effect.gen(function* () {
+      const { db, prCache } = yield* workspaceCache;
+      const git = vi
+        .spyOn(processService, "execProcess")
+        .mockReturnValue(Effect.never);
+      yield* Effect.addFinalizer(() => Effect.sync(() => git.mockRestore()));
+      const branches = ["feature", "cleared", "changed-base", "pinned"];
+      const pinned = prFacts({
+        number: 8,
+        state: "MERGED",
+        headRefName: "pinned",
+      });
+      sqlSetExplicit(db, repo.repoPath, "pinned", pinned);
+      for (const branch of branches) {
+        const pr =
+          branch === "pinned"
+            ? pinned
+            : prFacts({
+                baseRepository:
+                  branch === "changed-base" ? "old/repo" : "owner/repo",
+                headRefName: branch,
+              });
+        sqlSetWorkspace(db, repo.repoPath, branch, {
+          pr,
+          candidates: [pr],
+          newerOpenPr: null,
+          explicit: branch === "cleared" || branch === "pinned",
+          fetchedAt: 123,
+          lastError: null,
+        });
+      }
+      const saved = (branch: string) =>
+        sqlGetWorkspace(db, repo.repoPath, branch);
+      const previous = saved("feature");
+      const f = yield* fixture(false, {
+        repository: {
+          ...repo,
+          worktrees: branches.map((branch) => ({
+            branch,
+            path: `/worktrees/${branch}`,
+            isMainWorktree: false,
+          })),
+        },
+        discoveryPrs: [
+          {
+            ...pinned,
+            headRefOid: pinned.headOid,
+            updatedAt: "2026-10-15T00:00:00Z",
+          },
+        ],
+        prCache,
+      });
+      yield* Deferred.succeed(f.release, undefined);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(f.initial);
+      const lastError = "Push destination lookup timed out";
+      expect(saved("feature")).toEqual({ ...previous, lastError });
+      expect(f.association("feature")).toEqual(saved("feature"));
+      for (const branch of ["cleared", "changed-base"]) {
+        expect(saved(branch)).toMatchObject({
+          pr: null,
+          explicit: false,
+          lastError,
+        });
+        expect(f.association(branch)).toEqual(saved(branch));
+      }
+      expect(f.association("pinned")).toMatchObject({
+        explicit: true,
+        pr: { number: 8 },
+        lastError: null,
+      });
+      git.mockReturnValue(
+        Effect.succeed({ stdout: "", stderr: "", exitCode: 0 }),
+      );
+      yield* f.session.refresh("poll");
+      expect(f.errors.size).toBe(0);
+      expect(saved("feature")).toMatchObject({ pr: null, lastError: null });
+      expect(f.association("feature")).toEqual(saved("feature"));
+    }),
+  { concurrent: false },
+);
+
+it.effect(
+  "repeated Git timeouts refresh checks and lifecycle by saved PR identity without reassigning the branch",
+  () =>
+    Effect.gen(function* () {
+      const { db, prCache } = yield* workspaceCache;
+      const pr = prFacts({ number: 42, headRefName: "feature" });
+      sqlSetWorkspace(db, repo.repoPath, "feature", {
+        pr,
+        candidates: [pr],
+        newerOpenPr: null,
+        explicit: false,
+        fetchedAt: 123,
+        lastError: null,
+      });
+      const raw = {
+        ...pr,
+        headRefOid: "new-head",
+        updatedAt: "2026-10-15T00:00:00Z",
+      };
+      const discoveryPrs = [{ ...raw, number: 43, id: "PR_43" }];
+      const getRawPrs = vi.fn<GitHubService["getRawPrs"]>(() =>
+        Effect.succeed([{ number: pr.number, raw, error: null }]),
+      );
+      const detail = {
+        id: pr.id,
+        number: pr.number,
+        baseRepository: { nameWithOwner: pr.baseRepository },
+        headRefOid: raw.headRefOid,
+        isMergeQueueEnabled: false,
+        commits: {
+          nodes: [{ commit: { oid: raw.headRefOid, statusCheckRollup: null } }],
+        },
+      };
+      const exec = vi
+        .spyOn(processService, "execProcess")
+        .mockImplementation((command) =>
+          command === "git"
+            ? Effect.never
+            : Effect.succeed({
+                stdout: JSON.stringify({
+                  data: { repository: { p0: detail } },
+                }),
+                stderr: "",
+                exitCode: 0,
+              }),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => exec.mockRestore()));
+      const f = yield* fixture(false, {
+        repository: {
+          ...repo,
+          worktrees: [
+            {
+              branch: "feature",
+              path: "/worktrees/feature",
+              isMainWorktree: false,
+            },
+          ],
+        },
+        discoveryPrs,
+        getRawPrs,
+        prCache,
+      });
+      yield* Deferred.succeed(f.release, undefined);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(f.initial);
+      expect(getRawPrs).toHaveBeenCalledExactlyOnceWith(
+        repo.repoPath,
+        "owner/repo",
+        [42],
+      );
+      const expected = {
+        explicit: false,
+        fetchedAt: 123,
+        lastError: "Push destination lookup timed out",
+        pr: {
+          number: 42,
+          headOid: "new-head",
+          checksComplete: true,
+          checks: [],
+        },
+      };
+      expect(f.association("feature")).toMatchObject(expected);
+      expect(sqlGetWorkspace(db, repo.repoPath, "feature")).toEqual(
+        f.association("feature"),
+      );
+
+      discoveryPrs.push({ ...raw, state: "MERGED" });
+      yield* TestClock.adjust("2 minutes");
+      const poll = yield* Effect.forkChild(f.session.refresh("poll"));
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(poll);
+      expect(getRawPrs).toHaveBeenCalledTimes(1);
+      expect(f.association("feature")).toMatchObject({
+        ...expected,
+        pr: { ...expected.pr, state: "MERGED" },
+        candidates: [{ number: 42, state: "MERGED" }],
+      });
+      expect(sqlGetWorkspace(db, repo.repoPath, "feature")).toEqual(
+        f.association("feature"),
+      );
+    }),
+  { concurrent: false },
+);
+
+it.effect(
+  "sessions share GitHub permits and closing one releases its reads",
+  () =>
+    Effect.gen(function* () {
+      const full = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const resumed = yield* Deferred.make<void>();
+      let active = 0;
+      let peak = 0;
+      let starts = 0;
+      const f = yield* fixture(false, {
+        waitForStart: false,
+        resolveBaseRepo: () =>
+          Effect.acquireUseRelease(
+            Effect.sync(() => {
+              peak = Math.max(peak, ++active);
+              return ++starts;
+            }),
+            (n) =>
+              Effect.gen(function* () {
+                if (n === 4) yield* Deferred.succeed(full, undefined);
+                if (n === 5) yield* Deferred.succeed(resumed, undefined);
+                yield* Deferred.await(release);
+                return "owner/repo";
+              }),
+            () =>
+              Effect.sync(() => {
+                active--;
+              }),
+          ).pipe(
+            Effect.timeout("2 minutes"),
+            Effect.mapError((error) =>
+              commandError("pr_error", error.message, error),
+            ),
+          ),
+      });
+      const others = [1, 2, 3].map((i) => ({
+        ...repo,
+        repoPath: `/repo-${i}`,
+      }));
+      const filling = yield* Effect.forkChild(
+        f.session.updateRepositories([repo, ...others]),
+      );
+      yield* Deferred.await(full);
+      const second = yield* f.openSession();
+      const queued = yield* Effect.forkChild(
+        second.session.updateRepositories([{ ...repo, repoPath: "/queued" }]),
+      );
+      yield* TestClock.adjust("90 seconds");
+      expect(starts).toBe(4);
+      yield* f.close;
+      yield* Deferred.await(resumed);
+      // Time spent waiting for a permit does not consume the request deadline.
+      yield* TestClock.adjust("90 seconds");
+      expect(active).toBe(1);
+      yield* Deferred.succeed(release, undefined);
+      yield* Deferred.succeed(f.release, undefined);
+      yield* Fiber.join(f.initial);
+      yield* Fiber.join(filling);
+      yield* Fiber.join(queued);
+      expect(peak).toBe(4);
+      expect(active).toBe(0);
+      expect(f.scans()).toBe(1);
     }),
 );
 

@@ -565,7 +565,7 @@ function removeProject(
     );
   const activeEntries = [...model.lifecycle.values()];
   let next = beginWork(model);
-  const keys: string[] = [];
+  const keys: WorkspaceIdentityKey[] = [];
   for (const worktree of repo.worktrees) {
     const claimed = claimLifecycle(
       next,
@@ -596,8 +596,7 @@ function finishLifecycle(
   model: AppModel,
   message: Extract<AppMessage, { _tag: "FinishedLifecycle" }>,
 ): Transition {
-  const { validated, followUp } = message;
-  const key = message.key as WorkspaceIdentityKey;
+  const { key, validated, followUp } = message;
   const entry = model.lifecycle.get(key);
   const context = model.operations.get(key);
   let next = releaseLifecycle(model, key);
@@ -678,8 +677,7 @@ function closeBlocked(
 }
 
 /** The client moved away; the dialog can close while shutdown continues. */
-function movedClientAway(model: AppModel, id: string): AppModel {
-  const key = id as WorkspaceIdentityKey;
+function movedClientAway(model: AppModel, key: WorkspaceIdentityKey): AppModel {
   const entry = model.lifecycle.get(key);
   const context = model.operations.get(key);
   if (!entry || !context) return model;

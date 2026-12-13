@@ -91,7 +91,14 @@ export type TreeItem =
       }
     >
   | DetailItem<"pr-title", { prKey: string }>
-  | DetailItem<"pr-fact", { prKey: string; factKey: string }>
+  | DetailItem<
+      "pr-fact",
+      {
+        prKey: string;
+        factKey: string;
+        candidate?: import("../services/pr-model").PrFacts;
+      }
+    >
   | DetailItem<"candidate-group", { groupKey: string; expanded: boolean }>
   | DetailItem<
       "candidate",

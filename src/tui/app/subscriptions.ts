@@ -1,5 +1,5 @@
 import { OpenTuiSubscription } from "@effect/ui-opentui";
-import { Clock, Effect, FileSystem, Stream } from "effect";
+import { Clock, Effect, FileSystem, Schedule, Stream } from "effect";
 import { Subscription } from "effect/ui";
 import { getWctDir } from "../../services/db";
 import { nextAgentExpiry } from "../agents";
@@ -48,8 +48,7 @@ export function subscriptions({ model }: { readonly model: AppModel }) {
     !model.quitIssued &&
       Subscription.make(
         "poll",
-        Stream.tick(POLL_INTERVAL).pipe(
-          Stream.drop(1),
+        Stream.fromSchedule(Schedule.spaced(POLL_INTERVAL)).pipe(
           Stream.as(AppMessage.RequestedRefresh()),
         ),
       ),
@@ -72,8 +71,7 @@ export function subscriptions({ model }: { readonly model: AppModel }) {
     ),
     Subscription.make(
       "pr-poll",
-      Stream.tick(GITHUB_POLL_INTERVAL).pipe(
-        Stream.drop(1),
+      Stream.fromSchedule(Schedule.spaced(GITHUB_POLL_INTERVAL)).pipe(
         Stream.as(AppMessage.RequestedPrPoll()),
       ),
     ),

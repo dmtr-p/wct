@@ -119,6 +119,28 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
     }
   });
 
+  it("keeps only well-formed open choices from a mixed modal cache", () => {
+    const db = makeDb();
+    try {
+      db.run("INSERT INTO open_pr_cache VALUES (?, ?, ?, NULL)", [
+        "/a",
+        JSON.stringify([
+          null,
+          { state: "OPEN" },
+          { ...PR_A, number: "1" },
+          PR_A,
+          { ...PR_B, state: "CLOSED" },
+          { ...PR_B, headRefName: null },
+          PR_B,
+        ]),
+        123,
+      ]);
+      expect(sqlGetOpenPrs(db, "/a")?.payload).toEqual([PR_A, PR_B]);
+    } finally {
+      db.close();
+    }
+  });
+
   it("hydrates requested Workspaces and modal choices through one connection per batch", () => {
     const home = mkdtempSync(join(tmpdir(), "wct-hydration-"));
     const originalHome = process.env.HOME;

@@ -317,6 +317,30 @@ describe("confirmed submission", () => {
       ),
     ).toThrow(/changed/);
   });
+  test("same-name checks compare by all facts regardless of page order", () => {
+    const checks: NonNullable<PrFacts["checks"]> = [
+      { name: "build", outcome: "passed", required: true },
+      { name: "build", outcome: "passed", required: null },
+      { name: "build", outcome: "failed", required: false },
+      { name: "build", outcome: "passed", required: false },
+    ];
+    const original = snapshot({ checks });
+    expect(
+      validateSubmission(
+        original,
+        snapshot({ checks: checks.toReversed() }),
+        "SQUASH",
+      ),
+    ).toBe("direct");
+    const changed = checks.with(1, {
+      name: "build",
+      outcome: "passed",
+      required: false,
+    });
+    expect(() =>
+      validateSubmission(original, snapshot({ checks: changed }), "SQUASH"),
+    ).toThrow(/changed/);
+  });
   test("fingerprint excludes timestamps but includes eligibility facts", () => {
     expect(mergeSnapshotFingerprint(snapshot())).toBe(
       mergeSnapshotFingerprint(snapshot({ fetchedAt: 999 })),

@@ -3,12 +3,7 @@ import { Context, Effect, Schema } from "effect";
 import { commandError, type WctError } from "../errors";
 import { withDb, withDbEffect } from "./db";
 import type { PrIdentity, RegistrationId } from "./identities";
-import {
-  hydratePrFacts,
-  type OpenPrChoice,
-  PrFacts,
-  prIdentity,
-} from "./pr-model";
+import { hydratePrFacts, OpenPrChoice, PrFacts, prIdentity } from "./pr-model";
 
 export interface CachedPrEntry {
   payload: OpenPrChoice[];
@@ -479,6 +474,8 @@ export function sqlClearExplicit(
   );
 }
 
+const isOpenPrChoice = Schema.is(OpenPrChoice);
+
 export function sqlGetOpenPrs(
   db: Database,
   repoPath: string,
@@ -495,9 +492,11 @@ export function sqlGetOpenPrs(
   if (!row) return null;
   let payload: OpenPrChoice[] = [];
   try {
-    const parsed = JSON.parse(row.payload);
+    const parsed: unknown = JSON.parse(row.payload);
     if (Array.isArray(parsed))
-      payload = parsed.filter((pr) => pr?.state === "OPEN");
+      payload = parsed
+        .filter(isOpenPrChoice)
+        .filter((pr) => pr.state === "OPEN");
   } catch {
     /* malformed cache is empty */
   }

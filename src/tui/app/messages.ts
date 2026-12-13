@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
+import { WorkspaceIdentityKeySchema } from "../../services/identities";
 import { RepoInfo } from "../../services/local-observation-service";
 import { MergeSnapshot } from "../../services/pr-merge-service";
 import { WorkspaceSessionTarget } from "../../services/session-identity";
@@ -81,12 +82,12 @@ export const AppMessage = UiSchema.TaggedEnum({
 
   // Workspace Operations
   ChangedLifecyclePhase: {
-    key: Schema.String,
+    key: WorkspaceIdentityKeySchema,
     phase: LifecyclePhase,
   },
-  MovedClientAway: { key: Schema.String },
+  MovedClientAway: { key: WorkspaceIdentityKeySchema },
   FinishedLifecycle: {
-    key: Schema.String,
+    key: WorkspaceIdentityKeySchema,
     messages: Schema.Array(Schema.String),
     validated: Schema.NullOr(Schema.mutable(Schema.Array(RepoInfo))),
     followUp: Schema.NullOr(LifecycleFollowUp),
@@ -106,7 +107,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   CompletedProjectRemoval: {
     repoPath: Schema.String,
-    keys: Schema.Array(Schema.String),
+    keys: Schema.Array(WorkspaceIdentityKeySchema),
     error: Schema.NullOr(Schema.String),
     warnings: Schema.Array(Schema.String),
   },

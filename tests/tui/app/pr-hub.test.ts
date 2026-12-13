@@ -800,6 +800,40 @@ describe("PrHub discovery", () => {
     );
   });
 
+  test("status changes skip PR reconciliation while a moved checkout triggers it", async () => {
+    const project = repo("/tmp/repo", ["feature"]);
+    const inputs = vi.fn(cache.getWorkspaceInputs);
+    const hub = mount([project], { ...cache, getWorkspaceInputs: inputs });
+    await hub.waitForIdle();
+    const [tree] = project.worktrees;
+    if (!tree) throw new Error("Missing fixture worktree");
+    project.worktrees[0] = { ...tree, changedFiles: tree.changedFiles + 1 };
+    await hub.update([project]);
+    expect(inputs).toHaveBeenCalledTimes(1);
+    project.worktrees[0] = { ...tree, path: "/tmp/moved" };
+    await hub.update([project]);
+    expect(inputs).toHaveBeenCalledTimes(2);
+  });
+
+  test("shares the push-destination limit across repositories", async () => {
+    const held = gate();
+    destinationGate = held.promise;
+    const repos = Array.from({ length: 8 }, (_, i) =>
+      repo(`/tmp/repo-${i}`, ["feature"]),
+    );
+    const hub = mount(repos);
+    try {
+      await vi.waitFor(() => expect(activeDestinations).toBe(4));
+      await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(repos.length));
+    } finally {
+      held.release();
+      destinationGate = null;
+    }
+    await hub.waitForIdle();
+    expect(peakDestinations).toBe(4);
+    expect(activeDestinations).toBe(0);
+  });
+
   test("bounds push-destination work for large worktree lists", async () => {
     const held = gate();
     destinationGate = held.promise;

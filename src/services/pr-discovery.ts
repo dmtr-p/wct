@@ -9,6 +9,7 @@ import {
   normalizeMergeable,
   normalizeReviewDecision,
   type PrFacts,
+  prIdentity,
 } from "./pr-model";
 import { execProcess } from "./process";
 
@@ -19,7 +20,8 @@ export interface PushDestination {
 
 function gitValue(cwd: string, args: string[]) {
   return Effect.orElseSucceed(
-    execProcess("git", args, { cwd }).pipe(
+    // A Git process ignoring SIGTERM would hold a refresh permit during cleanup.
+    execProcess("git", args, { cwd, forceKillAfter: "1 second" }).pipe(
       Effect.map((result) => result.stdout.trim()),
     ),
     () => "",
@@ -236,16 +238,15 @@ export function resolveWorkspacePr(
   });
   const selected = explicit
     ? ([...pool, ...(explicitCandidate ? [explicitCandidate] : [])].find(
-        (pr) =>
-          pr.baseRepository.toLowerCase() ===
-            explicit.baseRepository.toLowerCase() &&
-          pr.number === explicit.number,
+        (pr) => prIdentity(pr) === prIdentity(explicit),
       ) ?? null)
     : null;
   const newerOpenPr =
     selected?.state !== "OPEN"
       ? (sorted.find(
-          (pr) => pr.state === "OPEN" && pr.number !== selected?.number,
+          (pr) =>
+            pr.state === "OPEN" &&
+            (!selected || prIdentity(pr) !== prIdentity(selected)),
         )?.number ?? null)
       : null;
   if (explicit)

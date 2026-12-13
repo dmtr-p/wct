@@ -126,6 +126,24 @@ export function openPrActionsForItem(
   const association = model.pr.associations.get(
     workspaceIdentityKey(repo.repoPath, wt.branch),
   );
+  const target = {
+    repoPath: repo.repoPath,
+    branch: wt.branch,
+    candidates: association?.candidates ?? [],
+    explicit: association?.explicit === true,
+  };
+  if (item.detailKind === "candidate-group")
+    return openPrMenu(model, { ...target, kind: "group" });
+  if (
+    item.detailKind === "candidate" ||
+    (item.detailKind === "pr-fact" && item.meta.factKey === "newer")
+  ) {
+    const pr =
+      item.detailKind === "candidate" ? item.meta.pr : item.meta.candidate;
+    return pr
+      ? openPrMenu(model, { ...target, kind: "candidate", pr })
+      : to(model);
+  }
   const prRow =
     item.detailKind === "pr-title" || item.detailKind === "pr-fact"
       ? treeItems.find(
@@ -137,26 +155,8 @@ export function openPrActionsForItem(
             candidate.worktreeIndex === item.worktreeIndex,
         )
       : item;
-  const pr =
-    item.detailKind === "candidate"
-      ? item.meta.pr
-      : prRow?.type === "detail" && prRow.detailKind === "pr"
-        ? prRow.meta.pr
-        : null;
-  const target = {
-    repoPath: repo.repoPath,
-    branch: wt.branch,
-    candidates: association?.candidates ?? [],
-    explicit: association?.explicit === true,
-  };
-  if (item.detailKind === "candidate-group")
-    return openPrMenu(model, { ...target, kind: "group" });
-  if (!pr) return to(model);
-  return openPrMenu(model, {
-    ...target,
-    kind: item.detailKind === "candidate" ? "candidate" : "pr",
-    pr,
-  });
+  if (prRow?.type !== "detail" || prRow.detailKind !== "pr") return to(model);
+  return openPrMenu(model, { ...target, kind: "pr", pr: prRow.meta.pr });
 }
 
 export function closePrMenu(model: AppModel): AppModel {

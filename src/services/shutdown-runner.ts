@@ -1,7 +1,16 @@
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Effect, FileSystem, Result } from "effect";
+import {
+  type Cause,
+  Deferred,
+  Effect,
+  Fiber,
+  FileSystem,
+  Queue,
+  Result,
+  Stream,
+} from "effect";
 import type { ResolvedConfig } from "../config/schema";
 import { commandError, type WctError } from "../errors";
 import type { WctEnv } from "../types/env";
@@ -96,7 +105,6 @@ export function runDetachedShutdown(
 ) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const context = yield* Effect.context();
     const directory = yield* Effect.gen(function* () {
       const directory = yield* createShutdownDirectory(
         request.targetEvidence.target.worktreePath,
@@ -128,9 +136,22 @@ export function runDetachedShutdown(
         "workspace_coordination_error",
         "Independent shutdown requires current Workspace custody",
       );
-    const completed = Promise.withResolvers<ShutdownOutcome>();
-    void completed.promise.catch(() => undefined);
-    let events = Promise.resolve();
+    const completed = yield* Deferred.make<
+      ShutdownOutcome | undefined,
+      WctError
+    >();
+    // Bun IPC cannot suspend while a reporter processes earlier events.
+    const events = yield* Effect.acquireRelease(
+      Queue.unbounded<WorkspaceReporterEvent, Cause.Done>(),
+      (queue) => Queue.shutdown(queue),
+    );
+    const reporting = yield* Effect.forkScoped(
+      Stream.runForEach(Stream.fromQueue(events), (event) =>
+        reporter
+          ? Effect.suspend(() => reporter.event(event)).pipe(Effect.ignoreCause)
+          : Effect.void,
+      ),
+    );
     let reportedOutcome: ShutdownOutcome | undefined;
     const env = yield* processEnvironment;
     const child = yield* transferWorkspaceToWorker(
@@ -153,57 +174,29 @@ export function runDetachedShutdown(
             return;
           const shutdown = message as ShutdownMessage;
           if (shutdown._tag === "Completed") reportedOutcome = shutdown.outcome;
-          else if (shutdown._tag === "Event" && reporter) {
-            events = events.then(() =>
-              Effect.runPromiseWith(context)(
-                Effect.suspend(() => reporter.event(shutdown.event)).pipe(
-                  Effect.ignoreCause,
-                ),
-              ),
-            );
-          }
+          else if (shutdown._tag === "Event" && reporter)
+            Queue.offerUnsafe(events, shutdown.event);
         },
         onExit: (code, signal, error) => {
           if (code !== 0 || signal || error) {
-            completed.reject(
-              commandError(
-                "workspace_coordination_error",
-                `Independent shutdown did not prove completion (exit ${code}, signal ${signal ?? "none"}); inspect ${resultPath} and ownership before retrying`,
-              ),
-            );
-            return;
-          }
-          if (reportedOutcome) {
-            completed.resolve(reportedOutcome);
-            return;
-          }
-          // A clean worker exit proves publication and custody finalization.
-          // Only the final Completed message may be lost in this fallback.
-          void Effect.runPromiseWith(context)(fs.readFileString(resultPath))
-            .then((content) =>
-              completed.resolve(JSON.parse(content) as ShutdownOutcome),
-            )
-            .catch(() =>
-              completed.reject(
+            Deferred.doneUnsafe(
+              completed,
+              Effect.fail(
                 commandError(
                   "workspace_coordination_error",
-                  `Independent shutdown exited without an outcome; inspect ${resultPath} and ownership before retrying`,
+                  `Independent shutdown did not prove completion (exit ${code}, signal ${signal ?? "none"}); inspect ${resultPath} and ownership before retrying`,
                 ),
               ),
             );
+            return;
+          }
+          Deferred.doneUnsafe(completed, Effect.succeed(reportedOutcome));
         },
       },
     );
     // Once committed, cancellation or loss of the caller must not kill cleanup.
-    const outcome = yield* Effect.tryPromise({
-      try: () => completed.promise,
-      catch: (error) =>
-        commandError(
-          "unexpected_error",
-          `Independent shutdown failed; inspect ${resultPath}`,
-          error,
-        ),
-    }).pipe(
+    const completion = yield* Deferred.await(completed).pipe(
+      Effect.result,
       Effect.ensuring(
         Effect.sync(() => {
           if (child) {
@@ -217,7 +210,25 @@ export function runDetachedShutdown(
         }),
       ),
     );
-    yield* Effect.promise(() => events);
+    // Preserve diagnostics on worker failure while keeping caller cancellation interruptible.
+    yield* Queue.end(events);
+    yield* Fiber.join(reporting);
+    const reported = yield* Effect.fromResult(completion);
+    // Only a clean exit proves publication if the final IPC message was lost.
+    const outcome =
+      reported ??
+      (yield* fs.readFileString(resultPath).pipe(
+        Effect.flatMap((content) =>
+          Effect.try(() => JSON.parse(content) as ShutdownOutcome),
+        ),
+        Effect.mapError((error) =>
+          commandError(
+            "workspace_coordination_error",
+            `Independent shutdown exited without an outcome; inspect ${resultPath} and ownership before retrying`,
+            error,
+          ),
+        ),
+      ));
     if (!outcome.ok) {
       return yield* commandError(
         outcome.error.code,
@@ -225,5 +236,5 @@ export function runDetachedShutdown(
       );
     }
     return outcome.data;
-  });
+  }).pipe(Effect.scoped);
 }

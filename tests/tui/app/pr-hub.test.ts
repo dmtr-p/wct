@@ -867,7 +867,7 @@ describe("PrHub discovery", () => {
     const hub = mount([repo("/tmp/repo", ["feature", "second"])]);
     await hub.waitForIdle();
     expect(detailCalls).toHaveLength(1);
-    expect(detailCalls.flat().toSorted()).toEqual([1, 2, 3]);
+    expect(detailCalls.flat().toSorted((a, b) => a - b)).toEqual([1, 2, 3]);
     expect(reviewCalls).toEqual([3]);
   });
 

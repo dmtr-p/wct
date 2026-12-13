@@ -1,4 +1,4 @@
-import { Clock, Effect, Order, Schema } from "effect";
+import { Cache, Clock, Effect, Exit, Order, Schema } from "effect";
 import { commandError } from "../errors";
 import { GITHUB_PR_JSON_FIELDS } from "./github-service";
 import { fetchPrDetails } from "./pr-details";
@@ -10,22 +10,22 @@ export const MergeMethod = Schema.Literals(["SQUASH", "REBASE", "MERGE"]);
 export type MergeMethod = typeof MergeMethod.Type;
 export const MERGE_METHODS: Record<
   MergeMethod,
-  { label: string; explanation: string }
+  { label: string; short: string; explanation: string }
 > = {
   SQUASH: {
     label: "Squash and merge",
-    explanation:
-      "Combine the PR's changes into one commit on the target branch.",
+    short: "Squash",
+    explanation: "Combine the changes into one commit.",
   },
   REBASE: {
     label: "Rebase and merge",
-    explanation:
-      "Replay the PR's commits onto the target branch without a merge commit.",
+    short: "Rebase",
+    explanation: "Replay each commit on the target branch.",
   },
   MERGE: {
     label: "Create a merge commit",
-    explanation:
-      "Preserve the PR's commits and join the histories with a merge commit.",
+    short: "Merge commit",
+    explanation: "Keep all commits and join the histories.",
   },
 };
 
@@ -95,28 +95,80 @@ export function fetchMergeSnapshot(
         "pr_error",
         `PR #${number} is missing required fields`,
       );
-    const [detailed] = yield* fetchPrDetails(cwd, baseRepository, [normalized]);
+    const [detailed] = yield* fetchPrDetails(
+      cwd,
+      baseRepository,
+      [normalized],
+      false,
+    );
     if (!detailed)
       return yield* commandError(
         "pr_error",
         `Unable to fetch PR #${number} details`,
       );
-    if (!detailed.baseRefName)
+    const settings = yield* readMergeConfiguration(mergeTarget(cwd, detailed));
+    return { pr: detailed, ...settings };
+  }).pipe(
+    Effect.timeout("10 minutes"),
+    Effect.mapError((error) =>
+      commandError(
+        "pr_error",
+        `Unable to read merge preflight for PR #${number}: ${error.message}`,
+        error,
+      ),
+    ),
+  );
+}
+
+type MergeTarget = Pick<
+  PrFacts,
+  "baseRepository" | "baseRefName" | "isMergeQueueEnabled"
+> & { cwd: string };
+
+function mergeTarget(
+  cwd: string,
+  { baseRepository, baseRefName, isMergeQueueEnabled }: PrFacts,
+): MergeTarget {
+  return { cwd, baseRepository, baseRefName, isMergeQueueEnabled };
+}
+
+// Menu reads share branch settings, never PR facts. Submission always bypasses this cache.
+export const makeMergeMenuLookup = Effect.map(
+  Cache.makeWith(readMergeConfiguration, {
+    capacity: 64,
+    timeToLive: (exit) =>
+      Exit.isSuccess(exit) && !exit.value.configurationError ? "1 minute" : 0,
+  }),
+  (cache) => (cwd: string, pr: PrFacts) =>
+    Effect.map(Cache.get(cache, mergeTarget(cwd, pr)), (settings) => ({
+      pr,
+      ...settings,
+    })),
+);
+
+function readMergeConfiguration({
+  cwd,
+  baseRepository,
+  baseRefName,
+  isMergeQueueEnabled,
+}: MergeTarget) {
+  return Effect.gen(function* () {
+    if (!baseRefName)
       return {
-        pr: detailed,
         queueRequired: null,
         methods: null,
         configurationError: "target branch unreadable",
-      } satisfies MergeSnapshot;
+      } satisfies Omit<MergeSnapshot, "pr">;
     const [owner, repo] = baseRepository.split("/");
     if (!owner || !repo)
       return {
-        pr: detailed,
         queueRequired: null,
         methods: null,
         configurationError: "base repository unreadable",
-      } satisfies MergeSnapshot;
-    const query = `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed mergeQueue(branch: ${JSON.stringify(detailed.baseRefName)}) { id } } }`;
+      } satisfies Omit<MergeSnapshot, "pr">;
+    if (isMergeQueueEnabled)
+      return resolveMergeConfiguration(true, undefined, null);
+    const query = `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed mergeQueue(branch: ${JSON.stringify(baseRefName)}) { id } } }`;
     const configuration = yield* Effect.catch(
       execProcess("gh", ["api", "graphql", "-f", `query=${query}`], {
         cwd,
@@ -146,7 +198,9 @@ export function fetchMergeSnapshot(
           : Effect.succeed(null),
     );
     const settings = configuration?.data?.repository;
-    const path = `repos/${owner}/${repo}/rules/branches/${encodeURIComponent(detailed.baseRefName)}`;
+    if (settings?.mergeQueue)
+      return resolveMergeConfiguration(null, settings, null);
+    const path = `repos/${owner}/${repo}/rules/branches/${encodeURIComponent(baseRefName)}`;
     const rules = yield* Effect.catch(
       execProcess("gh", ["api", path, "--paginate", "--jq", ".[].type"], {
         cwd,
@@ -167,24 +221,8 @@ export function fetchMergeSnapshot(
             )
           : Effect.succeed(null),
     );
-    return {
-      pr: detailed,
-      ...resolveMergeConfiguration(
-        detailed.isMergeQueueEnabled,
-        settings,
-        rules,
-      ),
-    } satisfies MergeSnapshot;
-  }).pipe(
-    Effect.timeout("10 minutes"),
-    Effect.mapError((error) =>
-      commandError(
-        "pr_error",
-        `Unable to read merge preflight for PR #${number}: ${error.message}`,
-        error,
-      ),
-    ),
-  );
+    return resolveMergeConfiguration(isMergeQueueEnabled, settings, rules);
+  });
 }
 
 export function resolveMergeConfiguration(
@@ -228,33 +266,44 @@ export function resolveMergeConfiguration(
   return { queueRequired: false, methods, configurationError: null };
 }
 
+export function mergeBlocker(pr: PrFacts): string | null {
+  if (pr.state !== "OPEN") return pr.state.toLowerCase();
+  if (pr.isDraft) return "draft";
+  if (pr.isQueued) return "already queued";
+  if (pr.lastError !== null || !pr.checksComplete || pr.checks === null)
+    return "stale or incomplete data";
+  if (pr.reviewDecision === "CHANGES_REQUESTED") return "changes requested";
+  if (pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY")
+    return "conflicts";
+  if (pr.reviewDecision === "REVIEW_REQUIRED") return "review required";
+  if (pr.mergeStateStatus === "BEHIND") return "behind base";
+  const check = pr.checks.find((c) => c.required && c.outcome !== "passed");
+  if (check) return `required check ${check.outcome} · ${check.name}`;
+  if (
+    pr.isDraft !== false ||
+    !pr.id ||
+    !pr.headOid ||
+    pr.mergeable !== "MERGEABLE"
+  )
+    return "mergeability unknown";
+  if (
+    pr.mergeStateStatus !== "CLEAN" &&
+    pr.mergeStateStatus !== "UNSTABLE" &&
+    pr.mergeStateStatus !== "HAS_HOOKS"
+  )
+    return pr.mergeStateStatus === "BLOCKED"
+      ? "blocked by GitHub"
+      : "merge status unknown";
+  return null;
+}
+
 export function mergeEligibility(snapshot: MergeSnapshot): MergeEligibility {
   if (snapshot.configurationError || snapshot.queueRequired === null)
     return {
       route: "unavailable",
       reason: snapshot.configurationError ?? "queue settings unreadable",
     };
-  const pr = snapshot.pr;
-  if (
-    pr.lastError ||
-    !pr.checksComplete ||
-    pr.checks === null ||
-    pr.state !== "OPEN" ||
-    pr.isDraft !== false ||
-    !pr.id ||
-    !pr.headOid ||
-    pr.mergeable !== "MERGEABLE" ||
-    (pr.mergeStateStatus !== "CLEAN" &&
-      pr.mergeStateStatus !== "UNSTABLE" &&
-      pr.mergeStateStatus !== "HAS_HOOKS") ||
-    pr.reviewDecision === "CHANGES_REQUESTED" ||
-    pr.reviewDecision === "REVIEW_REQUIRED" ||
-    pr.isQueued ||
-    pr.checks?.some(
-      (check) => check.required === true && check.outcome !== "passed",
-    )
-  )
-    return { route: "ineligible" };
+  if (mergeBlocker(snapshot.pr)) return { route: "ineligible" };
   if (snapshot.queueRequired) return { route: "queue" };
   if (!snapshot.methods?.length)
     return { route: "unavailable", reason: "merge methods unavailable" };
@@ -332,6 +381,7 @@ export function submitPrMerge(
   cwd: string,
   confirmed: MergeSnapshot,
   method?: MergeMethod,
+  report?: (phase: "changed" | "verified", current: MergeSnapshot) => void,
 ) {
   return Effect.gen(function* () {
     const current = yield* fetchMergeSnapshot(
@@ -347,7 +397,10 @@ export function submitPrMerge(
           error instanceof Error ? error.message : String(error),
           error,
         ),
-    });
+    }).pipe(
+      Effect.tapError(() => Effect.sync(() => report?.("changed", current))),
+    );
+    report?.("verified", current);
     const pr = current.pr;
     const query = buildPrMutation(pr, route, method);
     const response = yield* execProcess(

@@ -151,7 +151,7 @@ function detectRemoteUrl(owner: string, repo: string, cwd?: string) {
 }
 
 export const GITHUB_PR_JSON_FIELDS =
-  "id,number,title,state,url,isDraft,reviewDecision,mergeable,mergeStateStatus,headRefName,headRefOid,headRepository,headRepositoryOwner,baseRefName,statusCheckRollup,updatedAt";
+  "id,number,title,state,url,isDraft,reviewDecision,mergeable,mergeStateStatus,headRefName,headRefOid,headRepository,headRepositoryOwner,baseRefName,updatedAt";
 
 const DISCOVERY_GRAPHQL_FIELDS =
   "id number title state url isDraft reviewDecision mergeable mergeStateStatus headRefName headRefOid headRepository { nameWithOwner name } headRepositoryOwner { login } baseRefName updatedAt";
@@ -343,10 +343,32 @@ export type GitHubServiceImplementation = ServiceImplementation<
 >;
 
 export const liveGitHubService: GitHubServiceImplementation = {
-  openPrInBrowser: (repoPath, number, url) =>
-    execProcess("gh", ["pr", "view", "--web", url || String(number)], {
-      cwd: repoPath,
-    }).pipe(
+  openPrInBrowser: (repoPath, number, url) => {
+    // gh pr view resolves the canonical PR URL and drops review fragments.
+    const review =
+      url &&
+      /^https:\/\/[\w.-]+(?::\d+)?\/[\w.-]+\/[\w.-]+\/pull\/\d+#pullrequestreview-\d+$/.test(
+        url,
+      );
+    const opener = process.platform === "darwin" ? "open" : "xdg-open";
+    const command =
+      review && Bun.which(opener)
+        ? execProcess(opener, [url], { cwd: repoPath })
+        : execProcess(
+            "gh",
+            [
+              "pr",
+              "view",
+              "--web",
+              review
+                ? (url.split("#")[0] ?? String(number))
+                : url || String(number),
+            ],
+            {
+              cwd: repoPath,
+            },
+          );
+    return command.pipe(
       Effect.timeout("30 seconds"),
       Effect.asVoid,
       Effect.mapError((error) =>
@@ -356,7 +378,8 @@ export const liveGitHubService: GitHubServiceImplementation = {
           error,
         ),
       ),
-    ),
+    );
+  },
   isGhInstalled: runProcess("gh", ["--version"]).pipe(
     Effect.timeout("2 minutes"),
     Effect.mapError((error) =>

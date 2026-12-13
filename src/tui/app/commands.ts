@@ -8,7 +8,7 @@ import {
 } from "../../services/identities";
 import { RepoInfo } from "../../services/local-observation-service";
 import {
-  fetchMergeSnapshot,
+  makeMergeMenuLookup,
   MergeMethod,
   MergeSnapshot,
   submitPrMerge,
@@ -23,6 +23,7 @@ import { captureWorkspaceConfirmation } from "../../services/workspace-target";
 import { LifecycleEntry } from "../lifecycle";
 import { AppMessage, LifecycleFollowUp } from "./messages";
 import {
+  emitting,
   handOffSession,
   jumpToPane,
   killPane,
@@ -393,49 +394,40 @@ export class FetchMergeSnapshot extends Command.Service<FetchMergeSnapshot>()(
   {
     args: {
       token: Schema.Int,
-      purpose: Schema.Literals(["load", "confirm"]),
       repoPath: Schema.String,
-      baseRepository: Schema.String,
-      number: Schema.Int,
+      pr: PrFacts,
     },
     success: AppMessage,
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
-      Effect.context<Effect.Services<ReturnType<typeof fetchMergeSnapshot>>>(),
-      (context) =>
+      makeMergeMenuLookup,
+      (lookup) =>
         ({
           token,
-          purpose,
           repoPath,
-          baseRepository,
-          number,
+          pr,
         }: {
           token: number;
-          purpose: "load" | "confirm";
           repoPath: string;
-          baseRepository: string;
-          number: number;
+          pr: PrFacts;
         }) =>
-          fetchMergeSnapshot(repoPath, baseRepository, number).pipe(
-            Effect.provideContext(context),
+          lookup(repoPath, pr).pipe(
             Effect.match({
-              onSuccess: (snapshot) => ({ snapshot, error: null }),
-              onFailure: (error) => ({
-                snapshot: null,
-                error: toWctError(error).message,
-              }),
+              onSuccess: (snapshot) =>
+                AppMessage.LoadedMergeSnapshot({
+                  token,
+                  snapshot,
+                  error: null,
+                }),
+              onFailure: (error) =>
+                AppMessage.LoadedMergeSnapshot({
+                  token,
+                  snapshot: null,
+                  error: toWctError(error).message,
+                }),
             }),
-            Effect.map(({ snapshot, error }) =>
-              purpose === "load"
-                ? AppMessage.LoadedMergeSnapshot({ token, snapshot, error })
-                : AppMessage.CheckedMergeConfirmation({
-                    token,
-                    snapshot,
-                    error,
-                  }),
-            ),
           ),
     ),
   );
@@ -451,42 +443,51 @@ export class SubmitMerge extends Command.Service<SubmitMerge>()(
       method: Schema.optional(MergeMethod),
     },
     success: AppMessage,
+    stream: true,
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.context<Effect.Services<ReturnType<typeof submitPrMerge>>>(),
-      (context) =>
-        ({
-          token,
-          repoPath,
-          snapshot,
-          method,
-        }: {
-          token: number;
-          repoPath: string;
-          snapshot: MergeSnapshot;
-          method?: MergeMethod | undefined;
-        }) =>
-          submitPrMerge(repoPath, snapshot, method).pipe(
-            Effect.provideContext(context),
+    captured(
+      ({
+        token,
+        repoPath,
+        snapshot,
+        method,
+      }: {
+        token: number;
+        repoPath: string;
+        snapshot: MergeSnapshot;
+        method?: MergeMethod;
+      }) =>
+        emitting((emit) => {
+          let changed: MergeSnapshot | undefined;
+          return submitPrMerge(repoPath, snapshot, method, (phase, current) => {
+            if (phase === "verified") emit(AppMessage.VerifiedMerge({ token }));
+            else changed = current;
+          }).pipe(
             Effect.match({
               onSuccess: (result) =>
-                AppMessage.CompletedMerge({
-                  token,
-                  repoPath,
-                  outcome: `PR #${snapshot.pr.number} ${result}`,
-                  error: null,
-                }),
+                emit(
+                  AppMessage.CompletedMerge({
+                    token,
+                    repoPath,
+                    outcome: `PR #${snapshot.pr.number} ${result}`,
+                    error: null,
+                  }),
+                ),
               onFailure: (error) =>
-                AppMessage.CompletedMerge({
-                  token,
-                  repoPath,
-                  outcome: null,
-                  error: toWctError(error).message,
-                }),
+                emit(
+                  AppMessage.CompletedMerge({
+                    token,
+                    repoPath,
+                    outcome: null,
+                    error: toWctError(error).message,
+                    changed,
+                  }),
+                ),
             }),
-          ),
+          );
+        }),
     ),
   );
 }

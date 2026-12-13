@@ -29,6 +29,7 @@ import { navigate } from "./helpers";
 import {
   chooseSelectedPrMenuOption,
   closePrMenu,
+  confirmPrMerge,
   movePrMenuSelection,
 } from "./pr-menu";
 import { type Handlers, to, type Transition } from "./transition";
@@ -202,6 +203,12 @@ function handleKey(model: AppModel, message: KeyMessage): Transition {
         : to(model);
     case "PrMenu":
       if (key === "escape") return to(closePrMenu(model));
+      if (key === "y" && !message.ctrl) return confirmPrMerge(model);
+      if (
+        model.prMenu?.state.screen === "confirm" &&
+        (key === "left" || key === "right")
+      )
+        return to(movePrMenuSelection(model, key === "left" ? -1 : 1));
       if (key === "up") return to(movePrMenuSelection(model, -1));
       if (key === "down") return to(movePrMenuSelection(model, 1));
       if (key === "return") return chooseSelectedPrMenuOption(model);

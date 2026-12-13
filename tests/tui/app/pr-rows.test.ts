@@ -103,6 +103,33 @@ describe("PR rows", () => {
     });
   });
 
+  test("expanding a PR uses cached requests and Enter targets the review", () => {
+    const url = PR.url + "#pullrequestreview-42";
+    const pr: PrFacts = {
+      ...PR,
+      reviewDecision: "CHANGES_REQUESTED",
+      reviews: {
+        requests: [{ login: "alice", excerpt: "Fix fallback", url }],
+        more: false,
+        approvals: 0,
+      },
+    };
+    const expanded = send(
+      onFirstDetail(withAssociation({ pr })),
+      ...keys("right", "down", "down"),
+    );
+    expect(commandNames(expanded)).toEqual([]);
+    expect(selected(expanded.model)).toMatchObject({
+      label: "@alice · Fix fallback",
+    });
+    expect(commandArgs(send(expanded.model, key("enter")), OPEN_PR)).toEqual({
+      repoPath: REPO,
+      number: 7,
+      url,
+    });
+    expect(kindOf(send(expanded.model, key("left")).model)).toBe("pr");
+  });
+
   test("a newer PR hint without a matching candidate cannot activate the parent", () => {
     const model = send(
       onFirstDetail(withAssociation({ pr: PR, newerOpenPr: 9 })),

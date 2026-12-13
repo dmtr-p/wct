@@ -256,7 +256,7 @@ Click **Agents** before **+Add**, or press `g`, for running agents grouped by pr
 Repository and tmux state refresh every five seconds and on database changes.
 See [TUI refresh](docs/tui-refresh.md) for publication and failure behavior.
 
-GitHub PR Associations and the Open modal's PR list use cached discovery with incremental background updates. Manual refresh rebuilds history. See [PR discovery and refresh](docs/pr-refresh.md) for polling, cache reuse, and failure behavior.
+GitHub PR Associations and the Open modal's PR list use cached discovery with incremental background updates. Pressing `r` in the tree rebuilds history. See [PR discovery and refresh](docs/pr-refresh.md) for polling, cache reuse, and failure behavior.
 
 Claude Code and Codex foreground agents are detected automatically in Workspace
 panes, including agents started manually. See [agent detection](docs/agent-detection.md)
@@ -281,7 +281,7 @@ Mouse support is **on by default**:
 - **Left-click** selects a row.
 - **Double-click** expands or collapses a branch, PR details, or PR candidates, or switches to a tmux pane.
 
-Form modals support clicking fields, options, and buttons; focused lists support wheel scrolling and row selection. Confirmation buttons are clickable. Search and the PR actions menu use the keyboard. Set `WCT_DISABLE_MOUSE=1` to disable mouse reporting; any nonempty value disables it.
+Form modals support clicking fields, options, and buttons; focused lists support wheel scrolling and row selection. Confirmation buttons are clickable. Search uses the keyboard. The [PR actions menu](docs/tui.md#pull-requests) supports keyboard and mouse input. Set `WCT_DISABLE_MOUSE=1` to disable mouse reporting; any nonempty value disables it.
 
 Hold **Shift** while dragging to use native terminal text selection. If tmux mouse mode conflicts with the TUI, use `WCT_DISABLE_MOUSE=1`.
 

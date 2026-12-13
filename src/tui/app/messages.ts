@@ -134,12 +134,9 @@ export const AppMessage = UiSchema.TaggedEnum({
     snapshot: Schema.NullOr(MergeSnapshot),
     error: Schema.NullOr(Schema.String),
   },
-  CheckedMergeConfirmation: {
-    token: Schema.Int,
-    snapshot: Schema.NullOr(MergeSnapshot),
-    error: Schema.NullOr(Schema.String),
-  },
+  VerifiedMerge: { token: Schema.Int },
   CompletedMerge: {
+    changed: Schema.optional(MergeSnapshot),
     token: Schema.Int,
     repoPath: Schema.String,
     outcome: Schema.NullOr(Schema.String),

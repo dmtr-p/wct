@@ -1,5 +1,6 @@
 import {
   MERGE_METHODS,
+  mergeBlocker,
   mergeEligibility,
   type MergeMethod,
   type MergeSnapshot,
@@ -24,6 +25,7 @@ export type AssociatedTarget = Extract<PrActionTarget, { kind: "pr" }>;
 
 type MergeCheck =
   | { status: "refreshing" }
+  | { status: "blocked"; reason: string }
   | { status: "ready"; snapshot: MergeSnapshot }
   | { status: "error"; reason: string };
 
@@ -33,12 +35,7 @@ interface PrMenuOption {
   disabled?: boolean;
 }
 
-interface DirectMerge {
-  route: "direct";
-  snapshot: MergeSnapshot;
-  methods: MergeMethod[];
-}
-export type MergeChoice =
+type MergeChoice =
   | { route: "direct"; snapshot: MergeSnapshot; method: MergeMethod }
   | { route: "queue"; snapshot: MergeSnapshot };
 
@@ -48,20 +45,22 @@ export type PrMenuState =
       | { target: Exclude<PrActionTarget, AssociatedTarget> }
     ))
   | { screen: "choose"; target: PrActionTarget }
-  | { screen: "methods"; target: AssociatedTarget; merge: DirectMerge }
   | ({ screen: "confirm"; target: AssociatedTarget } & MergeChoice)
-  | { screen: "submitting"; target: AssociatedTarget };
+  | {
+      screen: "submitting";
+      target: AssociatedTarget;
+      route: "direct" | "queue";
+      phase: "verifying" | "merging" | "queueing";
+    };
 
 export function prMenuTitle(menu: PrMenuState | null): string {
   switch (menu?.screen) {
     case "choose":
       return "Choose PR";
-    case "methods":
-      return "Merge method";
     case "confirm":
       return menu.route === "queue"
-        ? "Confirm queue submission"
-        : "Confirm merge";
+        ? "Review queue submission"
+        : "Review merge";
     case undefined:
     case "actions":
     case "submitting":
@@ -78,38 +77,67 @@ export function prMenuOptions(menu: PrMenuState | null): PrMenuOption[] {
         id: `use:${candidate.number}`,
         label: candidatePrLabel(candidate),
       }));
-    case "submitting":
-      return [{ id: "submitting", label: "Submitting…", disabled: true }];
-    case "methods":
-      return menu.merge.methods.map((method) => ({
-        id: `method:${method}`,
-        label: `${MERGE_METHODS[method].label} — ${MERGE_METHODS[method].explanation}`,
-      }));
+    case "submitting": {
+      const label =
+        menu.phase === "verifying"
+          ? "Verifying PR and branch rules…"
+          : menu.phase === "queueing"
+            ? "Adding to merge queue…"
+            : "Merging…";
+      return [
+        {
+          id: "submitting",
+          label: `#${menu.target.pr.number} · ${label}`,
+          disabled: true,
+        },
+      ];
+    }
     case "confirm": {
-      const { pr } = menu.snapshot;
+      const { pr, methods } = menu.snapshot;
+      const queue = menu.route === "queue";
+      const requested = pr.reviews?.requests.length;
       return [
         { id: "summary", label: `#${pr.number} ${pr.title}`, disabled: true },
         {
           id: "target",
-          label: `${pr.headRefName} → ${pr.baseRefName ?? "unknown target"}`,
+          label: `${pr.headRefName} → ${pr.baseRefName ?? "?"}`,
           disabled: true,
         },
         {
-          id: "method",
-          label:
-            menu.route === "queue"
-              ? "Repository merge queue controls the method"
-              : `Method: ${MERGE_METHODS[menu.method].label}`,
+          id: "head",
+          label: `Commit ${pr.headOid?.slice(0, 7)}`,
           disabled: true,
         },
+        ...(requested
+          ? [
+              {
+                id: "requests",
+                label: "Reviewers requested changes",
+                disabled: true,
+              },
+            ]
+          : []),
+        ...(!queue && methods && methods.length > 1
+          ? methods.map((method) => ({
+              id: `method:${method}`,
+              label: `${method === menu.method ? "●" : "○"} ${MERGE_METHODS[method].short}`,
+            }))
+          : []),
+        {
+          id: "description",
+          label: queue
+            ? "GitHub controls the merge method and timing."
+            : MERGE_METHODS[menu.method].explanation,
+          disabled: true,
+        },
+        ...(!queue && methods && methods.length > 1
+          ? [{ id: "hint", label: "← →  Change method", disabled: true }]
+          : []),
+        { id: "cancel", label: "esc: Back" },
         {
           id: "confirm",
-          label:
-            menu.route === "queue"
-              ? "Confirm: Add to merge queue"
-              : "Confirm: Merge now",
+          label: `y: ${queue ? "Add to merge queue" : MERGE_METHODS[menu.method].label}`,
         },
-        { id: "cancel", label: "Cancel" },
       ];
     }
     case "actions": {
@@ -144,7 +172,14 @@ export function prMenuOptions(menu: PrMenuState | null): PrMenuOption[] {
           case "refreshing":
             options.push({
               id: "refreshing",
-              label: "refreshing…",
+              label: "Checking merge rules…",
+              disabled: true,
+            });
+            break;
+          case "blocked":
+            options.push({
+              id: "blocked",
+              label: `Merge: ${check.reason}`,
               disabled: true,
             });
             break;
@@ -158,9 +193,15 @@ export function prMenuOptions(menu: PrMenuState | null): PrMenuOption[] {
           case "ready": {
             const eligibility = mergeEligibility(check.snapshot);
             if (eligibility.route === "direct")
-              options.push({ id: "merge", label: "Merge…" });
+              options.push({ id: "merge", label: "Review merge…" });
             else if (eligibility.route === "queue")
-              options.push({ id: "queue", label: "Add to merge queue…" });
+              options.push({ id: "queue", label: "Review queue submission…" });
+            else if (eligibility.route === "ineligible")
+              options.push({
+                id: "blocked",
+                label: `Merge: ${mergeBlocker(check.snapshot.pr)}`,
+                disabled: true,
+              });
             else if (eligibility.route === "unavailable")
               options.push({
                 id: "unavailable",

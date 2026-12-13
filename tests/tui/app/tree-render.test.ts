@@ -286,7 +286,7 @@ describe("tree rows on screen", () => {
     expect(result.collapsed).not.toContain("~3");
     expect(result.expanded).toContain("↑1 ~3");
     expect(result.expanded).toContain("#42");
-    expect(result.expanded).toContain("checks ✓");
+    expect(result.expanded).toContain("✓1");
     // The compact PR row omits the title.
     expect(result.expanded).not.toContain("Fix login");
     expect(result.expanded).toContain("Panes (3)");
@@ -299,6 +299,40 @@ describe("tree rows on screen", () => {
     expect(result.narrow).not.toContain("bun run dev --watch");
   });
 
+  test("requested changes, failing jobs and review context appear together", async () => {
+    const frame = await run({ repos: [repo()], width: 80, height: 24 }, (app) =>
+      Effect.gen(function* () {
+        yield* send(
+          app,
+          AppMessage.ChangedPrState({
+            state: prState(
+              "feature",
+              prFacts({
+                reviewDecision: "CHANGES_REQUESTED",
+                reviews: {
+                  requests: [
+                    { login: "amy", excerpt: "Handle empty branches", url: "" },
+                  ],
+                  more: false,
+                  approvals: 0,
+                },
+                checks: [
+                  { name: "linux", required: true, outcome: "failed" },
+                  { name: "mac", required: true, outcome: "pending" },
+                ],
+              }),
+            ),
+          }),
+        );
+        yield* presses(app, "down", "down", "right", "down", "right");
+        return app.captureFrame();
+      }),
+    );
+    expect(frame).toMatch(/#42 +blocked +changes requested \(1\) +✗1 ◌1/);
+    expect(frame.match(/changes requested/g)).toHaveLength(1);
+    expect(frame).toContain("@amy · Handle empty branches");
+    expect(frame).toContain("failed · required · linux");
+  });
   test("stale PR facts without checks say so in the compact row", async () => {
     const frame = await run({ repos: [repo()] }, (app) =>
       Effect.gen(function* () {
@@ -321,7 +355,7 @@ describe("tree rows on screen", () => {
     );
     const prLine = frame.split("\n").find((line) => line.includes("#42"));
     expect(prLine).toContain("stale");
-    expect(prLine).not.toContain("checks ✓");
+    expect(prLine).not.toContain("✓1");
   });
 
   test("a long project name truncates within a narrow terminal", async () => {
@@ -526,7 +560,7 @@ describe("PR menu on screen", () => {
     const menu = result.menu.join("\n");
     expect(menu).toContain("Open in GitHub");
     expect(menu).toContain("esc:close");
-    expect(refreshes).toEqual([["manual", REPO]]);
+    expect(refreshes).toEqual([["action", REPO]]);
     expect(result.mode).toBe("Expanded");
     expect(result.after.join("\n")).not.toContain("Open in GitHub");
   });

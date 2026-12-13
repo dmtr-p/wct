@@ -44,6 +44,30 @@ working, idle, unknown order; retained counts explicitly say stale. Each
 linked pane counts once per Workspace. Rows use width-aware truncation to
 remain on one terminal line.
 
+### Pull requests
+
+A PR row shows merge status, review and check counts independently. `✓` means
+passed, `✗` failed, `◌` pending, `⊘` cancelled and `?` unknown. `opt` (or `*`
+in a narrow sidebar) marks failures known to be optional. A dash in the review
+column means GitHub reported no review decision. Stale PRs never show as ready.
+
+Press Right on the PR to see change requests, unresolved thread counts and
+individual checks that did not pass. A `+` after a count indicates a partial
+list. Enter on a change request opens that review when a system browser opener
+is available, with the PR as a fallback. Left collapses the details.
+
+Press `p` to see PR actions. **Ready** describes the available PR facts.
+The menu checks branch rules before offering **Review merge…** or **Review
+queue submission…**. If the PR is blocked, the menu shows why. **Refresh**
+updates the repository incrementally. Press `r` in the tree for full discovery.
+
+The review screen shows the source, destination and commit. Use the arrow
+keys to change methods when several are available. Press `y` or click the
+named action to confirm, or Escape to go back. Enter cannot submit a merge.
+The TUI verifies the PR and branch rules before submitting. If they changed,
+review the updated action and confirm again. Queue submission reports a queued
+result until GitHub reports the merge.
+
 ## Agents view
 
 Agents are grouped by Registered Project. Only projects with observed

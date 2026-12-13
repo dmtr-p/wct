@@ -123,18 +123,8 @@ function readyMenu(loadedSnapshot = snapshot(), explicit = false) {
 
 /** A merge confirmation for `current`, as after choosing Merge or Queue. */
 function confirmMenu(current = snapshot()) {
-  const checking = choose(
-    readyMenu(current),
-    current.queueRequired ? "queue" : "merge",
-  );
-  return send(
-    checking.model,
-    AppMessage.CheckedMergeConfirmation({
-      token: tokenOf(checking),
-      snapshot: current,
-      error: null,
-    }),
-  ).model;
+  return choose(readyMenu(current), current.queueRequired ? "queue" : "merge")
+    .model;
 }
 
 describe("PR merge", () => {
@@ -148,43 +138,43 @@ describe("PR merge", () => {
     expect(commandNames(closed)).toEqual([]);
   });
 
-  test("Enter on Merge rechecks before confirming and repeated submission keys submit once", () => {
+  test("review opens immediately and only an explicit confirmation submits", () => {
     const menu = readyMenu();
-    const mergeIndex = optionIds(menu).indexOf("merge");
-    const selected = optionIds(menu).findIndex(
-      (_, index) => index === menu.prMenu?.selected,
-    );
-    const moves = Array.from({ length: mergeIndex - selected }, () =>
-      key("down"),
-    );
-    const checking = send(menu, ...moves, key("enter"));
-    expect(commandNames(checking)).toEqual([FETCH]);
-    expect(commandArgs<{ purpose: string }>(checking, FETCH).purpose).toBe(
-      "confirm",
-    );
-    const confirming = send(
-      checking.model,
-      AppMessage.CheckedMergeConfirmation({
-        token: tokenOf(checking),
-        snapshot: snapshot(),
-        error: null,
-      }),
-    ).model;
-    expect(prMenuOptions(confirming.prMenu?.state ?? null)).toContainEqual({
+    const review = send(menu, ...keys("down", "down", "enter", "enter"));
+    expect(commandNames(review)).toEqual([]);
+    expect(review.model.prMenu?.state.screen).toBe("confirm");
+    expect(prMenuOptions(review.model.prMenu?.state ?? null)).toContainEqual({
       id: "confirm",
-      label: "Confirm: Merge now",
+      label: "y: Squash and merge",
     });
-    // Confirm is the first enabled option.
     const submitted = send(
-      confirming,
-      key("enter"),
-      key("enter"),
-      key("escape"),
-      key("p"),
+      review.model,
+      ...keys("y", "y", "enter", "escape", "p"),
     );
     expect(commandNames(submitted)).toEqual([SUBMIT]);
-    expect(submitted.model.prMenu?.state.screen).toBe("submitting");
-    expect(optionIds(submitted.model)).toEqual(["submitting"]);
+    expect(submitted.model.prMenu?.state).toMatchObject({
+      screen: "submitting",
+      phase: "verifying",
+    });
+    const token = tokenOf(submitted, SUBMIT);
+    const verified = send(
+      submitted.model,
+      AppMessage.VerifiedMerge({ token }),
+    ).model;
+    expect(verified.prMenu?.state).toMatchObject({ phase: "merging" });
+    expect(optionIds(verified)).toEqual(["submitting"]);
+  });
+
+  test("known blockers show a reason without reading settings", () => {
+    const pr = { ...PR, reviewDecision: "CHANGES_REQUESTED" as const };
+    const opened = send(select(withAssociation({ pr }), "pr"), key("p"));
+    expect(commandNames(opened)).toEqual([]);
+    expect(prMenuOptions(opened.model.prMenu?.state ?? null)).toContainEqual({
+      id: "blocked",
+      disabled: true,
+      label: "Merge: changes requested",
+    });
+    expect(commandNames(send(opened.model, key("y")))).toEqual([]);
   });
 
   test("a failed submission restores the mode, reports the error, and refreshes", () => {
@@ -209,33 +199,14 @@ describe("PR merge", () => {
 
   test("selects an enabled direct merge method and submits with it", () => {
     const current = snapshot({ methods: ["SQUASH", "REBASE", "MERGE"] });
-    const methods = choose(readyMenu(current), "merge").model;
-    expect(prMenuTitle(methods.prMenu?.state ?? null)).toBe("Merge method");
-    expect(optionIds(methods)).toEqual([
-      "method:SQUASH",
-      "method:REBASE",
-      "method:MERGE",
-    ]);
-    const checking = choose(methods, "method:REBASE");
-    const confirming = send(
-      checking.model,
-      AppMessage.CheckedMergeConfirmation({
-        token: tokenOf(checking),
-        snapshot: current,
-        error: null,
-      }),
-    ).model;
-    expect(confirming.prMenu?.state).toMatchObject({
-      screen: "confirm",
-      route: "direct",
-      method: "REBASE",
-    });
-    expect(
-      prMenuOptions(confirming.prMenu?.state ?? null).find(
-        (option) => option.id === "method",
-      )?.label,
-    ).toBe("Method: Rebase and merge");
-    const submitted = choose(confirming, "confirm");
+    const review = confirmMenu(current);
+    expect(prMenuTitle(review.prMenu?.state ?? null)).toBe("Review merge");
+    const rebase = send(review, key("right")).model;
+    expect(rebase.prMenu?.state).toMatchObject({ method: "REBASE" });
+    const merge = choose(rebase, "method:MERGE");
+    expect(commandNames(merge)).toEqual([]);
+    expect(merge.model.prMenu?.state).toMatchObject({ method: "MERGE" });
+    const submitted = choose(rebase, "confirm");
     expect(commandArgs<{ method?: string }>(submitted, SUBMIT).method).toBe(
       "REBASE",
     );
@@ -245,7 +216,7 @@ describe("PR merge", () => {
     const current = snapshot({ queueRequired: true, methods: null });
     const confirming = confirmMenu(current);
     expect(prMenuTitle(confirming.prMenu?.state ?? null)).toBe(
-      "Confirm queue submission",
+      "Review queue submission",
     );
     expect(confirming.prMenu?.state).toMatchObject({ route: "queue" });
     expect(confirming.prMenu?.state).not.toHaveProperty("method");
@@ -263,76 +234,50 @@ describe("PR merge", () => {
     expect(done.model.prOutcome).toBe("PR #7 queued");
   });
 
-  test("a changed head returns to actions without submitting, and choosing again confirms", () => {
-    const checking = choose(readyMenu(), "merge");
+  test("a changed head needs a new confirmation and reuses the verified facts", () => {
+    const submitting = send(confirmMenu(), key("y"));
     const changed = snapshot({ pr: { ...PR, headOid: "new-head" } });
     const notice = send(
-      checking.model,
-      AppMessage.CheckedMergeConfirmation({
-        token: tokenOf(checking),
-        snapshot: changed,
-        error: null,
+      submitting.model,
+      AppMessage.CompletedMerge({
+        token: tokenOf(submitting, SUBMIT),
+        repoPath: REPO,
+        outcome: null,
+        error: "changed",
+        changed,
       }),
     );
+    expect(notice.model.work).toBe(0);
     expect(notice.model.prMenu?.state).toMatchObject({
       screen: "actions",
-      notice: expect.stringContaining("changed"),
+      notice: expect.stringContaining("new-hea"),
     });
     expect(commandNames(notice)).toEqual([REFRESH]);
-    expect(optionIds(notice.model)).not.toContain("confirm");
     const again = choose(notice.model, "merge");
-    const confirming = send(
-      again.model,
-      AppMessage.CheckedMergeConfirmation({
-        token: tokenOf(again),
-        snapshot: changed,
-        error: null,
-      }),
-    ).model;
-    expect(confirming.prMenu?.state.screen).toBe("confirm");
+    expect(commandNames(again)).toEqual([]);
+    expect(again.model.prMenu?.state).toMatchObject({
+      screen: "confirm",
+      snapshot: changed,
+    });
   });
 
-  test.each(["load", "confirm"] as const)(
-    "a failed %s check reports the reason and can be cancelled",
-    (purpose) => {
-      const opened = send(select(withAssociation({ pr: PR }), "pr"), key("p"));
-      const failure = { snapshot: null, error: "snapshot unavailable" };
-      const failed =
-        purpose === "load"
-          ? send(
-              opened.model,
-              AppMessage.LoadedMergeSnapshot({
-                token: tokenOf(opened),
-                ...failure,
-              }),
-            ).model
-          : (() => {
-              const checking = choose(readyMenu(), "merge");
-              return send(
-                checking.model,
-                AppMessage.CheckedMergeConfirmation({
-                  token: tokenOf(checking),
-                  ...failure,
-                }),
-              ).model;
-            })();
-      expect(failed.prMenu?.state).toMatchObject({
-        screen: "actions",
-        mergeCheck: { status: "error", reason: "snapshot unavailable" },
-      });
-      expect(
-        prMenuOptions(failed.prMenu?.state ?? null).find(
-          (option) => option.id === "unavailable",
-        ),
-      ).toMatchObject({
-        disabled: true,
-        label: expect.stringContaining("snapshot unavailable"),
-      });
-      const closed = send(failed, key("escape"));
-      expect(closed.model.prMenu).toBeNull();
-      expect(commandNames(closed)).toEqual([]);
-    },
-  );
+  test("a failed settings read reports the reason and can be cancelled", () => {
+    const opened = send(select(withAssociation({ pr: PR }), "pr"), key("p"));
+    const failed = send(
+      opened.model,
+      AppMessage.LoadedMergeSnapshot({
+        token: tokenOf(opened),
+        snapshot: null,
+        error: "snapshot unavailable",
+      }),
+    ).model;
+    expect(prMenuOptions(failed.prMenu?.state ?? null)).toContainEqual({
+      id: "unavailable",
+      disabled: true,
+      label: expect.stringContaining("snapshot unavailable"),
+    });
+    expect(send(failed, key("escape")).model.prMenu).toBeNull();
+  });
 });
 
 describe("stale PR menu results", () => {
@@ -375,42 +320,31 @@ describe("stale PR menu results", () => {
     expect(late.prMenu).toBe(reopened.model.prMenu);
   });
 
-  test("a delayed confirmation check after reopening is ignored", () => {
-    const checking = choose(readyMenu(), "merge");
-    const reopened = send(checking.model, key("escape"), key("p"));
-    const ready = send(
-      reopened.model,
-      AppMessage.LoadedMergeSnapshot({
-        token: tokenOf(reopened),
-        snapshot: snapshot(),
-        error: null,
-      }),
-    ).model;
+  test("Escape goes back from review without another settings read", () => {
+    const back = send(confirmMenu(), key("escape"));
+    expect(commandNames(back)).toEqual([]);
+    expect(back.model.prMenu?.state.screen).toBe("actions");
+    expect(optionIds(back.model)).toContain("merge");
+  });
+
+  test("choosing a PR supersedes a pending settings read", () => {
+    const opened = send(
+      select(
+        withAssociation({ pr: PR, explicit: true, candidates: [PR] }),
+        "pr",
+      ),
+      key("p"),
+    );
+    const choosing = choose(opened.model, "choose").model;
     const late = send(
-      ready,
-      AppMessage.CheckedMergeConfirmation({
-        token: tokenOf(checking),
-        snapshot: snapshot({ queueRequired: true }),
+      choosing,
+      AppMessage.LoadedMergeSnapshot({
+        token: tokenOf(opened),
+        snapshot: snapshot(),
         error: null,
       }),
     );
-    expect(late.model.prMenu).toBe(ready.prMenu);
-    expect(commandNames(late)).toEqual([]);
-  });
-
-  test("choosing a PR while the confirmation check runs supersedes the check", () => {
-    const checking = choose(readyMenu(snapshot(), true), "merge");
-    const choosing = choose(checking.model, "choose").model;
-    expect(choosing.prMenu?.state.screen).toBe("choose");
-    const late = send(
-      choosing,
-      AppMessage.CheckedMergeConfirmation({
-        token: tokenOf(checking),
-        snapshot: snapshot(),
-        error: null,
-      }),
-    ).model;
-    expect(late.prMenu?.state.screen).toBe("choose");
+    expect(late.model.prMenu?.state.screen).toBe("choose");
   });
 });
 
@@ -456,7 +390,7 @@ describe("PR associations from the menu", () => {
       url: PR.url,
     });
     expect(commandArgs(choose(opened, "refresh"), REFRESH)).toEqual({
-      kind: "manual",
+      kind: "action",
       repoPath: REPO,
     });
   });

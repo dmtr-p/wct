@@ -20,6 +20,24 @@ export const PrCheck = Schema.Struct({
 });
 export type PrCheck = typeof PrCheck.Type;
 
+const ReviewSummary = Schema.Struct({
+  requests: Schema.Array(
+    Schema.Struct({
+      login: Schema.String,
+      excerpt: Schema.String,
+      url: Schema.String,
+    }),
+  ),
+  approvals: Schema.Int,
+  more: Schema.Boolean,
+});
+const ThreadSummary = Schema.Struct({
+  unresolved: Schema.Int,
+  more: Schema.Boolean,
+});
+const isReviewSummary = Schema.is(ReviewSummary);
+const isThreadSummary = Schema.is(ThreadSummary);
+
 export const PrFacts = Schema.Struct({
   baseRepository: Schema.String,
   number: Schema.Finite,
@@ -32,6 +50,8 @@ export const PrFacts = Schema.Struct({
   headRefName: Schema.String,
   headOid: Schema.NullOr(Schema.String),
   baseRefName: Schema.NullOr(Schema.String),
+  reviews: Schema.optional(ReviewSummary),
+  threads: Schema.optional(ThreadSummary),
   reviewDecision: Schema.NullOr(
     Schema.Literals(["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"]),
   ),
@@ -196,6 +216,8 @@ export function hydratePrFacts(value: unknown): PrFacts | null {
     headOid: typeof p.headOid === "string" ? p.headOid : null,
     baseRefName: typeof p.baseRefName === "string" ? p.baseRefName : null,
     reviewDecision: normalizeReviewDecision(p.reviewDecision),
+    ...(isReviewSummary(p.reviews) ? { reviews: p.reviews } : {}),
+    ...(isThreadSummary(p.threads) ? { threads: p.threads } : {}),
     mergeable: normalizeMergeable(p.mergeable),
     mergeStateStatus:
       typeof p.mergeStateStatus === "string" ? p.mergeStateStatus : null,

@@ -62,6 +62,69 @@ function parseChecks(page: ContextPage): PrCheck[] {
   });
 }
 
+// Bound optional review data to one page in the existing batch. Check pagination
+// and merge verification never need another copy of the review bodies.
+const REVIEW_FIELDS = `
+  latestOpinionatedReviews(first: 30) {
+    pageInfo { hasNextPage }
+    nodes { author { login } state bodyText url }
+  }
+  reviewThreads(first: 100) {
+    pageInfo { hasNextPage }
+    nodes { isResolved }
+  }`;
+
+function reviewDetails(value: unknown): Pick<PrFacts, "reviews" | "threads"> {
+  const pr = record(value);
+  return {
+    reviews: reviewSummary(pr?.latestOpinionatedReviews),
+    threads: threadSummary(pr?.reviewThreads),
+  };
+}
+
+function reviewSummary(value: unknown): PrFacts["reviews"] {
+  const page = summaryPage(value);
+  if (!page) return undefined;
+  const requests = [];
+  let approvals = 0;
+  for (const node of page.nodes) {
+    const review = record(node);
+    if (typeof review?.state !== "string") return undefined;
+    if (review.state === "APPROVED") approvals++;
+    if (review.state !== "CHANGES_REQUESTED") continue;
+    const login = record(review.author)?.login;
+    const body =
+      typeof review.bodyText === "string" ? review.bodyText.trim() : "";
+    requests.push({
+      login: typeof login === "string" ? login : "unknown",
+      excerpt:
+        body.length > 160 ? body.slice(0, 159).toWellFormed() + "…" : body,
+      url: typeof review.url === "string" ? review.url : "",
+    });
+  }
+  return { requests, approvals, more: page.more };
+}
+
+function threadSummary(value: unknown): PrFacts["threads"] {
+  const page = summaryPage(value);
+  if (!page) return undefined;
+  let unresolved = 0;
+  for (const node of page.nodes) {
+    const resolved = record(node)?.isResolved;
+    if (typeof resolved !== "boolean") return undefined;
+    if (!resolved) unresolved++;
+  }
+  return { unresolved, more: page.more };
+}
+
+function summaryPage(value: unknown) {
+  const page = record(value);
+  const more = record(page?.pageInfo)?.hasNextPage;
+  return Array.isArray(page?.nodes) && typeof more === "boolean"
+    ? { nodes: page.nodes as unknown[], more }
+    : null;
+}
+
 function prFragment(number: number, cursor?: string): string {
   const after = cursor ? `, after: ${JSON.stringify(cursor)}` : "";
   return `id number baseRepository { nameWithOwner } headRefOid mergeable mergeStateStatus reviewDecision isMergeQueueEnabled mergeQueueEntry { id } commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100${after}) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion isRequired(pullRequestNumber: ${number}) } ... on StatusContext { context state isRequired(pullRequestNumber: ${number}) } } } } } } }`;
@@ -132,6 +195,7 @@ export function fetchPrDetails(
   cwd: string,
   baseRepository: string,
   prs: readonly PrFacts[],
+  includeReviews = true,
 ) {
   return Effect.gen(function* () {
     const [owner, repo] = baseRepository.split("/");
@@ -159,7 +223,7 @@ export function fetchPrDetails(
       const aliases = batch
         .map(
           (pr, index) =>
-            `p${index}: pullRequest(number: ${pr.number}) { ${prFragment(pr.number)} }`,
+            `p${index}: pullRequest(number: ${pr.number}) { ${prFragment(pr.number)} ${includeReviews && pr.state === "OPEN" ? REVIEW_FIELDS : ""} }`,
         )
         .join(" ");
       const query = `query { rateLimit { cost remaining } repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { ${aliases} } }`;
@@ -171,12 +235,21 @@ export function fetchPrDetails(
           transportError: null,
         }),
       );
+      // A permissions error on a discussion field must not discard verified checks.
+      const requiredFields = {
+        ...initial,
+        errors: initial.errors.filter(
+          ({ path }) =>
+            path?.[2] !== "latestOpinionatedReviews" &&
+            path?.[2] !== "reviewThreads",
+        ),
+      };
       for (let index = 0; index < batch.length; index++) {
         const pr = batch[index];
         if (!pr) continue;
         const failed =
           (initial as { error?: string }).error ??
-          graphQlAliasError(initial, `p${index}`);
+          graphQlAliasError(requiredFields, `p${index}`);
         if (!initial.repository || failed) {
           result.push({
             ...pr,
@@ -253,6 +326,7 @@ export function fetchPrDetails(
           mergeable: first.mergeable,
           mergeStateStatus: first.mergeStateStatus,
           reviewDecision: first.reviewDecision,
+          ...reviewDetails(initial.repository[`p${index}`]),
           isMergeQueueEnabled: first.queueEnabled,
           isQueued: first.queued,
           checks: error ? null : checks,

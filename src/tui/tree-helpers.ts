@@ -355,12 +355,16 @@ export function reconcileExpandedWorkspaceKeys(
   return next.size === previous.size ? previous : next;
 }
 
-function openPrActivation(repoPath: string, pr: PrFacts): DetailActivation {
+function openPrActivation(
+  repoPath: string,
+  pr: PrFacts,
+  url = pr.url,
+): DetailActivation {
   return {
     type: "open-pr",
     repoPath,
     number: pr.number,
-    ...(pr.url ? { url: pr.url } : {}),
+    ...(url ? { url } : {}),
   };
 }
 
@@ -432,8 +436,10 @@ export function buildTreeItems({
               meta:
                 detail.key === "title"
                   ? { prKey }
-                  : { prKey, factKey: detail.key },
-              activation: openUrl,
+                  : { prKey, factKey: detail.key, tone: detail.tone },
+              activation: detail.url
+                ? openPrActivation(repo.repoPath, pr, detail.url)
+                : openUrl,
             } as TreeItem);
           }
           if (association?.newerOpenPr) {
@@ -612,7 +618,13 @@ export function buildTreeRows({
 
     if (item.type === "detail") {
       // Wrap once so rendering cannot change the row count.
-      if (item.detailKind === "pr-title") {
+      if (
+        item.detailKind === "pr-title" ||
+        (item.detailKind === "pr-fact" &&
+          (item.meta.factKey.startsWith("request:") ||
+            item.meta.factKey.startsWith("check:") ||
+            item.meta.factKey === "discussion"))
+      ) {
         const lines = wrapPrTitle(item.label, maxWidth);
         rows.push({ itemIndex: idx, kind: "detail", prLine: lines[0] ?? "" });
         for (let piece = 1; piece < lines.length; piece++) {

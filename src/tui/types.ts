@@ -96,6 +96,7 @@ export type TreeItem =
       {
         prKey: string;
         factKey: string;
+        tone?: import("./pr-status").PrTone;
         candidate?: import("../services/pr-model").PrFacts;
       }
     >

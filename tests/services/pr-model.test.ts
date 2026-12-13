@@ -45,6 +45,12 @@ describe("PR fact normalization boundaries", () => {
     const cached = prFacts({
       headRepository: "fork/repo",
       headOid: "cached-head",
+      reviews: {
+        requests: [{ login: "reviewer", excerpt: "Needs a guard", url: "" }],
+        approvals: 1,
+        more: false,
+      },
+      threads: { unresolved: 2, more: true },
       updatedAt: "2026-10-15T00:01:00Z",
       fetchedAt: 123,
       isMergeQueueEnabled: true,

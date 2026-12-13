@@ -385,7 +385,7 @@ describe("PR actions", () => {
     expect(options.map((option) => option.id)).toContain("merge");
   });
 
-  test("merging rechecks eligibility, confirms, and reports the outcome", () => {
+  test("merging confirms immediately, verifies and reports the outcome", () => {
     const opened = send(withPr(), key("p"));
     const loaded = send(
       opened.model,
@@ -407,20 +407,8 @@ describe("PR actions", () => {
       loaded,
       AppMessage.ClickedPrMenuOption({ index: mergeIndex }),
     );
-    const check = commandArgs<{ token: number; purpose: string }>(
-      checking,
-      "wct/tui/FetchMergeSnapshot",
-    );
-    expect(check.purpose).toBe("confirm");
-
-    const confirming = send(
-      checking.model,
-      AppMessage.CheckedMergeConfirmation({
-        token: check.token,
-        snapshot: mergeSnapshot(),
-        error: null,
-      }),
-    ).model;
+    expect(commandNames(checking)).toEqual([]);
+    const confirming = checking.model;
     expect(confirming.prMenu?.state.screen).toBe("confirm");
 
     const confirmIndex = confirming.prMenu
@@ -474,21 +462,27 @@ describe("PR actions", () => {
       ready,
       AppMessage.ClickedPrMenuOption({ index: mergeIndex }),
     );
+    const submitting = send(checking.model, key("y"));
     const changed = send(
-      checking.model,
-      AppMessage.CheckedMergeConfirmation({
-        token: commandArgs<{ token: number }>(
-          checking,
-          "wct/tui/FetchMergeSnapshot",
-        ).token,
-        snapshot: { ...mergeSnapshot(), queueRequired: true },
-        error: null,
+      submitting.model,
+      AppMessage.CompletedMerge({
+        token: commandArgs<{ token: number }>(submitting, "wct/tui/SubmitMerge")
+          .token,
+        repoPath: REPO,
+        outcome: null,
+        error: "routing changed",
+        changed: { ...mergeSnapshot(), queueRequired: true, methods: null },
       }),
     );
     expect(changed.model.prMenu?.state).toMatchObject({
       screen: "actions",
-      notice: "PR eligibility or routing changed; choose the action again",
+      notice: expect.stringContaining("Nothing submitted"),
     });
+    expect(
+      prMenuOptions(changed.model.prMenu?.state ?? null).map(
+        (option) => option.id,
+      ),
+    ).toContain("queue");
     expect(commandNames(changed)).toEqual(["wct/tui/RefreshPrs"]);
   });
 });

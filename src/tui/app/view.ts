@@ -23,7 +23,7 @@ import {
 } from "../lifecycle";
 import { prMenuOptions, prMenuTitle } from "../pr-actions";
 import { PR_SUBROW_INDENT } from "../pr-layout";
-import { compactPrSegments, PR_COLORS } from "../pr-status";
+import { compactPrSegments, PR_COLORS, prColumns } from "../pr-status";
 import {
   isInertTreeItem,
   isWorktreeEffectivelyExpanded,
@@ -33,10 +33,12 @@ import {
 import type { TreeItem } from "../types";
 import { displayWidth } from "../utils/display-width";
 import {
+  terminalSingleLine,
   toSingleLine,
   truncateBranch,
   truncateWithPrefix,
 } from "../utils/truncate";
+import { wrapText } from "../utils/wrap-text";
 import { derive, type Derived } from "./derive";
 import { AppMessage } from "./messages";
 import type { AppModel } from "./model";
@@ -45,6 +47,14 @@ type H = OpenTui.H<AppMessage>;
 
 const SELECTED_ROW_BACKGROUND = "cyan";
 const SELECTED_ROW_FOREGROUND = "#f2f2f2";
+// A selected PR still needs independent colors for merge, review and checks.
+const SELECTED_PR_COLORS = {
+  green: "#a6e3a1",
+  red: "#f38ba8",
+  yellow: "#f9e2af",
+  mauve: "#cba6f7",
+  muted: "#bac2de",
+} satisfies Record<keyof typeof PR_COLORS, string>;
 const ACCENT = "cyan";
 const MUTED = "#6c6f85";
 
@@ -79,12 +89,16 @@ const line = (h: H, ...spans: ReturnType<typeof span>[]) =>
     .style({ wrapMode: "none", height: 1, flexShrink: 0 })
     .children(...spans);
 
-const rowBox = (h: H, selected: boolean) =>
+const rowBox = (
+  h: H,
+  selected: boolean,
+  backgroundColor = SELECTED_ROW_BACKGROUND,
+) =>
   h.box.style({
     height: 1,
     flexShrink: 0,
     flexDirection: "row",
-    ...(selected ? { backgroundColor: SELECTED_ROW_BACKGROUND } : {}),
+    ...(selected ? { backgroundColor } : {}),
   });
 
 // --- Header -----------------------------------------------------------------
@@ -271,37 +285,28 @@ function detailLine(
     }
     case "pr": {
       const { presentation, pr, expanded } = item.meta;
+      const colors = isSelected ? SELECTED_PR_COLORS : PR_COLORS;
       const segments = compactPrSegments(
         pr.number,
         presentation,
         maxWidth,
         expanded,
       );
-      const checkTone =
-        presentation.checks === "success"
-          ? PR_COLORS.green
-          : presentation.checks === "failure"
-            ? PR_COLORS.red
-            : presentation.checks === "pending"
-              ? PR_COLORS.yellow
-              : PR_COLORS.muted;
       return line(
         h,
         ...segments.map((segment) =>
           span(h, segment.text, {
             bold:
               segment.kind === "number" ||
-              (segment.kind === "status" && presentation.bold),
-            fg: isSelected
-              ? fg
-              : segment.kind === "status"
-                ? PR_COLORS[presentation.stale ? "muted" : presentation.tone]
-                : segment.kind === "checks"
-                  ? presentation.stale
-                    ? PR_COLORS.muted
-                    : checkTone
-                  : segment.kind === "stale"
-                    ? PR_COLORS.muted
+              segment.kind === "status" ||
+              segment.tone === "red",
+            fg:
+              presentation.stale && segment.kind !== "number"
+                ? colors.muted
+                : segment.tone
+                  ? colors[segment.tone]
+                  : isSelected
+                    ? "#89dceb"
                     : undefined,
           }),
         ),
@@ -316,9 +321,14 @@ function detailLine(
       const indent = " ".repeat(PR_SUBROW_INDENT);
       return line(
         h,
-        span(h, indent + truncateBranch(item.label, maxWidth - indent.length), {
-          fg: isSelected ? fg : PR_COLORS.muted,
-        }),
+        span(
+          h,
+          indent +
+            truncateBranch(prLine ?? item.label, maxWidth - indent.length),
+          {
+            fg: isSelected ? fg : PR_COLORS[item.meta.tone ?? "muted"],
+          },
+        ),
       );
     }
     case "candidate-group":
@@ -445,6 +455,28 @@ function treeRowContent(h: H, row: TreeRow, ctx: RowContext) {
       const refreshSuffix = refreshing ? " ↻" : "";
       const errorSuffix = hasError ? " ⚠" : "";
       const fg = isSelected ? SELECTED_ROW_FOREGROUND : undefined;
+      const columns = prColumns(maxWidth);
+      const nameWidth = displayWidth(
+        " " + repo.project + refreshSuffix + errorSuffix,
+      );
+      const heading =
+        columns &&
+        nameWidth < columns.merge &&
+        repo.worktrees.some(
+          (wt) =>
+            !wt.isDetached &&
+            model.expandedWorkspaceKeys.has(
+              workspaceIdentityKey(repo.repoPath, wt.branch),
+            ) &&
+            model.pr.associations.get(
+              workspaceIdentityKey(repo.repoPath, wt.branch),
+            )?.pr,
+        )
+          ? " ".repeat(columns.merge - nameWidth) +
+            "Merge".padEnd(columns.review - columns.merge) +
+            "Review".padEnd(columns.checks - columns.review) +
+            "Checks"
+          : "";
       return line(
         h,
         span(h, " ", { fg }),
@@ -458,6 +490,7 @@ function treeRowContent(h: H, row: TreeRow, ctx: RowContext) {
         ),
         span(h, refreshSuffix, { fg, dim: !active }),
         span(h, errorSuffix, { fg: isSelected ? fg : "yellow", bold: active }),
+        span(h, heading, { fg, dim: true }),
       );
     }
     case "worktree": {
@@ -558,7 +591,13 @@ function treeView(h: H, model: AppModel, derived: Derived) {
       !isInertTreeItem(derived.treeItems[row.itemIndex]);
     const selected =
       row.itemIndex !== null && row.itemIndex === model.nav.selectedIndex;
-    let box = rowBox(h, selected).key(`row:${rowIndex}`);
+    const item =
+      row.itemIndex !== null ? derived.treeItems[row.itemIndex] : undefined;
+    const background =
+      item?.type === "detail" && item.detailKind === "pr"
+        ? "#26354a"
+        : SELECTED_ROW_BACKGROUND;
+    let box = rowBox(h, selected, background).key(`row:${rowIndex}`);
     if (selectable && row.itemIndex !== null) {
       const itemIndex = row.itemIndex;
       box = box
@@ -781,27 +820,90 @@ function shortcutsModal(h: H, model: AppModel) {
 function prMenuModal(h: H, model: AppModel) {
   const menu = model.prMenu;
   if (!menu) return null;
-  const options = prMenuOptions(menu.state);
-  return modalBox(
-    h,
-    prMenuTitle(menu.state),
-    Math.min(model.width, 70),
-  ).children(
-    ...options.map((option, index) => {
-      const selected = index === menu.selected;
-      return h.text
-        .key(option.id)
-        .style({ wrapMode: "none", height: 1 })
-        .on("mousedown", AppMessage.ClickedPrMenuOption({ index }))
-        .children(
-          span(h, `${selected ? "▸ " : "  "}${option.label}`, {
-            fg: option.disabled ? MUTED : selected ? ACCENT : undefined,
-            bold: selected && !option.disabled,
-          }),
-        );
-    }),
+  const state = menu.state;
+  const options = prMenuOptions(state);
+  const width = Math.min(model.width, 70);
+  const available = Math.max(1, width - 6);
+  const methods = options.filter((o) => o.id.startsWith("method:"));
+  const inline = methods.map((o) => o.label).join("  ");
+  const horizontal = displayWidth(inline) <= available;
+  const button = (index: number, text: string, key: string, style: SpanStyle) =>
+    h.text
+      .key(key)
+      .style({ wrapMode: "none", height: 1, flexShrink: 0 })
+      .on("mousedown", (event) =>
+        event.button === 0
+          ? AppMessage.ClickedPrMenuOption({ index })
+          : undefined,
+      )
+      .children(span(h, text, style));
+
+  const rows = [];
+  for (const [index, option] of options.entries()) {
+    const { id } = option;
+    const selected =
+      state.screen === "confirm"
+        ? state.route === "direct" && id === `method:${state.method}`
+        : index === menu.selected && !option.disabled;
+    if (
+      horizontal &&
+      id.startsWith("method:") &&
+      state.screen === "confirm" &&
+      state.route === "direct"
+    ) {
+      if (option !== methods[0]) continue;
+      rows.push(
+        h.box
+          .key("methods")
+          .style({ flexDirection: "row", paddingLeft: 2, gap: 2, height: 1 })
+          .children(
+            ...methods.map((method) => {
+              const chosen = method.id === `method:${state.method}`;
+              return button(options.indexOf(method), method.label, method.id, {
+                fg: chosen ? ACCENT : undefined,
+                bold: chosen,
+              });
+            }),
+          ),
+      );
+      continue;
+    }
+    const warning =
+      id === "notice" ||
+      id === "blocked" ||
+      id === "requests" ||
+      id === "unavailable";
+    const muted =
+      id === "head" ||
+      id === "description" ||
+      id === "refreshing" ||
+      id === "hint";
+    const active = selected || id === "confirm";
+    const label = terminalSingleLine(option.label);
+    const wrap =
+      warning ||
+      id === "target" ||
+      id === "description" ||
+      id === "submitting" ||
+      id === "confirm";
+    const lines = wrap
+      ? wrapText(label, available)
+      : [truncateBranch(label, available)];
+    const prefix = selected && state.screen !== "confirm" ? "▸ " : "  ";
+    for (const [i, text] of lines.entries())
+      rows.push(
+        button(index, prefix + text, `${id}:${i}`, {
+          fg: active ? ACCENT : warning ? "yellow" : muted ? MUTED : undefined,
+          bold: active || id === "summary",
+        }),
+      );
+  }
+  return modalBox(h, prMenuTitle(state), width).children(
+    ...rows,
     options.length === 0 && line(h, span(h, "No matching PRs", { fg: MUTED })),
-    line(h, span(h, "esc:close", { fg: MUTED })),
+    state.screen !== "submitting" &&
+      state.screen !== "confirm" &&
+      line(h, span(h, "esc:close", { fg: MUTED })),
   );
 }
 

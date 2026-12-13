@@ -27,10 +27,10 @@ resolution completes; failures are not retained. Compatible concurrent lookups
 share one resolution. Removal or replacement of a registration invalidates its
 entry. Resolution failure backoff remains owned by refresh coordination.
 
-Manual refresh bypasses cache freshness and requests complete historical
-discovery and fresh terminal facts. Concurrent manual requests can share a
-complete scan. A changed base repository rebuilds discovery when resolution next
-runs.
+Full manual refresh (`r` in the tree) bypasses cache freshness and requests
+complete historical discovery and fresh terminal facts. Concurrent manual
+requests can share a complete scan. A changed base repository rebuilds
+discovery when resolution next runs.
 
 ## Association facts and details
 
@@ -42,6 +42,12 @@ Historical candidates and merged PRs use cached facts. Check details are fetched
 for live associated PRs and open PR Candidates; terminal associations reuse
 complete checks for the same PR and known head. External facts are retained only
 while a Workspace explicitly references them.
+
+The first detail query for each open PR also reads up to 30 latest reviewer
+opinions and 100 review threads. The cache stores short excerpts for change
+requests, approval counts and unresolved thread counts. Review summaries
+never trigger pagination. Expanding a PR reads those facts locally. Discussion
+field errors do not invalidate otherwise complete check data.
 
 Complete checks require every page to identify the same PR and known head.
 If discovery lacks a node ID, the first detail response establishes it for later
@@ -76,6 +82,19 @@ summary lookup preserves the saved facts. Without a matching cached PR, the
 Workspace shows candidates and the timeout error. Explicit choices still take
 precedence. A completed lookup with an unknown destination leaves the automatic
 choice unresolved.
+
+## PR actions
+
+**Refresh** in the PR menu requests an incremental repository update. Opening
+the menu uses the displayed PR facts and skips settings reads for known
+blockers. A positive queue signal skips further routing reads. Successful
+settings lookups are shared for one minute within the TUI for the same local
+repository, base repository, target branch and queue signal.
+
+Choosing a method uses the menu snapshot. After confirmation, submission
+bypasses the settings cache and verifies current PR facts and routing, including
+the head commit and enabled methods. Verification reads the aggregate review
+decision and omits reviewer bodies and discussion threads.
 
 ## Refresh coordination and failures
 

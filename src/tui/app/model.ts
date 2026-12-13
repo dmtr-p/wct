@@ -4,7 +4,7 @@ import type { WorkspaceIdentityKey } from "../../services/identities";
 import type { TmuxClient, TmuxPaneInfo } from "../../services/tmux";
 import type { MouseClickHistory } from "../input/mouse";
 import type { LifecycleState } from "../lifecycle";
-import type { MergeChoice, PrMenuState } from "../pr-actions";
+import type { PrMenuState } from "../pr-actions";
 import {
   initialTreeNavigationState,
   type TreeNavigationState,
@@ -48,8 +48,6 @@ interface ReturnModes {
 export interface PrMenuModel {
   readonly state: PrMenuState;
   readonly selected: number;
-  /** The merge route awaiting a fresh eligibility check. */
-  readonly pendingChoice: MergeChoice | null;
   /** Results for an older request are dropped. */
   readonly token: number;
 }

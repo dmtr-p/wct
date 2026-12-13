@@ -23,7 +23,7 @@ vi.mock("../../src/services/process", async () => ({
 }));
 const { liveGitHubService } = await import("../../src/services/github-service");
 const { fetchPrDetails } = await import("../../src/services/pr-details");
-const { fetchMergeSnapshot, submitPrMerge } =
+const { fetchMergeSnapshot, submitPrMerge, makeMergeMenuLookup } =
   await import("../../src/services/pr-merge-service");
 
 function page(nodes: unknown[], hasNextPage = false, endCursor?: string) {
@@ -607,6 +607,87 @@ function respond(repository: Record<string, unknown>) {
   });
 }
 
+describe("review details", () => {
+  beforeEach(() => exec.mockReset());
+  test("one batch carries opinions and thread counts without paging reviews", async () => {
+    const url = "https://github.com/owner/repo/pull/42#pullrequestreview-5";
+    exec.mockReturnValueOnce(
+      respond({
+        p0: detail(undefined, {
+          reviewDecision: "CHANGES_REQUESTED",
+          latestOpinionatedReviews: {
+            nodes: [
+              {
+                author: { login: "alice" },
+                state: "CHANGES_REQUESTED",
+                bodyText: " Fix the fallback ",
+                url,
+              },
+              { state: "APPROVED" },
+              { state: "DISMISSED" },
+              { state: "COMMENTED" },
+            ],
+            pageInfo: { hasNextPage: true },
+          },
+          reviewThreads: {
+            nodes: [{ isResolved: false }, { isResolved: true }],
+            pageInfo: { hasNextPage: true },
+          },
+        }),
+        p1: detail(undefined, { number: 43, id: "PR_43" }),
+      }),
+    );
+    const [first] = await runBunPromise(
+      fetchPrDetails("/repo", "owner/repo", [
+        prFacts(),
+        prFacts({ number: 43 }),
+      ]),
+    );
+    expect(exec).toHaveBeenCalledTimes(1);
+    const query = exec.mock.calls[0]?.[1]?.join(" ");
+    expect(query).toContain("latestOpinionatedReviews(first: 30)");
+    expect(query).toContain("reviewThreads(first: 100)");
+    expect(first).toMatchObject({
+      reviews: {
+        more: true,
+        approvals: 1,
+        requests: [{ login: "alice", excerpt: "Fix the fallback", url }],
+      },
+      threads: { more: true, unresolved: 1 },
+      checksComplete: true,
+    });
+  });
+
+  test("an optional discussion error leaves merge and check facts intact", async () => {
+    exec.mockReturnValueOnce(
+      ok(
+        JSON.stringify({
+          data: {
+            repository: {
+              p0: detail(undefined, { reviewDecision: "CHANGES_REQUESTED" }),
+            },
+          },
+          errors: [
+            {
+              path: ["repository", "p0", "reviewThreads"],
+              message: "not available",
+            },
+          ],
+        }),
+      ),
+    );
+    const [pr] = await runBunPromise(
+      fetchPrDetails("/repo", "owner/repo", [prFacts()]),
+    );
+    expect(pr).toMatchObject({
+      reviewDecision: "CHANGES_REQUESTED",
+      checksComplete: true,
+      lastError: null,
+    });
+    expect(pr?.threads).toBeUndefined();
+  });
+});
+
 describe("verified PR check pages", () => {
   beforeEach(() => exec.mockReset());
 
@@ -998,6 +1079,38 @@ const QUEUED = {
   data: { enqueuePullRequest: { mergeQueueEntry: { id: "entry" } } },
 };
 
+describe("merge menu settings", () => {
+  beforeEach(() => exec.mockReset());
+
+  it.effect(
+    "reuses only branch configuration and expires after one minute",
+    () =>
+      Effect.gen(function* () {
+        mergeGitHub({ headOid: "abc123", queue: false, mutation: MERGED });
+        const lookup = yield* provideBunServices(makeMergeMenuLookup);
+        const first = yield* lookup("/repo", prFacts());
+        const second = yield* lookup("/repo", prFacts({ number: 99 }));
+        expect(first.methods).toEqual(["SQUASH", "REBASE"]);
+        expect(second.pr.number).toBe(99);
+        expect(exec).toHaveBeenCalledTimes(2);
+        yield* lookup("/repo", prFacts({ baseRefName: "other" }));
+        expect(exec).toHaveBeenCalledTimes(4);
+        yield* TestClock.adjust("61 seconds");
+        yield* lookup("/repo", prFacts());
+        expect(exec).toHaveBeenCalledTimes(6);
+      }),
+  );
+
+  test("known queue routing requires no settings calls", async () => {
+    const lookup = await runBunPromise(makeMergeMenuLookup);
+    const result = await runBunPromise(
+      lookup("/repo", prFacts({ isMergeQueueEnabled: true })),
+    );
+    expect(result.queueRequired).toBe(true);
+    expect(exec).not.toHaveBeenCalled();
+  });
+});
+
 describe("PR merge submission", () => {
   beforeEach(() => exec.mockReset());
 
@@ -1036,12 +1149,19 @@ describe("PR merge submission", () => {
     const world = { headOid: "abc123", queue: false, mutation: MERGED };
     const snapshot = await confirmed(world);
     const mutations = mergeGitHub({ ...world, headOid: "def456" });
+    const report = vi.fn();
     await expect(
-      runBunPromise(submitPrMerge("/repo", snapshot, "SQUASH")),
+      runBunPromise(submitPrMerge("/repo", snapshot, "SQUASH", report)),
     ).rejects.toMatchObject({
       code: "pr_error",
       message: expect.stringContaining("changed"),
     });
+    expect(report).toHaveBeenCalledExactlyOnceWith(
+      "changed",
+      expect.objectContaining({
+        pr: expect.objectContaining({ headOid: "def456" }),
+      }),
+    );
     expect(mutations).toEqual([]);
   });
 

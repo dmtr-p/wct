@@ -98,6 +98,29 @@ describe("PR status derivation", () => {
     },
   );
 
+  test("non-blocking requests are yellow and cached reviews are identified", () => {
+    const status = derivePrPresentation(
+      facts({
+        reviewDetailsUnavailable: true,
+        reviews: {
+          requests: [{ login: "amy", excerpt: "Check the fallback", url: "" }],
+          approvals: 1,
+          more: false,
+        },
+      }),
+    );
+    expect(status.primary).toBe("ready");
+    expect(status.review?.tone).toBe("yellow");
+    expect(status.details).toContainEqual({
+      key: "review-status",
+      text: "Review details may be outdated",
+      tone: "yellow",
+    });
+    expect(status.details.find((d) => d.key.startsWith("request:"))?.tone).toBe(
+      "yellow",
+    );
+  });
+
   test("changes requested and mixed results are visible alongside conflicts", () => {
     const pr = facts({
       mergeable: "CONFLICTING",

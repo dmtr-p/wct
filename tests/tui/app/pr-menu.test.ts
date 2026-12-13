@@ -159,6 +159,7 @@ describe("PR merge", () => {
     expect(prMenuOptions(review.model.prMenu?.state ?? null)).toContainEqual({
       id: "confirm",
       label: "y: Squash and merge",
+      compactLabel: "y: Squash",
     });
     const submitted = send(
       review.model,
@@ -190,9 +191,15 @@ describe("PR merge", () => {
     ({ action, current }) => {
       const review = choose(readyMenu(current), action, 1000).model;
       for (const id of ["confirm", "cancel"]) {
-        const second = choose(review, id, 1100);
+        const second = choose(review, id, 1300);
         expect(second.model.prMenu?.state.screen).toBe("confirm");
         expect(commandNames(second)).toEqual([]);
+        const third = choose(second.model, id, 1600);
+        expect(third.model.prMenu?.state.screen).toBe("confirm");
+        expect(commandNames(third)).toEqual([]);
+        expect(commandNames(choose(third.model, "confirm", 2100))).toEqual([
+          SUBMIT,
+        ]);
       }
       expect(commandNames(choose(review, "confirm", 1500))).toEqual([SUBMIT]);
       expect(commandNames(send(review, key("y")))).toEqual([SUBMIT]);

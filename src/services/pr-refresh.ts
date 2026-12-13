@@ -298,7 +298,9 @@ export function refreshWorkspacePrs(
         entries.set(workspace.branch, entry);
       }
       const detailTargets = new Map<PrIdentity, PrFacts>();
+      const associated = new Set<PrIdentity>();
       for (const [branch, entry] of entries) {
+        if (entry.pr) associated.add(prIdentity(entry.pr));
         // A cached candidate list alone cannot establish new detail targets.
         const targets = retained.has(branch)
           ? [entry.pr]
@@ -324,7 +326,11 @@ export function refreshWorkspacePrs(
         (yield* Effect.forEach(
           [...byBase],
           ([repository, prs]) =>
-            githubReads.withPermit(fetchPrDetails(cwd, repository, prs)),
+            githubReads.withPermit(
+              fetchPrDetails(cwd, repository, prs, (pr) =>
+                associated.has(prIdentity(pr)),
+              ),
+            ),
           { concurrency: 4 },
         ))
           .flat()
@@ -346,14 +352,14 @@ export function refreshWorkspacePrs(
         let lastError = entry.lastError;
         if (entry.pr) {
           const fresh = details.get(prIdentity(entry.pr)) ?? entry.pr;
+          const cachedPr = workspace.cached?.pr;
+          pr = cachedPr ? retainReviewDetails(fresh, cachedPr) : fresh;
           if (fresh.lastError || failed.has(prIdentity(fresh))) {
             lastError ??=
               fresh.lastError ?? failed.get(prIdentity(fresh)) ?? null;
-            const cachedPr = workspace.cached?.pr;
-            pr = cachedPr ? retainReviewDetails(fresh, cachedPr) : fresh;
             if (cachedPr?.checksComplete && samePrRevision(fresh, cachedPr))
               pr = { ...pr, checks: cachedPr.checks, checksComplete: true };
-          } else pr = fresh;
+          }
         }
         const candidates = entry.candidates.map(
           (candidate) => details.get(prIdentity(candidate)) ?? candidate,

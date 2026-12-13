@@ -43,8 +43,9 @@ for live associated PRs and open PR Candidates; terminal associations reuse
 complete checks for the same PR and known head. External facts are retained only
 while a Workspace explicitly references them.
 
-The first detail query for each open PR also reads up to 30 latest reviewer
-opinions and 100 review threads. The cache stores short excerpts for change
+The first detail query for each associated open PR also reads up to 30 latest
+reviewer opinions and 100 review threads. Candidate-only PRs skip those fields
+in the same batch. The cache stores short excerpts for change
 requests, approval counts and unresolved thread counts. Review summaries
 never trigger pagination. Expanding a PR reads those facts locally. A separate
 alias in the same GraphQL request isolates discussion errors from check data.
@@ -57,7 +58,9 @@ checks incomplete. An explicitly null check rollup represents no checks.
 
 Failed detail reads retain the latest discovered lifecycle and head facts.
 Cached checks are reused only for the same PR, lifecycle state, and known head.
-Cached review details also require an unchanged review decision.
+Cached review details also require an unchanged review decision. If only the
+discussion lookup fails, the TUI flags the review details as unavailable or
+potentially outdated while keeping the new checks.
 A failed associated PR retains stale data or an unresolved association without
 discarding discovery or blocking healthy Workspaces. Sibling candidate errors
 do not mark a healthy associated PR as stale.
@@ -99,6 +102,12 @@ the head commit and enabled methods. Verification reads the aggregate review
 decision and omits reviewer bodies and discussion threads. When verification
 requires another confirmation, the menu keeps the previous review details
 under the same conditions as a failed detail read.
+
+Moving between eligible merge states or between pending and passed on an
+explicitly optional check does not require another confirmation. Changes to
+check requirements, failures, the review decision, head, target, route or
+enabled methods still stop submission. An incomplete PR read stops verification
+before the settings lookup.
 
 ## Refresh coordination and failures
 

@@ -411,14 +411,14 @@ export const prMenuHandlers = {
     const menu = model.prMenu;
     const option = menu ? prMenuOptions(menu.state)[index] : undefined;
     if (!menu || !option || option.disabled) return model;
-    // In narrow panes the wrapped confirm button can land under the opening click.
+    // Keep a burst of clicks from activating a control on the new screen.
     const targetId = `pr-review:${menu.token}`;
     if (
       menu.state.screen === "confirm" &&
       (option.id === "confirm" || option.id === "cancel") &&
       detectDoubleClick(model.lastClick, targetId, at).isDoubleClick
     )
-      return model;
+      return { ...model, lastClick: { targetId, timestamp: at } };
     const lastClick =
       option.id === "merge" || option.id === "queue"
         ? { targetId, timestamp: at }

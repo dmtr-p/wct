@@ -456,12 +456,8 @@ function treeRowContent(h: H, row: TreeRow, ctx: RowContext) {
       const errorSuffix = hasError ? " ⚠" : "";
       const fg = isSelected ? SELECTED_ROW_FOREGROUND : undefined;
       const columns = prColumns(maxWidth);
-      const nameWidth = displayWidth(
-        " " + repo.project + refreshSuffix + errorSuffix,
-      );
-      const heading =
+      const showHeading =
         columns &&
-        nameWidth < columns.merge &&
         repo.worktrees.some(
           (wt) =>
             !wt.isDetached &&
@@ -471,23 +467,23 @@ function treeRowContent(h: H, row: TreeRow, ctx: RowContext) {
             model.pr.associations.get(
               workspaceIdentityKey(repo.repoPath, wt.branch),
             )?.pr,
-        )
-          ? " ".repeat(columns.merge - nameWidth) +
-            "Merge".padEnd(columns.review - columns.merge) +
-            "Review".padEnd(columns.checks - columns.review) +
-            "Checks"
-          : "";
+        );
+      const suffixWidth = displayWidth(refreshSuffix + errorSuffix);
+      const project = truncateBranch(
+        repo.project,
+        (showHeading ? columns.merge - 1 : maxWidth) - 1 - suffixWidth,
+      );
+      const nameWidth = 1 + displayWidth(project) + suffixWidth;
+      const heading = showHeading
+        ? " ".repeat(columns.merge - nameWidth) +
+          "Merge".padEnd(columns.review - columns.merge) +
+          "Review".padEnd(columns.checks - columns.review) +
+          "Checks"
+        : "";
       return line(
         h,
         span(h, " ", { fg }),
-        span(
-          h,
-          truncateBranch(
-            repo.project,
-            maxWidth - 1 - refreshSuffix.length - errorSuffix.length,
-          ),
-          { fg: isSelected ? fg : "yellow", bold: active },
-        ),
+        span(h, project, { fg: isSelected ? fg : "yellow", bold: active }),
         span(h, refreshSuffix, { fg, dim: !active }),
         span(h, errorSuffix, { fg: isSelected ? fg : "yellow", bold: active }),
         span(h, heading, { fg, dim: true }),
@@ -879,13 +875,14 @@ function prMenuModal(h: H, model: AppModel) {
       id === "refreshing" ||
       id === "hint";
     const active = selected || id === "confirm";
-    const label = terminalSingleLine(option.label);
+    // Keep confirmation on the last row, below the opening action at every width.
+    const label = terminalSingleLine(
+      option.compactLabel && displayWidth(option.label) > available
+        ? option.compactLabel
+        : option.label,
+    );
     const wrap =
-      warning ||
-      id === "target" ||
-      id === "description" ||
-      id === "submitting" ||
-      id === "confirm";
+      warning || id === "target" || id === "description" || id === "submitting";
     const lines = wrap
       ? wrapText(label, available)
       : [truncateBranch(label, available)];

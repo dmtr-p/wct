@@ -49,12 +49,15 @@ remain on one terminal line.
 A PR row shows merge status, review and check counts independently. `✓` means
 passed, `✗` failed, `◌` pending, `⊘` cancelled and `?` unknown. `opt` (or `*`
 in a narrow sidebar) marks failures known to be optional. A dash in the review
-column means GitHub reported no review decision. Stale PRs never show as ready.
+column means GitHub reported no review decision. Red change requests block
+merging. Yellow requests reflect reviewer feedback without a blocking change
+request in GitHub's overall decision. Stale PRs never show as ready.
 
 Press Right on the PR to see change requests, unresolved thread counts and
 individual checks that did not pass. A `+` after a count indicates a partial
-list. Enter on a change request opens that review when a system browser opener
-is available, with the PR as a fallback. Left collapses the details.
+list. Enter on a change request opens the review using an executable named by
+`GH_BROWSER` or `BROWSER`, or the system browser opener. If the opener fails,
+the TUI opens the PR through `gh`. Left collapses the details.
 
 Press `p` to see PR actions. **Ready** describes the available PR facts.
 The menu checks branch rules before offering **Review merge…** or **Review
@@ -65,9 +68,10 @@ The review screen shows the source, destination and commit. Use the arrow
 keys to change methods when several are available. Press `y` or click the
 named action to confirm, or Escape to go back. Neither Enter nor a double-click
 on the action that opens the review can submit a merge.
-The TUI verifies the PR and branch rules before submitting. If they changed,
-review the updated action and confirm again. Queue submission reports a queued
-result until GitHub reports the merge.
+The TUI verifies the PR and branch rules before submitting. A changed commit,
+new failure or different merge options require another review. An optional
+check finishing successfully can proceed without a second confirmation.
+Queue submission reports a queued result until GitHub reports the merge.
 
 ## Agents view
 

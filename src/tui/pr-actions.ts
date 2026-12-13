@@ -32,6 +32,7 @@ type MergeCheck =
 interface PrMenuOption {
   id: string;
   label: string;
+  compactLabel?: string;
   disabled?: boolean;
 }
 
@@ -112,7 +113,9 @@ export function prMenuOptions(menu: PrMenuState | null): PrMenuOption[] {
           ? [
               {
                 id: "requests",
-                label: "Reviewers requested changes",
+                label: pr.reviewDetailsUnavailable
+                  ? "Reviewers requested changes (cached)"
+                  : "Reviewers requested changes",
                 disabled: true,
               },
             ]
@@ -137,6 +140,7 @@ export function prMenuOptions(menu: PrMenuState | null): PrMenuOption[] {
         {
           id: "confirm",
           label: `y: ${queue ? "Add to merge queue" : MERGE_METHODS[menu.method].label}`,
+          compactLabel: `y: ${queue ? "Queue" : MERGE_METHODS[menu.method].short}`,
         },
       ];
     }

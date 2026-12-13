@@ -60,9 +60,19 @@ vi.mock("../../../src/services/pr-discovery", async () => ({
     ),
 }));
 vi.mock("../../../src/services/pr-details", () => ({
-  fetchPrDetails: (_cwd: string, _base: string, prs: PrFacts[]) =>
+  fetchPrDetails: (
+    _cwd: string,
+    _base: string,
+    prs: PrFacts[],
+    includeReviews: (pr: PrFacts) => boolean,
+  ) =>
     Effect.sync(() => {
       detailCalls.push(prs.map((pr) => pr.number));
+      reviewCalls.push(
+        ...prs
+          .filter((pr) => pr.state === "OPEN" && includeReviews(pr))
+          .map((pr) => pr.number),
+      );
       return prs.map((pr) => ({
         ...pr,
         checks: [],
@@ -107,6 +117,7 @@ let activeDestinations: number;
 let peakDestinations: number;
 const detailErrors = new Map<number, string>();
 const detailCalls: number[][] = [];
+const reviewCalls: number[] = [];
 const discoveryCache = new Map<string, PrDiscoverySnapshot>();
 const openCache = new Map<string, OpenPrChoice[]>();
 const workspaceCache = new Map<WorkspaceIdentityKey, WorkspacePrEntry>();
@@ -398,6 +409,7 @@ beforeEach(() => {
   discoveryWrites = 0;
   detailErrors.clear();
   detailCalls.length = 0;
+  reviewCalls.length = 0;
   discoveryCache.clear();
   openCache.clear();
   workspaceCache.clear();
@@ -850,32 +862,44 @@ describe("PrHub discovery", () => {
     expect(peakDestinations).toBe(4);
   });
 
-  test("failed details keep cached review context and checks on the same head", async () => {
-    const path = "/tmp/repo";
-    const workspace = key(path, "feature");
-    history = [rawPr(1)];
-    const cached = normalizeGhPr(history[0], base, 1);
-    if (!cached) throw new Error("Missing fixture PR");
-    const reviews = {
-      requests: [{ login: "alice", excerpt: "Fix the fallback", url: "" }],
-      approvals: 0,
-      more: false,
-    };
-    const threads = { unresolved: 1, more: false };
-    workspaceCache.set(workspace, {
-      ...cachedWorkspace(1),
-      pr: { ...cached, checks: [], checksComplete: true, reviews, threads },
-    });
-    detailError = "details unavailable";
-    const hub = mount([repo(path, ["feature"])]);
+  test("only associated PRs request review details in a mixed check batch", async () => {
+    history = [rawPr(1), rawPr(2), rawPr(3, "OPEN", "second")];
+    const hub = mount([repo("/tmp/repo", ["feature", "second"])]);
     await hub.waitForIdle();
-    expect((await hub.prData()).get(workspace)).toMatchObject({
-      reviews,
-      threads,
-      checksComplete: true,
-      lastError: detailError,
-    });
+    expect(detailCalls).toHaveLength(1);
+    expect(detailCalls.flat().toSorted()).toEqual([1, 2, 3]);
+    expect(reviewCalls).toEqual([3]);
   });
+
+  test.each(["details unavailable", null])(
+    "missing reviews keep cached review context when the check error is %s",
+    async (error) => {
+      const path = "/tmp/repo";
+      const workspace = key(path, "feature");
+      history = [rawPr(1)];
+      const cached = normalizeGhPr(history[0], base, 1);
+      if (!cached) throw new Error("Missing fixture PR");
+      const reviews = {
+        requests: [{ login: "alice", excerpt: "Fix the fallback", url: "" }],
+        approvals: 0,
+        more: false,
+      };
+      const threads = { unresolved: 1, more: false };
+      workspaceCache.set(workspace, {
+        ...cachedWorkspace(1),
+        pr: { ...cached, checks: [], checksComplete: true, reviews, threads },
+      });
+      detailError = error;
+      const hub = mount([repo(path, ["feature"])]);
+      await hub.waitForIdle();
+      expect((await hub.prData()).get(workspace)).toMatchObject({
+        reviews,
+        threads,
+        checksComplete: true,
+        lastError: detailError,
+      });
+    },
+  );
 
   test.each(["MERGED", "CLOSED"])(
     "failed details cannot replace newly discovered %s facts with cached OPEN facts",

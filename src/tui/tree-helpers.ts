@@ -623,6 +623,7 @@ export function buildTreeRows({
         (item.detailKind === "pr-fact" &&
           (item.meta.factKey.startsWith("request:") ||
             item.meta.factKey.startsWith("check:") ||
+            item.meta.factKey === "review-status" ||
             item.meta.factKey === "discussion"))
       ) {
         const lines = wrapPrTitle(item.label, maxWidth);

@@ -200,7 +200,7 @@ export function fetchPrDetails(
   cwd: string,
   baseRepository: string,
   prs: readonly PrFacts[],
-  includeReviews = true,
+  includeReviews: (pr: PrFacts) => boolean = () => true,
 ) {
   return Effect.gen(function* () {
     const [owner, repo] = baseRepository.split("/");
@@ -225,12 +225,15 @@ export function fetchPrDetails(
     let followUps = 0;
     for (let start = 0; start < prs.length; start += INITIAL_BATCH) {
       const batch = prs.slice(start, start + INITIAL_BATCH);
+      const requestedReviews = batch.map(
+        (pr) => pr.state === "OPEN" && includeReviews(pr),
+      );
       const aliases = batch
         .map((pr, index) => {
           const field = `pullRequest(number: ${pr.number})`;
           const facts = `p${index}: ${field} { ${prFragment(pr.number)} }`;
           // A non-null reviewThreads error can null its entire pullRequest alias.
-          return includeReviews && pr.state === "OPEN"
+          return requestedReviews[index]
             ? `${facts} r${index}: ${field} { id headRefOid ${REVIEW_FIELDS} }`
             : facts;
         })
@@ -320,13 +323,22 @@ export function fetchPrDetails(
           hasNext = page.pageInfo.hasNextPage === true;
           cursor = page.pageInfo.endCursor;
         }
+        const discussion = reviewDetails(
+          initial.repository[`r${index}`],
+          first,
+        );
         result.push({
           ...pr,
           id: first.id,
           mergeable: first.mergeable,
           mergeStateStatus: first.mergeStateStatus,
           reviewDecision: first.reviewDecision,
-          ...reviewDetails(initial.repository[`r${index}`], first),
+          ...discussion,
+          reviewDetailsUnavailable:
+            requestedReviews[index] &&
+            (!discussion.reviews || !discussion.threads)
+              ? true
+              : undefined,
           isMergeQueueEnabled: first.queueEnabled,
           isQueued: first.queued,
           checks: error ? null : checks,

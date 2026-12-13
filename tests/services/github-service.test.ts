@@ -83,6 +83,7 @@ describe("GitHub raw PR fetching", () => {
           ...expected,
           id: "detail-id",
           mergeStateStatus: "BLOCKED",
+          reviewDetailsUnavailable: true,
           isMergeQueueEnabled: true,
           isQueued: true,
           checks: [],
@@ -695,6 +696,7 @@ describe("review details", () => {
     expect(exec).toHaveBeenCalledTimes(1);
     expect(pr).toMatchObject({
       reviewDecision: "CHANGES_REQUESTED",
+      reviewDetailsUnavailable: true,
       checks: [{ name: "build", outcome: "passed", required: true }],
       checksComplete: true,
       lastError: null,
@@ -1103,6 +1105,9 @@ function mergeGitHub(world: {
     return respond({
       p0: detail(undefined, {
         headRefOid: world.headOid,
+        commits: {
+          nodes: [{ commit: { oid: world.headOid, statusCheckRollup: null } }],
+        },
         mergeStateStatus: "CLEAN",
       }),
     });
@@ -1181,6 +1186,24 @@ describe("PR merge submission", () => {
     );
     expect(mutations[0]).toContain("enqueuePullRequest");
     expect(mutations[0]).not.toContain("mergeMethod");
+  });
+
+  test("an incomplete verification stops before settings or mutation without reporting a change", async () => {
+    const world = { headOid: "abc123", queue: false, mutation: MERGED };
+    const snapshot = await confirmed(world);
+    exec.mockClear();
+    exec.mockReturnValueOnce(
+      ok(JSON.stringify({ ...snapshot.pr, headRefOid: world.headOid })),
+    );
+    exec.mockReturnValueOnce(respond({ p0: detail(null) }));
+    const report = vi.fn();
+    await expect(
+      runBunPromise(submitPrMerge("/repo", snapshot, "SQUASH", report)),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Couldn't verify PR #42"),
+    });
+    expect(report).not.toHaveBeenCalled();
+    expect(exec).toHaveBeenCalledTimes(2);
   });
 
   test("a head pushed after confirmation refuses before any mutation", async () => {
@@ -1302,6 +1325,48 @@ describe("PR checkout support", () => {
       { cwd: "/repo" },
     ]);
   });
+
+  test.each([true, false])(
+    "review links use the configured browser and fall back to gh on failure (success %s)",
+    async (success) => {
+      const pr = "https://github.com/base/repo/pull/150";
+      const url = pr + "#pullrequestreview-123";
+      vi.stubEnv("GH_BROWSER", process.execPath);
+      try {
+        exec.mockReturnValueOnce(
+          success
+            ? ok("")
+            : Effect.fail(
+                new ProcessExitError({
+                  command: process.execPath,
+                  args: [url],
+                  stdout: "",
+                  stderr: "No display",
+                  exitCode: 1,
+                }),
+              ),
+        );
+        exec.mockReturnValueOnce(ok(""));
+        await runBunPromise(
+          liveGitHubService.openPrInBrowser("/repo", 150, url),
+        );
+        expect(exec.mock.calls[0]).toEqual([
+          process.execPath,
+          [url],
+          { cwd: "/repo" },
+        ]);
+        expect(exec).toHaveBeenCalledTimes(success ? 1 : 2);
+        if (!success)
+          expect(exec.mock.calls[1]).toEqual([
+            "gh",
+            ["pr", "view", "--web", pr],
+            { cwd: "/repo" },
+          ]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 
   test("openPrInBrowser reports a gh failure", async () => {
     exec.mockReturnValueOnce(

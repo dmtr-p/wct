@@ -89,7 +89,7 @@ function reviewSignal(pr: PrFacts): PrPresentation["review"] {
       text: "changes requested" + suffix,
       short: "changes req." + suffix,
       mini: "changes!",
-      tone: "red",
+      tone: pr.reviewDecision === "CHANGES_REQUESTED" ? "red" : "yellow",
     };
   }
   if (pr.reviewDecision === "REVIEW_REQUIRED")
@@ -148,6 +148,15 @@ export function derivePrPresentation(pr: PrFacts): PrPresentation {
   }
   if (pr.state === "OPEN") {
     const { reviews, threads } = pr;
+    if (pr.reviewDetailsUnavailable)
+      details.push({
+        key: "review-status",
+        text:
+          reviews || threads
+            ? "Review details may be outdated"
+            : "Review details unavailable",
+        tone: "yellow",
+      });
     for (const [i, { login, excerpt, url }] of (
       reviews?.requests ?? []
     ).entries()) {
@@ -159,7 +168,7 @@ export function derivePrPresentation(pr: PrFacts): PrPresentation {
         text: terminalSingleLine(
           `@${login} · ${excerpt || "View review on GitHub"}`,
         ),
-        tone: "red",
+        tone: pr.reviewDecision === "CHANGES_REQUESTED" ? "red" : "yellow",
         url: link,
       });
     }

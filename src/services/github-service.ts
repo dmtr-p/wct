@@ -350,24 +350,26 @@ export const liveGitHubService: GitHubServiceImplementation = {
       /^https:\/\/[\w.-]+(?::\d+)?\/[\w.-]+\/[\w.-]+\/pull\/\d+#pullrequestreview-\d+$/.test(
         url,
       );
-    const opener = process.platform === "darwin" ? "open" : "xdg-open";
+    const target = review ? url.split("#")[0] : url;
+    const openPr = execProcess(
+      "gh",
+      ["pr", "view", "--web", target || String(number)],
+      { cwd: repoPath },
+    );
+    // Leave browser commands with flags or placeholders to gh. Never invoke a shell.
+    const configured = process.env.GH_BROWSER || process.env.BROWSER;
+    const opener = configured
+      ? Bun.which(configured)
+      : process.platform === "darwin"
+        ? "open"
+        : "xdg-open";
     const command =
-      review && Bun.which(opener)
-        ? execProcess(opener, [url], { cwd: repoPath })
-        : execProcess(
-            "gh",
-            [
-              "pr",
-              "view",
-              "--web",
-              review
-                ? (url.split("#")[0] ?? String(number))
-                : url || String(number),
-            ],
-            {
-              cwd: repoPath,
-            },
-          );
+      review && opener
+        ? execProcess(opener, [url], { cwd: repoPath }).pipe(
+            Effect.timeout("10 seconds"),
+            Effect.catch(() => openPr),
+          )
+        : openPr;
     return command.pipe(
       Effect.timeout("30 seconds"),
       Effect.asVoid,

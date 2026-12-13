@@ -99,21 +99,23 @@ export function fetchMergeSnapshot(
       cwd,
       baseRepository,
       [normalized],
-      false,
+      () => false,
     );
-    if (!detailed)
+    if (!detailed?.checksComplete || !detailed.checks || detailed.lastError)
       return yield* commandError(
         "pr_error",
-        `Unable to fetch PR #${number} details`,
+        detailed?.lastError ?? "Incomplete check data",
       );
     const settings = yield* readMergeConfiguration(mergeTarget(cwd, detailed));
+    if (settings.configurationError)
+      return yield* commandError("pr_error", settings.configurationError);
     return { pr: detailed, ...settings };
   }).pipe(
     Effect.timeout("10 minutes"),
     Effect.mapError((error) =>
       commandError(
         "pr_error",
-        `Unable to read merge preflight for PR #${number}: ${error.message}`,
+        `Couldn't verify PR #${number} or branch rules. Nothing submitted. ${error.message}`,
         error,
       ),
     ),
@@ -331,11 +333,24 @@ export function mergeSnapshotFingerprint(snapshot: MergeSnapshot): string {
     baseRefName: p.baseRefName,
     reviewDecision: p.reviewDecision,
     mergeable: p.mergeable,
-    mergeStateStatus: p.mergeStateStatus,
+    mergeStateStatus:
+      mergeBlocker(p) === null ? "eligible" : p.mergeStateStatus,
     queued: p.isQueued,
     checksComplete: p.checksComplete,
     checks: p.checks
-      ?.map((check) => [check.name, check.required, check.outcome] as const)
+      // Optional jobs can finish while the menu is open. Keep failures and
+      // unknown requirements visible to the confirmation comparison.
+      ?.map(
+        (check) =>
+          [
+            check.name,
+            check.required,
+            check.required === false &&
+            (check.outcome === "pending" || check.outcome === "passed")
+              ? "optional"
+              : check.outcome,
+          ] as const,
+      )
       .sort(checkOrder),
     queueRequired: snapshot.queueRequired,
     methods: snapshot.methods?.slice().sort(),

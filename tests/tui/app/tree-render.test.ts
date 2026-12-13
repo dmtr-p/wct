@@ -300,7 +300,8 @@ describe("tree rows on screen", () => {
   });
 
   test("requested changes, failing jobs and review context appear together", async () => {
-    const frame = await run({ repos: [repo()], width: 80, height: 24 }, (app) =>
+    const long = { ...repo(), project: "a-very-long-project-name" };
+    const frame = await run({ repos: [long], width: 80, height: 24 }, (app) =>
       Effect.gen(function* () {
         yield* send(
           app,
@@ -328,6 +329,7 @@ describe("tree rows on screen", () => {
         return app.captureFrame();
       }),
     );
+    expect(frame).toMatch(/a-very-long-… +Merge +Review +Checks/);
     expect(frame).toMatch(/#42 +blocked +changes requested \(1\) +✗1 ◌1/);
     expect(frame.match(/changes requested/g)).toHaveLength(1);
     expect(frame).toContain("@amy · Handle empty branches");
@@ -538,6 +540,33 @@ describe("inline confirmations on screen", () => {
 });
 
 describe("PR menu on screen", () => {
+  test("a narrow queue confirmation stays below the opening click", async () => {
+    const result = await run(
+      { repos: [repo()], width: 24, height: 24 },
+      (app) =>
+        Effect.gen(function* () {
+          yield* send(
+            app,
+            AppMessage.ChangedPrState({
+              state: prState("feature", prFacts({ isMergeQueueEnabled: true })),
+            }),
+          );
+          yield* presses(app, "down", "down", "right", "down", "p");
+          yield* app.settle;
+          const opening = lines(app).findIndex((line) =>
+            line.includes("Review queue"),
+          );
+          if (opening < 0) throw new Error("Missing queue action");
+          yield* app.click(6, opening);
+          const confirm = lines(app).findIndex((line) =>
+            line.includes("y: Queue"),
+          );
+          return { opening, confirm };
+        }),
+    );
+    expect(result.confirm).toBeGreaterThan(result.opening);
+  });
+
   test("p on a PR row opens the menu and clicking an option runs it", async () => {
     const refreshes: unknown[][] = [];
     const result = await run(

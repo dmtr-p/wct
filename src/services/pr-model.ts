@@ -53,6 +53,7 @@ export const PrFacts = Schema.Struct({
   baseRefName: Schema.NullOr(Schema.String),
   reviews: Schema.optional(ReviewSummary),
   threads: Schema.optional(ThreadSummary),
+  reviewDetailsUnavailable: Schema.optional(Schema.Boolean),
   reviewDecision: Schema.NullOr(
     Schema.Literals(["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"]),
   ),
@@ -92,6 +93,11 @@ export function retainReviewDetails(
     ...fresh,
     reviews: fresh.reviews ?? previous.reviews,
     threads: fresh.threads ?? previous.threads,
+    reviewDetailsUnavailable:
+      fresh.reviewDetailsUnavailable ??
+      (!fresh.reviews && !fresh.threads
+        ? previous.reviewDetailsUnavailable
+        : undefined),
   };
 }
 
@@ -244,6 +250,9 @@ export function hydratePrFacts(value: unknown): PrFacts | null {
     reviewDecision: normalizeReviewDecision(p.reviewDecision),
     ...(isReviewSummary(p.reviews) ? { reviews: p.reviews } : {}),
     ...(isThreadSummary(p.threads) ? { threads: p.threads } : {}),
+    ...(p.reviewDetailsUnavailable === true
+      ? { reviewDetailsUnavailable: true }
+      : {}),
     mergeable: normalizeMergeable(p.mergeable),
     mergeStateStatus:
       typeof p.mergeStateStatus === "string" ? p.mergeStateStatus : null,

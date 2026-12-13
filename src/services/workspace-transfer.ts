@@ -1,5 +1,5 @@
 import type { EventEmitter } from "node:events";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { commandError, toWctError, type WctError } from "../errors";
 import {
   receiveWorkspaceTransfer,
@@ -53,16 +53,13 @@ export function transferWorkspaceToWorker(
   return Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       const offer = yield* lease.offerTransfer;
-      const listening = Promise.withResolvers<void>();
-      const ready = Promise.withResolvers<void>();
-      const adopted = Promise.withResolvers<void>();
-      // Exit may reject acknowledgements before the corresponding await starts.
-      for (const pending of [listening, ready, adopted])
-        void pending.promise.catch(() => undefined);
+      const listening = yield* Deferred.make<void, WctError>();
+      const ready = yield* Deferred.make<void, WctError>();
+      const adopted = yield* Deferred.make<void, WctError>();
       let child: Bun.Subprocess<"ignore", "ignore", "ignore"> | undefined;
       let committed = false;
-      const awaitAck = (promise: Promise<void>) =>
-        Effect.tryPromise({ try: () => promise, catch: toWctError }).pipe(
+      const awaitAck = (ack: Deferred.Deferred<void, WctError>) =>
+        Deferred.await(ack).pipe(
           Effect.timeout("30 seconds"),
           Effect.mapError((error) =>
             handoffError(
@@ -83,35 +80,34 @@ export function transferWorkspaceToWorker(
               stdio: ["ignore", "ignore", "ignore", "ignore", offer.descriptor],
               ipc: (message: unknown) => {
                 if (hasTag(message, "WorkspaceWorkerListening"))
-                  listening.resolve();
+                  Deferred.doneUnsafe(listening, Effect.void);
                 else if (
                   hasTag(message, "WorkspaceReady") &&
                   "nonce" in message &&
                   message.nonce === offer.ticket.nonce
                 )
-                  ready.resolve();
+                  Deferred.doneUnsafe(ready, Effect.void);
                 else if (
                   hasTag(message, "WorkspaceAdopted") &&
                   "nonce" in message &&
                   message.nonce === offer.ticket.nonce
                 )
-                  adopted.resolve();
+                  Deferred.doneUnsafe(adopted, Effect.void);
                 else options.onMessage?.(message);
               },
               onExit: (_child, code, signal, exitError) => {
                 const error = handoffError(
                   "Workspace worker exited during ownership transfer",
                 );
-                listening.reject(error);
-                ready.reject(error);
-                adopted.reject(error);
+                for (const ack of [listening, ready, adopted])
+                  Deferred.doneUnsafe(ack, Effect.fail(error));
                 options.onExit?.(code, signal, exitError);
               },
             }),
           catch: (error) =>
             handoffError("Cannot spawn Workspace worker", error),
         });
-        yield* restore(awaitAck(listening.promise));
+        yield* restore(awaitAck(listening));
         const worker = child;
         yield* lease.registerTransferWorker(worker.pid);
         yield* Effect.try({
@@ -122,7 +118,7 @@ export function transferWorkspaceToWorker(
             } satisfies TransferMessage),
           catch: toWctError,
         });
-        yield* restore(awaitAck(ready.promise));
+        yield* restore(awaitAck(ready));
         if (options.beforeStart) yield* restore(options.beforeStart);
         yield* lease.commitTransfer;
         committed = true;
@@ -134,7 +130,7 @@ export function transferWorkspaceToWorker(
             } satisfies TransferMessage),
           catch: toWctError,
         });
-        yield* restore(awaitAck(adopted.promise));
+        yield* restore(awaitAck(adopted));
       }).pipe(
         Effect.onExit((exit) =>
           Effect.gen(function* () {

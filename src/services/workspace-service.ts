@@ -33,6 +33,7 @@ import {
 } from "./registry-service";
 import {
   canonicalSessionTarget,
+  sameSessionTarget,
   workspaceSessionName,
 } from "./session-identity";
 import {
@@ -1551,7 +1552,7 @@ function coordinatedTarget<A, E, R>(
         (yield* inspectWorkspaceTarget(path, options.cwd));
       if (options.expectedTarget) {
         const expected = yield* canonicalSessionTarget(options.expectedTarget);
-        if (JSON.stringify(expected) !== JSON.stringify(initial.target))
+        if (!sameSessionTarget(expected, initial.target))
           return yield* commandError(
             "worktree_error",
             "Selected Workspace changed; confirm the action again",

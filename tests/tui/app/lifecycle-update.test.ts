@@ -1015,7 +1015,7 @@ describe("project removal", () => {
     const submitted = send(loaded(), key("delete"), key("enter"));
     const missing = scanned(submitted.model, []);
     expect(derive(missing).removalStatus).toBe("Removing project demo…");
-    const { keys: claims } = commandArgs<{ keys: string[] }>(
+    const { keys: claims } = commandArgs<{ keys: WorkspaceIdentityKey[] }>(
       submitted,
       "wct/tui/RemoveProject",
     );

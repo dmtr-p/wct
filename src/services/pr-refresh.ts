@@ -1,4 +1,4 @@
-import { Clock, Effect } from "effect";
+import { Clock, Effect, type Semaphore } from "effect";
 import { commandError } from "../errors";
 import { GitHubService } from "./github-service";
 import type { PrIdentity } from "./identities";
@@ -18,6 +18,7 @@ import { type PrFacts, prIdentity } from "./pr-model";
 export interface PrRefreshWorkspace {
   branch: string;
   destination: PushDestination | null;
+  destinationError: string | null;
   explicit: ExplicitPrAssociation | null;
   cached: WorkspacePrEntry | null;
 }
@@ -117,6 +118,7 @@ export function refreshWorkspacePrs(
   cwd: string,
   snapshot: PrDiscoverySnapshot,
   workspaces: readonly PrRefreshWorkspace[],
+  githubReads: Semaphore.Semaphore,
   force: boolean,
   reuseFresh = false,
 ) {
@@ -135,19 +137,33 @@ export function refreshWorkspacePrs(
       );
       const needed = new Map<PrIdentity, ExplicitPrAssociation>();
       const failed = new Map<PrIdentity, string>();
+      const retained = new Map<string, PrIdentity>();
       for (const workspace of workspaces) {
-        if (workspace.explicit) {
-          const identity = prIdentity(workspace.explicit);
-          const known = pool.get(identity) ?? external.get(identity);
-          const local =
-            workspace.explicit.baseRepository.toLowerCase() ===
-            snapshot.baseRepository.toLowerCase();
-          if (
-            !known ||
-            (!local && (force || (!reuseFresh && known.state !== "MERGED")))
-          )
-            needed.set(identity, workspace.explicit);
+        const { cached, explicit } = workspace;
+        // A timeout can retain an automatic choice, never a cleared explicit one.
+        if (
+          workspace.destinationError &&
+          !explicit &&
+          cached?.pr &&
+          !cached.explicit &&
+          cached.pr.baseRepository.toLowerCase() ===
+            snapshot.baseRepository.toLowerCase()
+        ) {
+          const identity = prIdentity(cached.pr);
+          retained.set(workspace.branch, identity);
+          if (!pool.has(identity)) needed.set(identity, cached.pr);
         }
+        if (!explicit) continue;
+        const identity = prIdentity(explicit);
+        const known = pool.get(identity) ?? external.get(identity);
+        const local =
+          explicit.baseRepository.toLowerCase() ===
+          snapshot.baseRepository.toLowerCase();
+        if (
+          !known ||
+          (!local && (force || (!reuseFresh && known.state !== "MERGED")))
+        )
+          needed.set(identity, explicit);
       }
       const groups = new Map<string, ExplicitPrAssociation[]>();
       for (const identity of needed.values()) {
@@ -167,6 +183,7 @@ export function refreshWorkspacePrs(
                 identities.map((pr) => pr.number),
               )
               .pipe(
+                (read) => githubReads.withPermit(read),
                 Effect.catch((error) =>
                   Effect.succeed(
                     identities.map((pr) => ({
@@ -206,21 +223,43 @@ export function refreshWorkspacePrs(
       );
       const currentIndex = branchIndex(pool.values());
       const entries = new Map<string, WorkspacePrEntry>();
+      const missingSummaries = new Map<string, WorkspacePrEntry>();
       for (const workspace of workspaces) {
-        const explicitPr = workspace.explicit
-          ? (pool.get(prIdentity(workspace.explicit)) ??
-            external.get(prIdentity(workspace.explicit)) ??
-            null)
-          : null;
-        const resolved = resolveWorkspacePr(
-          matching(currentIndex, workspace),
-          workspace.branch,
-          workspace.destination,
-          workspace.explicit,
-          yield* Clock.currentTimeMillis,
-          explicitPr,
-        );
-        let lastError = resolved.lastError;
+        const identity = retained.get(workspace.branch);
+        let resolved: WorkspacePrEntry;
+        if (identity && workspace.cached) {
+          const pr = pool.get(identity);
+          if (!pr) {
+            missingSummaries.set(workspace.branch, {
+              ...workspace.cached,
+              lastError: workspace.destinationError,
+            });
+            continue;
+          }
+          // Git has not reverified the association. Keep its timestamp and candidate identities.
+          resolved = {
+            ...workspace.cached,
+            pr,
+            candidates: workspace.cached.candidates.map(
+              (candidate) => pool.get(prIdentity(candidate)) ?? candidate,
+            ),
+          };
+        } else {
+          const explicitPr = workspace.explicit
+            ? (pool.get(prIdentity(workspace.explicit)) ??
+              external.get(prIdentity(workspace.explicit)) ??
+              null)
+            : null;
+          resolved = resolveWorkspacePr(
+            matching(currentIndex, workspace),
+            workspace.branch,
+            workspace.destination,
+            workspace.explicit,
+            yield* Clock.currentTimeMillis,
+            explicitPr,
+          );
+        }
+        let lastError = workspace.destinationError ?? resolved.lastError;
         if (workspace.explicit && failed.has(prIdentity(workspace.explicit)))
           lastError = failed.get(prIdentity(workspace.explicit)) ?? null;
         if (resolved.pr && failed.has(prIdentity(resolved.pr)))
@@ -257,8 +296,12 @@ export function refreshWorkspacePrs(
         entries.set(workspace.branch, entry);
       }
       const detailTargets = new Map<PrIdentity, PrFacts>();
-      for (const entry of entries.values()) {
-        for (const pr of [entry.pr, ...entry.candidates])
+      for (const [branch, entry] of entries) {
+        // A cached candidate list alone cannot establish new detail targets.
+        const targets = retained.has(branch)
+          ? [entry.pr]
+          : [entry.pr, ...entry.candidates];
+        for (const pr of targets)
           if (
             pr &&
             !failed.has(prIdentity(pr)) &&
@@ -278,7 +321,8 @@ export function refreshWorkspacePrs(
       const details = new Map(
         (yield* Effect.forEach(
           [...byBase],
-          ([repository, prs]) => fetchPrDetails(cwd, repository, prs),
+          ([repository, prs]) =>
+            githubReads.withPermit(fetchPrDetails(cwd, repository, prs)),
           { concurrency: 4 },
         ))
           .flat()
@@ -324,8 +368,11 @@ export function refreshWorkspacePrs(
               ?.lastError ?? null;
         entries.set(workspace.branch, { ...entry, pr, lastError, candidates });
       }
+      for (const [branch, entry] of missingSummaries)
+        entries.set(branch, entry);
       return {
         entries,
+        missingSummaries,
         snapshot:
           needed.size ||
           details.size ||

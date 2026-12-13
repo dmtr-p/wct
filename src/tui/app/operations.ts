@@ -1,5 +1,6 @@
 import { Cause, Effect, Queue, Schema, Stream } from "effect";
 import { toWctError } from "../../errors";
+import type { WorkspaceIdentityKey } from "../../services/identities";
 import { registerProject } from "../../services/project-registration";
 import {
   assertProjectRegistration,
@@ -220,7 +221,7 @@ const switchClientAwayFromSessions = (
 
 const reporterFor = (
   emit: Emit,
-  key: string,
+  key: WorkspaceIdentityKey,
   waitSignal: AbortSignal,
 ): WorkspaceReporter => ({
   waitSignal,
@@ -238,7 +239,7 @@ interface OperationOutcome {
 
 const runRequest = (
   request: OperationRequest,
-  key: string,
+  key: WorkspaceIdentityKey,
   emit: Emit,
   reporter: WorkspaceReporter,
 ) =>
@@ -361,7 +362,7 @@ function handoffFollowUp(
  * a failed operation may still have changed Git or tmux state.
  */
 export const runLifecycle = <E, R>(
-  key: string,
+  key: WorkspaceIdentityKey,
   operation: WorkspaceOperation,
   run: (
     reporter: WorkspaceReporter,
@@ -372,9 +373,12 @@ export const runLifecycle = <E, R>(
     Effect.gen(function* () {
       const waits = yield* WaitCancellations;
       const observation = yield* TuiObservation;
-      const signal = yield* waits.register(key);
       const messages: string[] = [];
-      const outcome = yield* run(reporterFor(emit, key, signal), emit).pipe(
+      const outcome = yield* Effect.acquireUseRelease(
+        waits.register(key),
+        (signal) => run(reporterFor(emit, key, signal), emit),
+        (signal) => waits.release(key, signal),
+      ).pipe(
         Effect.catchCause((cause) => {
           messages.push(failureMessage(cause));
           return Effect.succeed(null);
@@ -391,7 +395,6 @@ export const runLifecycle = <E, R>(
       emit(AppMessage.ReceivedRepos({ observed }));
       if (observed.repos === null)
         messages.push(lifecycleValidationWarning(operation));
-      yield* waits.release(key, signal);
       emit(
         AppMessage.FinishedLifecycle({
           key,
@@ -403,7 +406,10 @@ export const runLifecycle = <E, R>(
     }),
   );
 
-export const runWorkspaceOperation = (key: string, request: OperationRequest) =>
+export const runWorkspaceOperation = (
+  key: WorkspaceIdentityKey,
+  request: OperationRequest,
+) =>
   runLifecycle(key, request.entry.operation, (reporter, emit) =>
     runRequest(request, key, emit, reporter),
   );
@@ -551,7 +557,7 @@ export const registerProjectPath = (path: string, name: string | undefined) =>
  */
 export const removeProject = (
   repo: RepoInfo,
-  keys: readonly string[],
+  keys: readonly WorkspaceIdentityKey[],
   activeEntries: readonly LifecycleEntry[],
 ) =>
   emitting((emit) =>
@@ -569,13 +575,18 @@ export const removeProject = (
           repo.worktrees,
           (worktree, index) =>
             Effect.gen(function* () {
+              const key = keys[index];
+              if (key === undefined)
+                return yield* commandError(
+                  "Missing Workspace claim for project removal",
+                );
               const target = workspaceSessionTarget(repoPath, worktree);
               const session = yield* tmux.resolveSession(target);
               const confirmation = captureWorkspaceConfirmation(
                 target,
                 session,
               );
-              return { worktree, key: keys[index] ?? "", confirmation };
+              return { worktree, key, confirmation };
             }),
           { concurrency: 1 },
         );

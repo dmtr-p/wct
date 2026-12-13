@@ -10,6 +10,7 @@ import { prFacts } from "../../helpers/pr";
 import {
   commandArgs,
   commandNames,
+  key,
   keys,
   loaded,
   REPO,
@@ -66,6 +67,17 @@ const labels = (model: AppModel) =>
 const onFirstDetail = (model: AppModel) =>
   send(model, ...keys("down", "down", "right", "down")).model;
 
+function selectNewerPr(model: AppModel, number: number) {
+  const label = `Newer open PR: #${number}`;
+  const steps = labels(model).indexOf(label);
+  const hint = send(
+    model,
+    ...Array.from({ length: steps }, () => key("down")),
+  ).model;
+  expect(selected(hint)).toMatchObject({ label });
+  return hint;
+}
+
 let clock = 50_000;
 function doubleClickSelected(model: AppModel): AppModel {
   const itemIndex = model.nav.selectedIndex;
@@ -91,7 +103,7 @@ describe("PR rows", () => {
     });
   });
 
-  test("an expanded PR lists its title, facts, and a newer open PR", () => {
+  test("a newer PR hint without a matching candidate cannot activate the parent", () => {
     const model = send(
       onFirstDetail(withAssociation({ pr: PR, newerOpenPr: 9 })),
       ...keys("right"),
@@ -99,6 +111,41 @@ describe("PR rows", () => {
     expect(labels(model)).toEqual(
       expect.arrayContaining(["Fix login", "Newer open PR: #9"]),
     );
+    const hint = selectNewerPr(model, 9);
+    const actions = send(hint, ...keys("enter", "p"));
+    expect(commandNames(actions)).toEqual([]);
+    expect(actions.model.prMenu).toBeNull();
+  });
+
+  test("Enter and p target the newer open PR when the merged PR has the same number elsewhere", () => {
+    const merged = prFacts({
+      baseRepository: "other/repo",
+      number: PR.number,
+      state: "MERGED",
+    });
+    const expanded = send(
+      onFirstDetail(
+        withAssociation({
+          pr: merged,
+          candidates: [PR],
+          newerOpenPr: PR.number,
+        }),
+      ),
+      ...keys("right"),
+    ).model;
+    const hint = selectNewerPr(expanded, 7);
+    expect(commandArgs(send(hint, ...keys("enter")), OPEN_PR)).toEqual({
+      repoPath: REPO,
+      number: PR.number,
+      url: PR.url,
+    });
+    const menu = send(hint, ...keys("p"));
+    expect(menu.model.prMenu?.state.target).toMatchObject({
+      kind: "candidate",
+      pr: PR,
+    });
+    expect(commandNames(menu)).toEqual([]);
+    expect(kindOf(send(hint, ...keys("left")).model)).toBe("pr");
   });
 
   test("Left on a PR detail selects the PR row and collapses it", () => {

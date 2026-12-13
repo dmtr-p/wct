@@ -13,6 +13,7 @@ import { ProcessExitError } from "../../src/services/process";
 import {
   canonicalSessionTarget,
   findWorkspaceSession,
+  sameSessionTarget,
   selectWorkspaceSession,
   sessionIdentity,
   workspaceSessionName,
@@ -80,6 +81,16 @@ const branchKeyedSession = (value = target) => {
 };
 
 describe("Workspace session identity", () => {
+  test("confirmation compares all target fields independently of key order", () => {
+    const { mainRepoPath, branch, worktreePath } = target;
+    expect(
+      sameSessionTarget(target, { branch, worktreePath, mainRepoPath }),
+    ).toBe(true);
+    for (const field of ["mainRepoPath", "branch", "worktreePath"] as const)
+      expect(sameSessionTarget(target, { ...target, [field]: "changed" })).toBe(
+        false,
+      );
+  });
   test("parses only the requested session variable without splitting multiline values", () => {
     expect(
       parseSessionVariable(

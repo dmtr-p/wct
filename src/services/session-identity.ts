@@ -1,5 +1,11 @@
 import { basename, dirname, join, resolve } from "node:path";
-import { Effect, FileSystem, type PlatformError, Schema } from "effect";
+import {
+  Effect,
+  Equivalence,
+  FileSystem,
+  type PlatformError,
+  Schema,
+} from "effect";
 import { commandError } from "../errors";
 import { worktreeIdentityKey } from "./identities";
 
@@ -9,6 +15,11 @@ export const WorkspaceSessionTarget = Schema.Struct({
   worktreePath: Schema.String,
 });
 export type WorkspaceSessionTarget = typeof WorkspaceSessionTarget.Type;
+export const sameSessionTarget = Equivalence.Struct({
+  mainRepoPath: Equivalence.String,
+  branch: Equivalence.String,
+  worktreePath: Equivalence.String,
+});
 
 export const SessionOwnership = Schema.Struct({
   identity: Schema.optional(Schema.String),

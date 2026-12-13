@@ -1,9 +1,13 @@
 import { tmpdir } from "node:os";
-import { Effect, Layer, Stream } from "effect";
+import { it } from "@effect/vitest";
+import { Deferred, Effect, Fiber, Layer, Stream } from "effect";
 import { describe, expect, test } from "vitest";
 import { runBunPromise } from "../../../src/effect/runtime";
 import { commandError, type WctError } from "../../../src/errors";
-import { RegistrationId } from "../../../src/services/identities";
+import {
+  RegistrationId,
+  worktreeIdentityKey,
+} from "../../../src/services/identities";
 import type { RegistryServiceApi } from "../../../src/services/registry-service";
 import {
   workspaceSessionName,
@@ -34,10 +38,12 @@ import {
   type OperationRequest,
   registerProjectPath,
   removeProject,
+  runLifecycle,
   runWorkspaceOperation,
 } from "../../../src/tui/app/operations";
 import {
   TuiObservation,
+  WaitCancellations,
   WaitCancellationsLayer,
 } from "../../../src/tui/app/services";
 import {
@@ -416,6 +422,35 @@ const run = (w: World, request: OperationRequest) =>
   );
 
 describe("lifecycle progress and validation", () => {
+  it.effect(
+    "interrupting a lifecycle releases its registered wait signal",
+    () =>
+      Effect.gen(function* () {
+        const waits = yield* WaitCancellations;
+        const started = yield* Deferred.make<AbortSignal | undefined>();
+        const key = lifecycleIdentityKey(lifecycleEntry("up"));
+        const operation = runLifecycle(key, "up", (reporter) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(started, reporter.waitSignal);
+            return yield* Effect.never;
+          }),
+        );
+        const fiber = yield* Effect.forkChild(Stream.runDrain(operation));
+        const signal = yield* Deferred.await(started);
+        yield* Fiber.interrupt(fiber);
+        yield* waits.cancel(key);
+        expect(signal?.aborted).toBe(false);
+      }).pipe(
+        Effect.provide(WaitCancellationsLayer),
+        Effect.provideService(TuiObservation, {
+          nextSeq: Effect.never,
+          repositories: Effect.never,
+          sessions: Effect.never,
+          clients: Effect.never,
+        }),
+      ),
+  );
+
   test("up reports its phases, validates, and finishes with the validated repos", async () => {
     const w = world({
       up: reporting(
@@ -1208,7 +1243,9 @@ describe("project removal", () => {
       },
     ],
   };
-  const keys = ["key-main", "key-feature"];
+  const keys = project.worktrees.map((wt) =>
+    worktreeIdentityKey(project.repoPath, wt.path),
+  );
 
   const removal = (messages: readonly AppMessage[]) => {
     const last = messages.at(-1);
@@ -1216,6 +1253,17 @@ describe("project removal", () => {
       throw new Error("no removal result");
     return last;
   };
+
+  test("a missing Workspace claim stops project removal before any shutdown", async () => {
+    const w = world();
+    const messages = await collect(
+      w,
+      removeProject(project, keys.slice(0, 1), []),
+    );
+    expect(removal(messages).error).toContain("Missing Workspace claim");
+    expect(w.calls).toEqual([]);
+    expect(w.log).toEqual(["repositories"]);
+  });
 
   test("rejects a stale registration before client relocation or shutdown", async () => {
     const w = world({
@@ -1296,13 +1344,13 @@ describe("project removal", () => {
     expect(messages).toContainEqual(
       expect.objectContaining({
         _tag: "ChangedLifecyclePhase",
-        key: "key-main",
+        key: keys[0],
       }),
     );
     expect(messages).toContainEqual(
       expect.objectContaining({
         _tag: "ChangedLifecyclePhase",
-        key: "key-feature",
+        key: keys[1],
       }),
     );
     expect(w.log.slice(-2)).toEqual([

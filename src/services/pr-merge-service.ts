@@ -1,4 +1,4 @@
-import { Clock, Effect, Schema } from "effect";
+import { Clock, Effect, Order, Schema } from "effect";
 import { commandError } from "../errors";
 import { GITHUB_PR_JSON_FIELDS } from "./github-service";
 import { fetchPrDetails } from "./pr-details";
@@ -261,6 +261,15 @@ export function mergeEligibility(snapshot: MergeSnapshot): MergeEligibility {
   return { route: "direct", methods: snapshot.methods };
 }
 
+// Independent jobs can share a name and arrive in either order across reads.
+const checkOrder = Order.Tuple([
+  Order.String,
+  Order.mapInput(Order.Number, (required: boolean | null) =>
+    required === null ? -1 : Number(required),
+  ),
+  Order.String,
+]);
+
 export function mergeSnapshotFingerprint(snapshot: MergeSnapshot): string {
   const p = snapshot.pr;
   return JSON.stringify({
@@ -277,8 +286,8 @@ export function mergeSnapshotFingerprint(snapshot: MergeSnapshot): string {
     queued: p.isQueued,
     checksComplete: p.checksComplete,
     checks: p.checks
-      ?.map((check) => [check.name, check.required, check.outcome])
-      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      ?.map((check) => [check.name, check.required, check.outcome] as const)
+      .sort(checkOrder),
     queueRequired: snapshot.queueRequired,
     methods: snapshot.methods?.slice().sort(),
   });

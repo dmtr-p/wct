@@ -355,6 +355,15 @@ export function reconcileExpandedWorkspaceKeys(
   return next.size === previous.size ? previous : next;
 }
 
+function openPrActivation(repoPath: string, pr: PrFacts): DetailActivation {
+  return {
+    type: "open-pr",
+    repoPath,
+    number: pr.number,
+    ...(pr.url ? { url: pr.url } : {}),
+  };
+}
+
 export function buildTreeItems({
   repos,
   expandedWorkspaceKeys,
@@ -397,12 +406,7 @@ export function buildTreeItems({
         const prKey = prExpansionKey(workspaceKey, pr);
         const presentation = derivePrPresentation(pr);
         const expanded = expandedPrKeys?.has(prKey) ?? false;
-        const openUrl: DetailActivation = {
-          type: "open-pr",
-          repoPath: repo.repoPath,
-          number: pr.number,
-          ...(pr.url ? { url: pr.url } : {}),
-        };
+        const openUrl = openPrActivation(repo.repoPath, pr);
         items.push({
           type: "detail",
           repoIndex: ri,
@@ -432,16 +436,25 @@ export function buildTreeItems({
               activation: openUrl,
             } as TreeItem);
           }
-          if (association?.newerOpenPr)
+          if (association?.newerOpenPr) {
+            const candidate = association.candidates.find(
+              (other) =>
+                other.state === "OPEN" &&
+                other.number === association.newerOpenPr &&
+                prIdentity(other) !== prIdentity(pr),
+            );
             items.push({
               type: "detail",
               repoIndex: ri,
               worktreeIndex: wi,
               detailKind: "pr-fact",
               label: `Newer open PR: #${association.newerOpenPr}`,
-              meta: { prKey, factKey: "newer" },
-              activation: openUrl,
+              meta: { prKey, factKey: "newer", candidate },
+              ...(candidate
+                ? { activation: openPrActivation(repo.repoPath, candidate) }
+                : {}),
             });
+          }
         }
       } else if (association?.candidates.length) {
         const groupKey = `${workspaceKey}\0candidates`;
@@ -464,14 +477,7 @@ export function buildTreeItems({
               label: candidatePrLabel(candidate),
               meta: { groupKey, pr: candidate },
               ...(candidate.url
-                ? {
-                    activation: {
-                      type: "open-pr",
-                      repoPath: repo.repoPath,
-                      number: candidate.number,
-                      url: candidate.url,
-                    } satisfies DetailActivation,
-                  }
+                ? { activation: openPrActivation(repo.repoPath, candidate) }
                 : {}),
             });
           }

@@ -1,7 +1,14 @@
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, Context, Effect, FileSystem, PlatformError } from "effect";
+import {
+  Cause,
+  Context,
+  Effect,
+  FileSystem,
+  PlatformError,
+  Result,
+} from "effect";
 import { afterEach, expect, test, vi } from "vitest";
 import { runBunPromise } from "../src/effect/runtime";
 import { commandError } from "../src/errors";
@@ -68,7 +75,14 @@ afterEach(async () => {
   directory = undefined;
 });
 
-test.each(["success", "failure", "defect", "mixed"])(
+test.each([
+  "success",
+  "failure",
+  "defect",
+  "mixed",
+  "delayed",
+  "worker failure",
+])(
   "shutdown IPC reporters preserve context and event order despite %s",
   async (mode) => {
     const events: WorkspaceReporterEvent[] = [];
@@ -108,10 +122,16 @@ test.each(["success", "failure", "defect", "mixed"])(
         emit({ _tag: "WorkspaceAdopted", nonce: ticket.nonce });
         emit({ _tag: "Event", event: phase });
         emit({ _tag: "Event", event: killed });
-        emit({ _tag: "Completed", outcome: { ok: true, data: result } });
+        if (mode !== "worker failure")
+          emit({ _tag: "Completed", outcome: { ok: true, data: result } });
         queueMicrotask(() => {
           const options = spawn.mock.calls[0]?.[1];
-          void options?.onExit?.(child, 0, null, undefined);
+          void options?.onExit?.(
+            child,
+            mode === "worker failure" ? 1 : 0,
+            null,
+            undefined,
+          );
         });
       },
       kill: vi.fn(),
@@ -134,6 +154,12 @@ test.each(["success", "failure", "defect", "mixed"])(
           Effect.map(ReporterEvents, (contextEvents) => {
             contextEvents.push(event);
           }).pipe(
+            Effect.delay(
+              (mode === "delayed" || mode === "worker failure") &&
+                event._tag === "PhaseStarted"
+                ? 10
+                : 0,
+            ),
             Effect.andThen(
               mode === "failure"
                 ? Effect.fail(
@@ -159,10 +185,19 @@ test.each(["success", "failure", "defect", "mixed"])(
       }).pipe(
         Effect.provideService(ReporterEvents, events),
         Effect.provideService(CurrentWorkspaceLease, lease),
+        Effect.result,
       ),
     );
 
-    expect(outcome).toEqual(result);
+    if (mode === "worker failure") {
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          code: "workspace_coordination_error",
+          message: expect.stringContaining("did not prove completion (exit 1"),
+        },
+      });
+    } else expect(outcome).toEqual(Result.succeed(result));
     expect(events).toEqual([
       {
         operation: "down",
@@ -174,6 +209,38 @@ test.each(["success", "failure", "defect", "mixed"])(
     ]);
   },
 );
+
+test("an exit before the first acknowledgement cancels the transfer", async () => {
+  const send = vi.fn();
+  const child = {
+    pid: process.pid,
+    kill: vi.fn(),
+    exited: Promise.resolve(1),
+    send,
+  } as unknown as ReturnType<typeof Bun.spawn>;
+  const spawn = vi.spyOn(Bun, "spawn").mockImplementation((command) => {
+    if (!Array.isArray(command)) throw new Error("Expected worker command");
+    directory = command.at(-1);
+    void spawn.mock.calls[0]?.[1]?.onExit?.(child, 1, null, undefined);
+    return child;
+  });
+  const cancel = vi.fn();
+  const result = await runBunPromise(
+    runDetachedShutdown(downRequest("/project/worktree")).pipe(
+      Effect.provideService(CurrentWorkspaceLease, {
+        ...lease,
+        cancelTransfer: Effect.sync(() => {
+          cancel();
+        }),
+      }),
+      Effect.flip,
+    ),
+  );
+  expect(result.code).toBe("workspace_coordination_error");
+  expect(result.message).toContain("exited during ownership transfer");
+  expect(send).not.toHaveBeenCalled();
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
 
 test.each([false, true])(
   "failed shutdown request writes preserve the command error when cleanup fails: %s",

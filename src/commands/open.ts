@@ -11,6 +11,7 @@ import {
 } from "../services/workspace-service";
 import { jsonSuccess } from "../utils/json-output";
 import * as logger from "../utils/logger";
+import { reportCommandResult } from "./command-result";
 import { logTmuxResult, maybeAttachSession } from "./session";
 import { withWorkspaceWaitReporter } from "./workspace-wait";
 
@@ -97,19 +98,8 @@ function createOpenHumanReporter(
       return logger.step(event.current, event.total, event.name);
     }
 
-    if (event._tag === "SetupCommandCompleted") {
-      if (event.result._tag === "OptionalFailed") {
-        return logger.warn(
-          `${event.result.name} failed (optional): ${event.result.error}`,
-        );
-      }
-      if (event.result._tag === "Failed") {
-        return logger.error(
-          `${event.result.name} failed: ${event.result.error}`,
-        );
-      }
-      return Effect.void;
-    }
+    if (event._tag === "SetupCommandCompleted")
+      return reportCommandResult(event.result);
 
     if (event._tag !== "AttemptStarted") return Effect.void;
 

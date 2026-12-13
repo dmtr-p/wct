@@ -1,13 +1,16 @@
 import type { BunServices } from "@effect/platform-bun";
 import {
+  Array as Arr,
   Cache,
   Cause,
   Clock,
   Context,
   Deferred,
   Effect,
+  Equivalence,
   Exit,
   Fiber,
+  Option,
   Scope,
   Semaphore,
 } from "effect";
@@ -73,6 +76,9 @@ export const PrRefreshService = Context.Service<PrRefreshServiceApi>(
 const DISCOVERY_RETRY_DELAY = 600_000;
 const CACHE_FRESH_WINDOW = 30_000;
 const BASE_REPO_CACHE_WINDOW = 600_000;
+const GIT_READ_LIMIT = 4;
+const DESTINATION_TIMEOUT = "Push destination lookup timed out";
+const GITHUB_READ_LIMIT = 4;
 function baseRepositoryKey(repoPath: string, registrationId: RegistrationId) {
   return `${repoPath}\0${registrationId}`;
 }
@@ -80,12 +86,33 @@ function causeMessage<E>(cause: Cause.Cause<E>): string {
   const error = Cause.squash(cause);
   return error instanceof Error ? error.message : String(error);
 }
-function worktreeSignature(repo: PrRefreshRepository) {
-  return JSON.stringify([
-    repo.id,
-    repo.error,
-    repo.worktrees.map((wt) => [wt.branch, wt.path, wt.isMainWorktree]),
-  ]);
+// File counts and sync status can change without affecting PR discovery.
+const sameWorktrees = Arr.makeEquivalence(
+  Equivalence.Struct({
+    branch: Equivalence.String,
+    path: Equivalence.String,
+    isMainWorktree: Equivalence.Boolean,
+  }),
+);
+const sameRefreshInputs = Equivalence.make<PrRefreshRepository>(
+  (a, b) =>
+    a.repoPath === b.repoPath &&
+    a.id === b.id &&
+    a.error === b.error &&
+    sameWorktrees(a.worktrees, b.worktrees),
+);
+
+function snapshotInputs(repo: PrRefreshRepository): PrRefreshRepository {
+  return {
+    repoPath: repo.repoPath,
+    id: repo.id,
+    error: repo.error,
+    worktrees: repo.worktrees.map(({ branch, path, isMainWorktree }) => ({
+      branch,
+      path,
+      isMainWorktree,
+    })),
+  };
 }
 function openPrChoice(pr: PrFacts): OpenPrChoice {
   return {
@@ -102,10 +129,9 @@ interface RefreshFlight {
   cancelled: boolean;
   history: boolean;
   discovered: boolean;
-  succeeded: boolean;
+  published?: PrRefreshRepository;
   failed: boolean;
   registrationId: RegistrationId;
-  signature: string;
 }
 
 interface RefreshCacheState {
@@ -115,6 +141,8 @@ interface RefreshCacheState {
   discoveryRetries: Map<string, number>;
 }
 interface RefreshTask {
+  gitReads: Semaphore.Semaphore;
+  githubReads: Semaphore.Semaphore;
   repoPath: string;
   flight: RefreshFlight;
   active: () => boolean;
@@ -192,6 +220,7 @@ function prepareDiscovery(
       task.historyBase = base;
       const fetched = yield* refreshPrDiscovery(repoPath, base, previous).pipe(
         Effect.timeout("10 minutes"),
+        (read) => task.githubReads.withPermit(read),
       );
       if (!active()) return;
       snapshot = fetched;
@@ -263,13 +292,10 @@ function reconcileWorkspaces(
     while (active()) {
       const repo = currentRepo(repoPath);
       if (!repo) return;
-      const signature = worktreeSignature(repo);
       const isCurrent = () => {
         const latest = currentRepo(repoPath);
         return (
-          active() &&
-          latest !== undefined &&
-          worktreeSignature(latest) === signature
+          active() && latest !== undefined && sameRefreshInputs(latest, repo)
         );
       };
       const trees = repo.worktrees;
@@ -282,23 +308,36 @@ function reconcileWorkspaces(
       const byBranch = new Map(inputs.map((input) => [input.branch, input]));
       const workspaces = yield* Effect.forEach(
         trees,
-        (wt) =>
-          Effect.map(
-            resolvePushDestination(wt.path, wt.branch),
-            (destination) => ({
-              branch: wt.branch,
-              destination,
-              explicit: byBranch.get(wt.branch)?.explicit ?? null,
-              cached: byBranch.get(wt.branch)?.cached ?? null,
-            }),
-          ),
-        { concurrency: 4 },
+        ({ path, branch }) => {
+          const { explicit = null, cached = null } = byBranch.get(branch) ?? {};
+          return task.gitReads
+            .withPermit(
+              Effect.timeoutOption(
+                resolvePushDestination(path, branch),
+                "10 seconds",
+              ),
+            )
+            .pipe(
+              Effect.map((destination) => ({
+                branch,
+                destination: Option.getOrNull(destination),
+                explicit,
+                cached,
+                destinationError:
+                  Option.isNone(destination) && !explicit
+                    ? DESTINATION_TIMEOUT
+                    : null,
+              })),
+            );
+        },
+        { concurrency: GIT_READ_LIMIT },
       );
       if (!active()) return;
       const refreshed = yield* refreshWorkspacePrs(
         repoPath,
         currentSnapshot,
         workspaces,
+        task.githubReads,
         requested !== "poll",
         reuseFresh,
       );
@@ -307,7 +346,7 @@ function reconcileWorkspaces(
       discovery.set(repoPath, refreshed.snapshot);
       const latest = currentRepo(repoPath);
       if (!latest) return;
-      if (worktreeSignature(latest) !== signature) continue;
+      if (!sameRefreshInputs(latest, repo)) continue;
       const refreshedOpen = refreshed.snapshot.prs
         .filter((pr) => pr.state === "OPEN")
         .map(openPrChoice);
@@ -353,7 +392,14 @@ function reconcileWorkspaces(
                 writeRefreshCache(
                   task,
                   PrCacheService.use((s) =>
-                    s.setWorkspace(repoPath, branch, entry, registrationId),
+                    refreshed.missingSummaries.has(branch)
+                      ? s.setWorkspaceError(
+                          repoPath,
+                          branch,
+                          DESTINATION_TIMEOUT,
+                          registrationId,
+                        )
+                      : s.setWorkspace(repoPath, branch, entry, registrationId),
                   ),
                   undefined,
                 ),
@@ -366,7 +412,7 @@ function reconcileWorkspaces(
                 PrCacheService.use((s) =>
                   s.pruneWorkspaces(
                     repoPath,
-                    workspaces.map((wt) => wt.branch),
+                    trees.map((wt) => wt.branch),
                     registrationId,
                   ),
                 ),
@@ -389,8 +435,7 @@ function reconcileWorkspaces(
         ]),
       );
       publishWorkspaceEntries(observer, repoPath, found, task.cacheError);
-      flight.signature = signature;
-      flight.succeeded = true;
+      flight.published = repo;
       return;
     }
   });
@@ -455,9 +500,14 @@ export const makePrRefreshService = Effect.gen(function* () {
     >(),
   );
   const github = Context.get(context, GitHubService);
+  const gitReads = yield* Semaphore.make(GIT_READ_LIMIT);
+  const githubReads = yield* Semaphore.make(GITHUB_READ_LIMIT);
   const baseRepositories = yield* Cache.makeWith(
     // Filesystem paths cannot contain NUL, so the registration suffix is unambiguous.
-    (key: string) => github.resolveBaseRepo(key.slice(0, key.indexOf("\0"))),
+    (key: string) =>
+      githubReads.withPermit(
+        github.resolveBaseRepo(key.slice(0, key.indexOf("\0"))),
+      ),
     {
       capacity: Number.POSITIVE_INFINITY,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? BASE_REPO_CACHE_WINDOW : 0),
@@ -476,8 +526,7 @@ export const makePrRefreshService = Effect.gen(function* () {
       let repos: readonly PrRefreshRepository[] = [];
       const currentRepo = (path: string) =>
         repos.find((repo) => repo.repoPath === path);
-      const observed = new Map<string, string>();
-      const registrations = new Map<string, RegistrationId>();
+      const observed = new Map<string, PrRefreshRepository>();
       const discovery = new Map<string, PrDiscoverySnapshot>();
       const persisted = new Map<string, PrDiscoverySnapshot>();
       const loaded = new Set<string>();
@@ -522,8 +571,8 @@ export const makePrRefreshService = Effect.gen(function* () {
               if (
                 requested === "poll" &&
                 sameRegistration &&
-                running.succeeded &&
-                running.signature === worktreeSignature(current)
+                running.published &&
+                sameRefreshInputs(running.published, current)
               )
                 return;
               running = inFlight.get(repoPath);
@@ -538,10 +587,8 @@ export const makePrRefreshService = Effect.gen(function* () {
               cancelled: false,
               history: false,
               discovered: false,
-              succeeded: false,
               failed: false,
               registrationId,
-              signature: "",
             };
             // No yielded primitive separates the slot check from reservation.
             inFlight.set(repoPath, flight);
@@ -550,6 +597,8 @@ export const makePrRefreshService = Effect.gen(function* () {
               !flight.cancelled &&
               currentRepo(repoPath)?.id === registrationId;
             const refreshTask: RefreshTask = {
+              gitReads,
+              githubReads,
               repoPath,
               flight,
               active,
@@ -627,24 +676,21 @@ export const makePrRefreshService = Effect.gen(function* () {
             { concurrency: "unbounded", discard: true },
           ),
         );
-      const forget = (path: string) =>
+      const forget = (path: string, registrationId: RegistrationId) =>
         Effect.gen(function* () {
-          const registrationId = registrations.get(path);
           const flight = inFlight.get(path);
           if (flight) {
             flight.cancelled = true;
           }
           observed.delete(path);
-          registrations.delete(path);
           discovery.delete(path);
           persisted.delete(path);
           loaded.delete(path);
           discoveryRetries.delete(path);
-          if (registrationId !== undefined)
-            yield* Cache.invalidate(
-              baseRepositories,
-              baseRepositoryKey(path, registrationId),
-            );
+          yield* Cache.invalidate(
+            baseRepositories,
+            baseRepositoryKey(path, registrationId),
+          );
           setRefreshingProjects((previous) => {
             const next = new Set(previous);
             next.delete(path);
@@ -663,22 +709,17 @@ export const makePrRefreshService = Effect.gen(function* () {
             .withPermits(1)(
               Effect.gen(function* () {
                 if (closed) return [];
-                repos = next;
-                for (const [path, id] of registrations) {
-                  if (
-                    !next.some(
-                      (repo) => repo.repoPath === path && repo.id === id,
-                    )
-                  )
-                    yield* forget(path);
+                repos = next.map(snapshotInputs);
+                for (const [path, previous] of observed) {
+                  if (currentRepo(path)?.id !== previous.id)
+                    yield* forget(path, previous.id);
                 }
                 if (closed) return [];
                 const pending: Fiber.Fiber<void>[] = [];
-                for (const repo of next) {
-                  const signature = worktreeSignature(repo);
-                  if (observed.get(repo.repoPath) === signature) continue;
-                  registrations.set(repo.repoPath, repo.id);
-                  observed.set(repo.repoPath, signature);
+                for (const repo of repos) {
+                  const previous = observed.get(repo.repoPath);
+                  if (previous && sameRefreshInputs(previous, repo)) continue;
+                  observed.set(repo.repoPath, repo);
                   pending.push(
                     yield* Effect.forkIn(
                       refreshOne(repo.repoPath, "poll"),

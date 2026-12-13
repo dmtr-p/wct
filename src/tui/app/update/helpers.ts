@@ -76,7 +76,7 @@ export function claimLifecycle(
   model: AppModel,
   entry: LifecycleEntry,
   context: OperationContext,
-): { model: AppModel; key: string } | { refused: AppModel } {
+): { model: AppModel; key: WorkspaceIdentityKey } | { refused: AppModel } {
   const key = lifecycleIdentityKey(entry);
   const held =
     lifecycleEntryFor(model.lifecycle, entry) ??
@@ -105,10 +105,9 @@ export function claimLifecycle(
 /** Late phase events after teardown cannot resurrect an entry. */
 export function setLifecyclePhase(
   model: AppModel,
-  id: string,
+  key: WorkspaceIdentityKey,
   phase: LifecycleEntry["phase"],
 ): AppModel {
-  const key = id as WorkspaceIdentityKey;
   const entry = model.lifecycle.get(key);
   if (!entry) return model;
   return {
@@ -117,8 +116,10 @@ export function setLifecyclePhase(
   };
 }
 
-export function releaseLifecycle(model: AppModel, id: string): AppModel {
-  const key = id as WorkspaceIdentityKey;
+export function releaseLifecycle(
+  model: AppModel,
+  key: WorkspaceIdentityKey,
+): AppModel {
   if (!model.lifecycle.has(key) && !model.operations.has(key)) return model;
   const lifecycle = new Map(model.lifecycle);
   lifecycle.delete(key);

@@ -139,9 +139,12 @@ export const TuiObservationLayer = Layer.effect(
  * the Model, keyed by Workspace Identity.
  */
 interface WaitCancellationsApi {
-  readonly register: (key: string) => Effect.Effect<AbortSignal>;
-  readonly release: (key: string, signal: AbortSignal) => Effect.Effect<void>;
-  readonly cancel: (key: string) => Effect.Effect<void>;
+  readonly register: (key: WorkspaceIdentityKey) => Effect.Effect<AbortSignal>;
+  readonly release: (
+    key: WorkspaceIdentityKey,
+    signal: AbortSignal,
+  ) => Effect.Effect<void>;
+  readonly cancel: (key: WorkspaceIdentityKey) => Effect.Effect<void>;
   readonly cancelAll: Effect.Effect<void>;
 }
 export const WaitCancellations = Context.Service<WaitCancellationsApi>(
@@ -149,7 +152,7 @@ export const WaitCancellations = Context.Service<WaitCancellationsApi>(
 );
 
 export const WaitCancellationsLayer = Layer.sync(WaitCancellations, () => {
-  const controllers = new Map<string, AbortController>();
+  const controllers = new Map<WorkspaceIdentityKey, AbortController>();
   let closing = false;
   return WaitCancellations.of({
     register: (key) =>

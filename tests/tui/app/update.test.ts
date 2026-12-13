@@ -244,7 +244,7 @@ describe("Workspace Operations", () => {
     expect(send(submitted.model, key("escape")).model.mode.type).toBe(
       "ConfirmRemoveProject",
     );
-    const { keys: claimed } = commandArgs<{ keys: string[] }>(
+    const { keys: claimed } = commandArgs<{ keys: WorkspaceIdentityKey[] }>(
       submitted,
       "wct/tui/RemoveProject",
     );

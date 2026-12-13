@@ -833,7 +833,7 @@ function prMenuModal(h: H, model: AppModel) {
       .style({ wrapMode: "none", height: 1, flexShrink: 0 })
       .on("mousedown", (event) =>
         event.button === 0
-          ? AppMessage.ClickedPrMenuOption({ index })
+          ? AppMessage.ClickedPrMenuOption({ index, at: Date.now() })
           : undefined,
       )
       .children(span(h, text, style));

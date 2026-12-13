@@ -74,11 +74,16 @@ const REVIEW_FIELDS = `
     nodes { isResolved }
   }`;
 
-function reviewDetails(value: unknown): Pick<PrFacts, "reviews" | "threads"> {
+function reviewDetails(
+  value: unknown,
+  expected: ReturnType<typeof unwrapPage>,
+): Pick<PrFacts, "reviews" | "threads"> {
   const pr = record(value);
+  if (pr?.id !== expected.id || pr.headRefOid !== expected.headOid)
+    return { reviews: undefined, threads: undefined };
   return {
-    reviews: reviewSummary(pr?.latestOpinionatedReviews),
-    threads: threadSummary(pr?.reviewThreads),
+    reviews: reviewSummary(pr.latestOpinionatedReviews),
+    threads: threadSummary(pr.reviewThreads),
   };
 }
 
@@ -221,10 +226,14 @@ export function fetchPrDetails(
     for (let start = 0; start < prs.length; start += INITIAL_BATCH) {
       const batch = prs.slice(start, start + INITIAL_BATCH);
       const aliases = batch
-        .map(
-          (pr, index) =>
-            `p${index}: pullRequest(number: ${pr.number}) { ${prFragment(pr.number)} ${includeReviews && pr.state === "OPEN" ? REVIEW_FIELDS : ""} }`,
-        )
+        .map((pr, index) => {
+          const field = `pullRequest(number: ${pr.number})`;
+          const facts = `p${index}: ${field} { ${prFragment(pr.number)} }`;
+          // A non-null reviewThreads error can null its entire pullRequest alias.
+          return includeReviews && pr.state === "OPEN"
+            ? `${facts} r${index}: ${field} { id headRefOid ${REVIEW_FIELDS} }`
+            : facts;
+        })
         .join(" ");
       const query = `query { rateLimit { cost remaining } repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { ${aliases} } }`;
       const initial = yield* Effect.catch(read(query), (error) =>
@@ -235,21 +244,12 @@ export function fetchPrDetails(
           transportError: null,
         }),
       );
-      // A permissions error on a discussion field must not discard verified checks.
-      const requiredFields = {
-        ...initial,
-        errors: initial.errors.filter(
-          ({ path }) =>
-            path?.[2] !== "latestOpinionatedReviews" &&
-            path?.[2] !== "reviewThreads",
-        ),
-      };
       for (let index = 0; index < batch.length; index++) {
         const pr = batch[index];
         if (!pr) continue;
         const failed =
           (initial as { error?: string }).error ??
-          graphQlAliasError(requiredFields, `p${index}`);
+          graphQlAliasError(initial, `p${index}`);
         if (!initial.repository || failed) {
           result.push({
             ...pr,
@@ -326,7 +326,7 @@ export function fetchPrDetails(
           mergeable: first.mergeable,
           mergeStateStatus: first.mergeStateStatus,
           reviewDecision: first.reviewDecision,
-          ...reviewDetails(initial.repository[`p${index}`]),
+          ...reviewDetails(initial.repository[`r${index}`], first),
           isMergeQueueEnabled: first.queueEnabled,
           isQueued: first.queued,
           checks: error ? null : checks,

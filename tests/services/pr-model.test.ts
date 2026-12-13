@@ -6,6 +6,7 @@ import {
   hydratePrFacts,
   type PrCheck,
   prIdentity,
+  retainReviewDetails,
 } from "../../src/services/pr-model";
 import { prFactEnumCases, prFacts } from "../helpers/pr";
 
@@ -22,6 +23,20 @@ test("PR identity uses the lowercase base repository and PR number", () => {
 });
 
 describe("PR fact normalization boundaries", () => {
+  test("an updated review decision invalidates cached requests on the same commit", () => {
+    const previous = prFacts({
+      reviewDecision: "CHANGES_REQUESTED",
+      reviews: {
+        requests: [{ login: "alice", excerpt: "Fix the fallback", url: "" }],
+        approvals: 0,
+        more: false,
+      },
+      threads: { unresolved: 1, more: false },
+    });
+    const fresh = prFacts({ reviewDecision: "APPROVED" });
+    expect(retainReviewDetails(fresh, previous)).toEqual(fresh);
+  });
+
   test.each(prFactEnumCases)(
     "normalizes enum fields %j",
     (fields, expected) => {

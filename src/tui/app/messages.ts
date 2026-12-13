@@ -56,7 +56,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedAddProject: {},
   ClickedConfirm: {},
   ClickedCancelConfirm: {},
-  ClickedPrMenuOption: { index: Schema.Int },
+  ClickedPrMenuOption: { index: Schema.Int, at: Schema.Int },
   ClickedCloseShortcuts: {},
   UpdatedSearch: { value: Schema.String },
 

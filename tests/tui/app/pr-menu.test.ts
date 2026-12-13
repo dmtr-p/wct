@@ -27,6 +27,15 @@ const REFRESH = "wct/tui/RefreshPrs";
 const QUIT = "OpenTuiCommand.quit";
 
 const PR = prFacts({ number: 7, headRefName: "feature" });
+const reviewedPr = {
+  ...PR,
+  reviews: {
+    requests: [{ login: "alice", excerpt: "Fix the fallback", url: "" }],
+    approvals: 1,
+    more: false,
+  },
+  threads: { unresolved: 1, more: false },
+};
 
 function snapshot(overrides: Partial<MergeSnapshot> = {}): MergeSnapshot {
   return {
@@ -98,11 +107,15 @@ function optionIds(model: AppModel): string[] {
     : [];
 }
 
-function choose(model: AppModel, id: string): Transition {
+function choose(
+  model: AppModel,
+  id: string,
+  at = (model.lastClick?.timestamp ?? 0) + 500,
+): Transition {
   const index = optionIds(model).indexOf(id);
   if (index < 0)
     throw new Error(`No ${id} option in ${optionIds(model).join(", ")}`);
-  return send(model, AppMessage.ClickedPrMenuOption({ index }));
+  return send(model, AppMessage.ClickedPrMenuOption({ index, at }));
 }
 
 /** A PR menu whose merge check loaded `loadedSnapshot`. */
@@ -165,6 +178,27 @@ describe("PR merge", () => {
     expect(optionIds(verified)).toEqual(["submitting"]);
   });
 
+  test.each([
+    { action: "merge", current: snapshot() },
+    { action: "merge", current: snapshot({ methods: ["MERGE", "REBASE"] }) },
+    {
+      action: "queue",
+      current: snapshot({ queueRequired: true, methods: null }),
+    },
+  ])(
+    "double-clicking $action cannot submit or dismiss the review",
+    ({ action, current }) => {
+      const review = choose(readyMenu(current), action, 1000).model;
+      for (const id of ["confirm", "cancel"]) {
+        const second = choose(review, id, 1100);
+        expect(second.model.prMenu?.state.screen).toBe("confirm");
+        expect(commandNames(second)).toEqual([]);
+      }
+      expect(commandNames(choose(review, "confirm", 1500))).toEqual([SUBMIT]);
+      expect(commandNames(send(review, key("y")))).toEqual([SUBMIT]);
+    },
+  );
+
   test("known blockers show a reason without reading settings", () => {
     const pr = { ...PR, reviewDecision: "CHANGES_REQUESTED" as const };
     const opened = send(select(withAssociation({ pr }), "pr"), key("p"));
@@ -201,6 +235,11 @@ describe("PR merge", () => {
     const current = snapshot({ methods: ["SQUASH", "REBASE", "MERGE"] });
     const review = confirmMenu(current);
     expect(prMenuTitle(review.prMenu?.state ?? null)).toBe("Review merge");
+    expect(
+      choose(review, "method:MERGE", 550).model.prMenu?.state,
+    ).toMatchObject({
+      method: "MERGE",
+    });
     const rebase = send(review, key("right")).model;
     expect(rebase.prMenu?.state).toMatchObject({ method: "REBASE" });
     const merge = choose(rebase, "method:MERGE");
@@ -234,8 +273,36 @@ describe("PR merge", () => {
     expect(done.model.prOutcome).toBe("PR #7 queued");
   });
 
+  test("a status change preserves reviewer warnings for the same commit", () => {
+    const submitting = send(
+      confirmMenu(snapshot({ pr: reviewedPr })),
+      key("y"),
+    );
+    const changed = snapshot({ pr: { ...PR, mergeStateStatus: "UNSTABLE" } });
+    const notice = send(
+      submitting.model,
+      AppMessage.CompletedMerge({
+        token: tokenOf(submitting, SUBMIT),
+        repoPath: REPO,
+        outcome: null,
+        error: "changed",
+        changed,
+      }),
+    );
+    expect(notice.model.prMenu?.state).toMatchObject({
+      notice: expect.stringContaining("PR status"),
+      target: { pr: { ...reviewedPr, mergeStateStatus: "UNSTABLE" } },
+    });
+    const review = choose(notice.model, "merge");
+    expect(optionIds(review.model)).toContain("requests");
+    expect(commandNames(review)).toEqual([]);
+  });
+
   test("a changed head needs a new confirmation and reuses the verified facts", () => {
-    const submitting = send(confirmMenu(), key("y"));
+    const submitting = send(
+      confirmMenu(snapshot({ pr: reviewedPr })),
+      key("y"),
+    );
     const changed = snapshot({ pr: { ...PR, headOid: "new-head" } });
     const notice = send(
       submitting.model,
@@ -255,6 +322,7 @@ describe("PR merge", () => {
     expect(commandNames(notice)).toEqual([REFRESH]);
     const again = choose(notice.model, "merge");
     expect(commandNames(again)).toEqual([]);
+    expect(optionIds(again.model)).not.toContain("requests");
     expect(again.model.prMenu?.state).toMatchObject({
       screen: "confirm",
       snapshot: changed,
@@ -483,7 +551,9 @@ describe("quit with PR work in flight", () => {
       expect(commandNames(quitting)).not.toContain(QUIT);
       const retry = send(quitting.model, key("p")).model;
       expect(
-        commandNames(send(retry, AppMessage.ClickedPrMenuOption({ index: 0 }))),
+        commandNames(
+          send(retry, AppMessage.ClickedPrMenuOption({ index: 0, at: 1000 })),
+        ),
       ).not.toContain(WRITE);
       const done = send(
         quitting.model,

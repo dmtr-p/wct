@@ -13,7 +13,12 @@ import {
   type PushDestination,
   resolveWorkspacePr,
 } from "./pr-discovery";
-import { type PrFacts, prIdentity } from "./pr-model";
+import {
+  type PrFacts,
+  prIdentity,
+  retainReviewDetails,
+  samePrRevision,
+} from "./pr-model";
 
 export interface PrRefreshWorkspace {
   branch: string;
@@ -279,10 +284,7 @@ export function refreshWorkspacePrs(
             resolved.pr &&
             resolved.pr.state !== "OPEN" &&
             cachedPr &&
-            prIdentity(resolved.pr) === prIdentity(cachedPr) &&
-            resolved.pr.state === cachedPr.state &&
-            resolved.pr.headOid !== null &&
-            resolved.pr.headOid === cachedPr.headOid &&
+            samePrRevision(resolved.pr, cachedPr) &&
             cachedPr.checksComplete
               ? {
                   ...resolved.pr,
@@ -348,15 +350,9 @@ export function refreshWorkspacePrs(
             lastError ??=
               fresh.lastError ?? failed.get(prIdentity(fresh)) ?? null;
             const cachedPr = workspace.cached?.pr;
-            pr =
-              cachedPr &&
-              prIdentity(cachedPr) === prIdentity(fresh) &&
-              cachedPr.state === fresh.state &&
-              fresh.headOid !== null &&
-              cachedPr.headOid === fresh.headOid &&
-              cachedPr.checksComplete
-                ? { ...fresh, checks: cachedPr.checks, checksComplete: true }
-                : fresh;
+            pr = cachedPr ? retainReviewDetails(fresh, cachedPr) : fresh;
+            if (cachedPr?.checksComplete && samePrRevision(fresh, cachedPr))
+              pr = { ...pr, checks: cachedPr.checks, checksComplete: true };
           } else pr = fresh;
         }
         const candidates = entry.candidates.map(

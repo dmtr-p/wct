@@ -613,8 +613,10 @@ describe("review details", () => {
     const url = "https://github.com/owner/repo/pull/42#pullrequestreview-5";
     exec.mockReturnValueOnce(
       respond({
-        p0: detail(undefined, {
-          reviewDecision: "CHANGES_REQUESTED",
+        p0: detail(undefined, { reviewDecision: "CHANGES_REQUESTED" }),
+        r0: {
+          id: "PR_42",
+          headRefOid: "abc123",
           latestOpinionatedReviews: {
             nodes: [
               {
@@ -633,18 +635,20 @@ describe("review details", () => {
             nodes: [{ isResolved: false }, { isResolved: true }],
             pageInfo: { hasNextPage: true },
           },
-        }),
+        },
         p1: detail(undefined, { number: 43, id: "PR_43" }),
       }),
     );
     const [first] = await runBunPromise(
       fetchPrDetails("/repo", "owner/repo", [
         prFacts(),
-        prFacts({ number: 43 }),
+        prFacts({ number: 43, state: "MERGED" }),
       ]),
     );
     expect(exec).toHaveBeenCalledTimes(1);
     const query = exec.mock.calls[0]?.[1]?.join(" ");
+    expect(query).toContain("r0: pullRequest(number: 42) { id headRefOid");
+    expect(query).not.toContain("r1:");
     expect(query).toContain("latestOpinionatedReviews(first: 30)");
     expect(query).toContain("reviewThreads(first: 100)");
     expect(first).toMatchObject({
@@ -664,12 +668,21 @@ describe("review details", () => {
         JSON.stringify({
           data: {
             repository: {
-              p0: detail(undefined, { reviewDecision: "CHANGES_REQUESTED" }),
+              p0: detail(
+                {
+                  nodes: [
+                    { context: "build", state: "SUCCESS", isRequired: true },
+                  ],
+                  pageInfo: { hasNextPage: false },
+                },
+                { reviewDecision: "CHANGES_REQUESTED" },
+              ),
+              r0: null,
             },
           },
           errors: [
             {
-              path: ["repository", "p0", "reviewThreads"],
+              path: ["repository", "r0", "reviewThreads"],
               message: "not available",
             },
           ],
@@ -679,12 +692,37 @@ describe("review details", () => {
     const [pr] = await runBunPromise(
       fetchPrDetails("/repo", "owner/repo", [prFacts()]),
     );
+    expect(exec).toHaveBeenCalledTimes(1);
     expect(pr).toMatchObject({
       reviewDecision: "CHANGES_REQUESTED",
+      checks: [{ name: "build", outcome: "passed", required: true }],
       checksComplete: true,
       lastError: null,
     });
     expect(pr?.threads).toBeUndefined();
+  });
+
+  test.each([
+    { id: "PR_43", headRefOid: "abc123" },
+    { id: "PR_42", headRefOid: "different-head" },
+  ])("ignores reviews from a different PR or head %j", async (identity) => {
+    const empty = { nodes: [], pageInfo: { hasNextPage: false } };
+    exec.mockReturnValueOnce(
+      respond({
+        p0: detail(),
+        r0: {
+          ...identity,
+          latestOpinionatedReviews: empty,
+          reviewThreads: empty,
+        },
+      }),
+    );
+    const [pr] = await runBunPromise(
+      fetchPrDetails("/repo", "owner/repo", [prFacts()]),
+    );
+    expect(pr?.reviews).toBeUndefined();
+    expect(pr?.threads).toBeUndefined();
+    expect(pr?.checksComplete).toBe(true);
   });
 });
 

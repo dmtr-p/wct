@@ -2,6 +2,8 @@ import {
   mergeBlocker,
   mergeEligibility,
 } from "../../../services/pr-merge-service";
+import { retainReviewDetails } from "../../../services/pr-model";
+import { detectDoubleClick } from "../../input/mouse";
 import { workspaceIdentityKey } from "../../lifecycle";
 import {
   type PrActionTarget,
@@ -196,7 +198,7 @@ function choosePrMenuOption(model: AppModel, id: string): Transition {
           model,
           {
             screen: "submitting",
-            target: menu.target,
+            target: { ...menu.target, pr: menu.snapshot.pr },
             phase: "verifying",
             route: menu.route,
           },
@@ -370,17 +372,19 @@ export const prMenuHandlers = {
       menu?.token === token &&
       menu.state.screen === "submitting"
     ) {
-      const old = menu.state.target.pr.headOid;
-      const head = changed.pr.headOid;
+      const previous = menu.state.target.pr;
+      const pr = retainReviewDetails(changed.pr, previous);
+      const old = previous.headOid;
+      const head = pr.headOid;
       const notice =
         old && head && old !== head
           ? `Head changed: ${old.slice(0, 7)} → ${head.slice(0, 7)}. Nothing submitted.`
-          : "PR or merge rules changed. Nothing submitted.";
+          : "PR status or merge settings changed. Nothing submitted. Review again.";
       return to(
         withMenu(next, {
           screen: "actions",
-          target: { ...menu.state.target, pr: changed.pr },
-          mergeCheck: { status: "ready", snapshot: changed },
+          target: { ...menu.state.target, pr },
+          mergeCheck: { status: "ready", snapshot: { ...changed, pr } },
           notice,
         }),
         RefreshPrs.make({ kind: "action", repoPath }),
@@ -403,12 +407,24 @@ export const prMenuHandlers = {
     if (next.quitting) return withReport(next, error ?? outcome);
     return error ? withError(next, error) : next;
   },
-  ClickedPrMenuOption: (model, { index }) => {
+  ClickedPrMenuOption: (model, { index, at }) => {
     const menu = model.prMenu;
     const option = menu ? prMenuOptions(menu.state)[index] : undefined;
     if (!menu || !option || option.disabled) return model;
+    // In narrow panes the wrapped confirm button can land under the opening click.
+    const targetId = `pr-review:${menu.token}`;
+    if (
+      menu.state.screen === "confirm" &&
+      (option.id === "confirm" || option.id === "cancel") &&
+      detectDoubleClick(model.lastClick, targetId, at).isDoubleClick
+    )
+      return model;
+    const lastClick =
+      option.id === "merge" || option.id === "queue"
+        ? { targetId, timestamp: at }
+        : null;
     return choosePrMenuOption(
-      { ...model, prMenu: { ...menu, selected: index } },
+      { ...model, lastClick, prMenu: { ...menu, selected: index } },
       option.id,
     );
   },

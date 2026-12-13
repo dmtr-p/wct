@@ -1,6 +1,7 @@
 import { Schema } from "effect";
+import { prIdentity } from "./identities";
 
-export { prIdentity } from "./identities";
+export { prIdentity };
 
 export const PrLifecycle = Schema.Literals(["OPEN", "MERGED", "CLOSED"]);
 export type PrLifecycle = typeof PrLifecycle.Type;
@@ -68,6 +69,31 @@ export const PrFacts = Schema.Struct({
   lastError: Schema.NullOr(Schema.String),
 });
 export type PrFacts = typeof PrFacts.Type;
+
+export function samePrRevision(a: PrFacts, b: PrFacts): boolean {
+  return (
+    prIdentity(a) === prIdentity(b) &&
+    a.state === b.state &&
+    a.headOid !== null &&
+    a.headOid === b.headOid
+  );
+}
+
+export function retainReviewDetails(
+  fresh: PrFacts,
+  previous: PrFacts,
+): PrFacts {
+  if (
+    !samePrRevision(fresh, previous) ||
+    fresh.reviewDecision !== previous.reviewDecision
+  )
+    return fresh;
+  return {
+    ...fresh,
+    reviews: fresh.reviews ?? previous.reviews,
+    threads: fresh.threads ?? previous.threads,
+  };
+}
 
 export function normalizeReviewDecision(
   value: unknown,

@@ -63,7 +63,8 @@ updates the repository incrementally. Press `r` in the tree for full discovery.
 
 The review screen shows the source, destination and commit. Use the arrow
 keys to change methods when several are available. Press `y` or click the
-named action to confirm, or Escape to go back. Enter cannot submit a merge.
+named action to confirm, or Escape to go back. Neither Enter nor a double-click
+on the action that opens the review can submit a merge.
 The TUI verifies the PR and branch rules before submitting. If they changed,
 review the updated action and confirm again. Queue submission reports a queued
 result until GitHub reports the merge.

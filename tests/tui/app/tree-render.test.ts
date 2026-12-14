@@ -6,7 +6,10 @@ import type { PrFacts } from "../../../src/services/pr-model";
 import { workspaceSessionTarget } from "../../../src/services/session-identity";
 import type { TmuxPaneInfo } from "../../../src/services/tmux";
 import { App } from "../../../src/tui/app/App";
-import { CommandsLayer } from "../../../src/tui/app/commands";
+import {
+  CommandsLayer,
+  FetchMergeSnapshot,
+} from "../../../src/tui/app/commands";
 import { derive } from "../../../src/tui/app/derive";
 import { AppMessage } from "../../../src/tui/app/messages";
 import type { AppModel } from "../../../src/tui/app/model";
@@ -70,6 +73,24 @@ function testLayer(repos: RepoInfo[], refreshes: unknown[][] = []) {
     }),
   );
   return CommandsLayer.pipe(
+    Layer.merge(
+      FetchMergeSnapshot.toLayer(({ token, pr }) =>
+        Effect.succeed(
+          AppMessage.LoadedMergeSnapshot({
+            token,
+            snapshot: {
+              pr,
+              queueRequired: pr.isMergeQueueEnabled,
+              methods: pr.isMergeQueueEnabled
+                ? null
+                : ["SQUASH", "REBASE", "MERGE"],
+              configurationError: null,
+            },
+            error: null,
+          }),
+        ),
+      ),
+    ),
     Layer.provideMerge(
       Layer.mergeAll(observation, prHub, agents, WaitCancellationsLayer),
     ),
@@ -540,6 +561,35 @@ describe("inline confirmations on screen", () => {
 });
 
 describe("PR menu on screen", () => {
+  test("a short terminal gives the merge confirmation priority over a full tree", async () => {
+    const result = await run(
+      { repos: [features(16)], width: 30, height: 15 },
+      (app) =>
+        Effect.gen(function* () {
+          const pr = prFacts({ headRefName: "feature/" + "x".repeat(60) });
+          yield* send(
+            app,
+            AppMessage.ChangedPrState({ state: prState("feature/0", pr) }),
+          );
+          yield* presses(app, "down", "down", "right", "down", "p");
+          yield* app.settle;
+          const opening = lines(app).findIndex((line) =>
+            line.includes("Review merge"),
+          );
+          if (opening < 0) throw new Error("Missing merge action");
+          yield* app.click(6, opening);
+          return { opening, rows: lines(app) };
+        }),
+    );
+    const frame = result.rows.join("\n");
+    expect(frame).toContain("→ main");
+    expect(frame).toContain("Commit abc123");
+    expect(frame).toContain("Merge commit");
+    expect(
+      result.rows.findIndex((line) => line.includes("y: Squash and merge")),
+    ).toBeGreaterThan(result.opening);
+  });
+
   test.each([false, true])(
     "a narrow queue confirmation stays visible below the opening click (long branches %s)",
     async (long) => {

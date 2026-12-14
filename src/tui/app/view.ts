@@ -947,7 +947,10 @@ function footer(h: H, model: AppModel, derived: Derived) {
   if (mode.type === "Shortcuts")
     return h.box.key("shortcuts").children(shortcutsModal(h, model));
   if (mode.type === "PrMenu")
-    return h.box.key("pr-menu").children(prMenuModal(h, model));
+    return h.box
+      .key("pr-menu")
+      .style({ flexShrink: 0 })
+      .children(prMenuModal(h, model));
   const confirming =
     derived.confirmationMode !== null || derived.agentConfirmationMode !== null;
   return h.box

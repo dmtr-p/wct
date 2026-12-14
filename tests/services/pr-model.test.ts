@@ -71,7 +71,7 @@ describe("PR fact normalization boundaries", () => {
       isMergeQueueEnabled: true,
       isQueued: true,
       checks: [
-        { name: "required", outcome: "passed", required: true },
+        { id: "CR_1", name: "required", outcome: "passed", required: true },
         { name: "optional", outcome: "cancelled", required: false },
         { name: "unknown", outcome: "unknown", required: null },
       ],

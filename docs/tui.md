@@ -56,8 +56,10 @@ request in GitHub's overall decision. Stale PRs never show as ready.
 Press Right on the PR to see change requests, unresolved thread counts and
 individual checks that did not pass. A `+` after a count indicates a partial
 list. Enter on a change request opens the review using an executable named by
-`GH_BROWSER` or `BROWSER`, or the system browser opener. If the opener fails,
-the TUI opens the PR through `gh`. Left collapses the details.
+`GH_BROWSER` or `BROWSER`, or the system browser opener. If the opener fails
+to start or exits unsuccessfully within one second, the TUI opens the PR
+through `gh`. A browser that stays open runs independently of the TUI.
+Left collapses the details.
 
 Press `p` to see PR actions. **Ready** describes the available PR facts.
 The menu checks branch rules before offering **Review merge…** or **Review

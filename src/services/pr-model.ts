@@ -15,6 +15,7 @@ export const CheckOutcome = Schema.Literals([
 export type CheckOutcome = typeof CheckOutcome.Type;
 
 export const PrCheck = Schema.Struct({
+  id: Schema.optional(Schema.String),
   name: Schema.String,
   outcome: CheckOutcome,
   required: Schema.NullOr(Schema.Boolean),
@@ -228,6 +229,7 @@ export function hydratePrFacts(value: unknown): PrFacts | null {
         )
           checksComplete = false;
         return {
+          ...(typeof check.id === "string" && check.id ? { id: check.id } : {}),
           name: typeof check.name === "string" ? check.name : "unknown",
           outcome,
           required: typeof check.required === "boolean" ? check.required : null,

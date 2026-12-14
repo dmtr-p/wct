@@ -638,18 +638,29 @@ describe("review details", () => {
           },
         },
         p1: detail(undefined, { number: 43, id: "PR_43" }),
+        p2: detail(undefined, { number: 44, id: "PR_44" }),
       }),
     );
-    const [first] = await runBunPromise(
-      fetchPrDetails("/repo", "owner/repo", [
-        prFacts(),
-        prFacts({ number: 43, state: "MERGED" }),
-      ]),
+    const [first, , candidate] = await runBunPromise(
+      fetchPrDetails(
+        "/repo",
+        "owner/repo",
+        [
+          prFacts(),
+          prFacts({ number: 43, state: "MERGED" }),
+          prFacts({ number: 44 }),
+        ],
+        (pr) => pr.number !== 44,
+      ),
     );
     expect(exec).toHaveBeenCalledTimes(1);
     const query = exec.mock.calls[0]?.[1]?.join(" ");
     expect(query).toContain("r0: pullRequest(number: 42) { id headRefOid");
     expect(query).not.toContain("r1:");
+    expect(query).toContain("p2: pullRequest(number: 44)");
+    expect(query).not.toContain("r2:");
+    expect(candidate?.checksComplete).toBe(true);
+    expect(candidate?.reviewDetailsUnavailable).toBeUndefined();
     expect(query).toContain("latestOpinionatedReviews(first: 30)");
     expect(query).toContain("reviewThreads(first: 100)");
     expect(first).toMatchObject({
@@ -840,20 +851,33 @@ describe("verified PR check pages", () => {
 
   test("combines unchanged-head pages and detects repeated cursors", async () => {
     const first = detail({
-      nodes: [{ name: "one", conclusion: "SUCCESS", status: "COMPLETED" }],
+      nodes: [
+        { id: "CR_1", name: "one", conclusion: "SUCCESS", status: "COMPLETED" },
+      ],
       pageInfo: { hasNextPage: true, endCursor: "next" },
+    });
+    const second = detail({
+      nodes: [{ id: "SC_2", context: "one", state: "FAILURE" }],
+      pageInfo: { hasNextPage: false },
     });
     exec
       .mockReturnValueOnce(respond({ p0: first }))
-      .mockReturnValueOnce(respond({ p: detail() }));
+      .mockReturnValueOnce(respond({ p: second }));
     expect(
       (
         await runBunPromise(fetchPrDetails("/repo", "owner/repo", [prFacts()]))
       )[0],
     ).toMatchObject({
       checksComplete: true,
-      checks: [{ name: "one", outcome: "passed" }],
+      checks: [
+        { id: "CR_1", name: "one", outcome: "passed" },
+        { id: "SC_2", name: "one", outcome: "failed" },
+      ],
     });
+    for (const [, args] of exec.mock.calls) {
+      expect(args?.join(" ")).toContain("on CheckRun { id ");
+      expect(args?.join(" ")).toContain("on StatusContext { id ");
+    }
     exec.mockReset();
     exec
       .mockReturnValueOnce(respond({ p0: first }))
@@ -1326,46 +1350,55 @@ describe("PR checkout support", () => {
     ]);
   });
 
-  test.each([true, false])(
-    "review links use the configured browser and fall back to gh on failure (success %s)",
-    async (success) => {
-      const pr = "https://github.com/base/repo/pull/150";
-      const url = pr + "#pullrequestreview-123";
-      vi.stubEnv("GH_BROWSER", process.execPath);
-      try {
-        exec.mockReturnValueOnce(
-          success
-            ? ok("")
-            : Effect.fail(
-                new ProcessExitError({
-                  command: process.execPath,
-                  args: [url],
-                  stdout: "",
-                  stderr: "No display",
-                  exitCode: 1,
-                }),
-              ),
-        );
-        exec.mockReturnValueOnce(ok(""));
-        await runBunPromise(
-          liveGitHubService.openPrInBrowser("/repo", 150, url),
-        );
-        expect(exec.mock.calls[0]).toEqual([
-          process.execPath,
-          [url],
-          { cwd: "/repo" },
-        ]);
-        expect(exec).toHaveBeenCalledTimes(success ? 1 : 2);
-        if (!success)
-          expect(exec.mock.calls[1]).toEqual([
-            "gh",
-            ["pr", "view", "--web", pr],
-            { cwd: "/repo" },
-          ]);
-      } finally {
-        vi.unstubAllEnvs();
-      }
-    },
+  it.effect.each(["running", "success", "nonzero", "spawn failure"] as const)(
+    "review links hand off to the browser and only fall back on launch failure (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const pr = "https://github.com/base/repo/pull/150";
+        const url = pr + "#pullrequestreview-123";
+        const unref = vi.fn();
+        const kill = vi.fn();
+        const spawn = vi.spyOn(Bun, "spawn").mockImplementation(() => {
+          if (outcome === "spawn failure") throw new Error("Cannot launch");
+          return {
+            exited:
+              outcome === "running"
+                ? Promise.withResolvers<number>().promise
+                : Promise.resolve(outcome === "success" ? 0 : 1),
+            unref,
+            kill,
+          } as unknown as ReturnType<typeof Bun.spawn>;
+        });
+        vi.stubEnv("GH_BROWSER", process.execPath);
+        try {
+          exec.mockReturnValueOnce(ok(""));
+          const fiber = yield* Effect.forkChild(
+            provideBunServices(
+              liveGitHubService.openPrInBrowser("/repo", 150, url),
+            ),
+          );
+          if (outcome === "running") yield* TestClock.adjust("15 seconds");
+          yield* Fiber.join(fiber);
+          expect(spawn).toHaveBeenCalledWith([process.execPath, url], {
+            cwd: "/repo",
+            detached: true,
+            stdio: ["ignore", "ignore", "ignore"],
+          });
+          if (outcome !== "spawn failure") expect(unref).toHaveBeenCalledOnce();
+          expect(kill).not.toHaveBeenCalled();
+          const fallback = outcome === "spawn failure" || outcome === "nonzero";
+          expect(exec).toHaveBeenCalledTimes(fallback ? 1 : 0);
+          if (fallback)
+            expect(exec.mock.calls[0]).toEqual([
+              "gh",
+              ["pr", "view", "--web", pr],
+              { cwd: "/repo" },
+            ]);
+        } finally {
+          spawn.mockRestore();
+          vi.unstubAllEnvs();
+        }
+      }),
   );
 
   test("openPrInBrowser reports a gh failure", async () => {

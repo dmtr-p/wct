@@ -50,6 +50,7 @@ function parseChecks(page: ContextPage): PrCheck[] {
     const c =
       node && typeof node === "object" ? (node as Record<string, unknown>) : {};
     return {
+      ...(typeof c.id === "string" && c.id ? { id: c.id } : {}),
       name:
         typeof c.name === "string"
           ? c.name
@@ -132,7 +133,7 @@ function summaryPage(value: unknown) {
 
 function prFragment(number: number, cursor?: string): string {
   const after = cursor ? `, after: ${JSON.stringify(cursor)}` : "";
-  return `id number baseRepository { nameWithOwner } headRefOid mergeable mergeStateStatus reviewDecision isMergeQueueEnabled mergeQueueEntry { id } commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100${after}) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion isRequired(pullRequestNumber: ${number}) } ... on StatusContext { context state isRequired(pullRequestNumber: ${number}) } } } } } } }`;
+  return `id number baseRepository { nameWithOwner } headRefOid mergeable mergeStateStatus reviewDecision isMergeQueueEnabled mergeQueueEntry { id } commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100${after}) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { id name status conclusion isRequired(pullRequestNumber: ${number}) } ... on StatusContext { id context state isRequired(pullRequestNumber: ${number}) } } } } } } }`;
 }
 
 function unwrapPage(raw: unknown) {

@@ -881,11 +881,15 @@ function prMenuModal(h: H, model: AppModel) {
         ? option.compactLabel
         : option.label,
     );
-    const wrap =
-      warning || id === "target" || id === "description" || id === "submitting";
-    const lines = wrap
-      ? wrapText(label, available)
-      : [truncateBranch(label, available)];
+    const wrap = warning || id === "description" || id === "submitting";
+    const lines =
+      option.stackedLabels && displayWidth(label) > available
+        ? option.stackedLabels.map((line) =>
+            truncateBranch(terminalSingleLine(line), available),
+          )
+        : wrap
+          ? wrapText(label, available)
+          : [truncateBranch(label, available)];
     const prefix = selected && state.screen !== "confirm" ? "▸ " : "  ";
     for (const [i, text] of lines.entries())
       rows.push(

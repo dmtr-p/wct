@@ -200,7 +200,7 @@ export function derivePrPresentation(pr: PrFacts): PrPresentation {
               ? "optional"
               : "requirement unknown";
         details.push({
-          key: `check:${i}`,
+          key: `check:${check.id ?? `index:${i}`}`,
           text: terminalSingleLine(
             `${check.outcome} · ${required} · ${check.name}`,
           ),
@@ -238,8 +238,6 @@ function truncateSegments(
   segments: PrTextSegment[],
   width: number,
 ): PrTextSegment[] {
-  if (displayWidth(segments.map((segment) => segment.text).join("")) <= width)
-    return segments;
   if (width <= 0) return [];
   const result: PrTextSegment[] = [];
   let remaining = width - 1;
@@ -271,8 +269,21 @@ export function compactPrSegments(
   width: number,
   expanded = false,
 ): PrTextSegment[] {
-  const { primary, stale, review, checks } = presentation;
   const columns = prColumns(width);
+  let row = layoutPrSegments(number, presentation, width, expanded, columns);
+  if (columns && row.used > width)
+    row = layoutPrSegments(number, presentation, width, expanded, null);
+  return row.used <= width ? row.parts : truncateSegments(row.parts, width);
+}
+
+function layoutPrSegments(
+  number: number,
+  presentation: PrPresentation,
+  width: number,
+  expanded: boolean,
+  columns: ReturnType<typeof prColumns>,
+) {
+  const { primary, stale, review, checks } = presentation;
   const num = number > 0 ? `#${number}` : "#?";
   const arrow = expanded ? "▾ " : "▸ ";
   const parts: PrTextSegment[] = [];
@@ -287,9 +298,10 @@ export function compactPrSegments(
     push({ kind: "plain", text: (columns ? "     " : "  ") + arrow });
   push({ kind: "number", text: num });
   space(columns?.merge);
+  const status = stale && primary !== "stale" ? primary + " · stale" : primary;
   push({
     kind: stale ? "stale" : "status",
-    text: stale && primary !== "stale" ? primary + " · stale" : primary,
+    text: stale && used + displayWidth(status) > width ? "stale" : status,
     tone: presentation.tone,
   });
   if (review) {
@@ -321,5 +333,5 @@ export function compactPrSegments(
       });
     }
   }
-  return truncateSegments(parts, width);
+  return { parts, used };
 }

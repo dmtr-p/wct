@@ -33,6 +33,7 @@ interface PrMenuOption {
   id: string;
   label: string;
   compactLabel?: string;
+  stackedLabels?: string[];
   disabled?: boolean;
 }
 
@@ -102,6 +103,7 @@ export function prMenuOptions(menu: PrMenuState | null): PrMenuOption[] {
         {
           id: "target",
           label: `${pr.headRefName} → ${pr.baseRefName ?? "?"}`,
+          stackedLabels: [pr.headRefName, `→ ${pr.baseRefName ?? "?"}`],
           disabled: true,
         },
         {

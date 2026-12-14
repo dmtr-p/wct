@@ -198,6 +198,47 @@ describe("PR status derivation", () => {
     ).toContain("checks ?");
   });
 
+  test.each(["MERGED", "CLOSED"] as const)(
+    "stale %s rows keep the warning when the lifecycle label does not fit",
+    (state) => {
+      const status = derivePrPresentation(
+        facts({ state, lastError: "offline" }),
+      );
+      expect(compactPrText(150, status, 18)).toBe("#150 stale");
+      expect(compactPrText(150, status, 19)).toBe(
+        `#150 ${state.toLowerCase()} · stale`,
+      );
+    },
+  );
+
+  test("column padding never displaces a check count that fits unaligned", () => {
+    const outcomes = [
+      "passed",
+      "failed",
+      "pending",
+      "cancelled",
+      "unknown",
+    ] as const;
+    const status = derivePrPresentation(
+      facts({
+        reviewDecision: "CHANGES_REQUESTED",
+        checks: outcomes.flatMap((outcome) =>
+          Array.from({ length: outcome === "passed" ? 100 : 10 }, () => ({
+            name: "build",
+            outcome,
+            required: true,
+          })),
+        ),
+      }),
+    );
+    for (const width of [45, 46, 47, 65, 80]) {
+      const row = compactPrText(150, status, width);
+      expect(row).toContain("✓100 ✗10 ◌10 ⊘10 ?10");
+      expect(displayWidth(row)).toBeLessThanOrEqual(width);
+    }
+    expect(compactPrText(150, status, 80).indexOf("✓100")).toBe(52);
+  });
+
   test("closed and merged PRs omit live signals", () => {
     const row = compactPrText(
       150,

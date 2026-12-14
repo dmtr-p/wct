@@ -130,6 +130,33 @@ describe("PR rows", () => {
     expect(kindOf(send(expanded.model, key("left")).model)).toBe("pr");
   });
 
+  test("selection follows a check when same-named checks reorder", () => {
+    const lint = {
+      id: "CR_1",
+      name: "lint",
+      required: true,
+      outcome: "failed",
+    } as const;
+    const other = { ...lint, id: "CR_2", required: false };
+    const before = withAssociation({ pr: { ...PR, checks: [lint, other] } });
+    const expanded = send(
+      onFirstDetail(before),
+      ...keys("right", "down", "down"),
+    ).model;
+    expect(selected(expanded)).toMatchObject({
+      label: "failed · required · lint",
+    });
+    const refreshed = withAssociation({ pr: { ...PR, checks: [other, lint] } });
+    const after = send(
+      expanded,
+      AppMessage.ChangedPrState({ state: refreshed.pr }),
+    ).model;
+    expect(after.nav.selectedIndex).toBe(expanded.nav.selectedIndex + 1);
+    expect(selected(after)).toMatchObject({
+      label: "failed · required · lint",
+    });
+  });
+
   test("a newer PR hint without a matching candidate cannot activate the parent", () => {
     const model = send(
       onFirstDetail(withAssociation({ pr: PR, newerOpenPr: 9 })),

@@ -540,32 +540,49 @@ describe("inline confirmations on screen", () => {
 });
 
 describe("PR menu on screen", () => {
-  test("a narrow queue confirmation stays below the opening click", async () => {
-    const result = await run(
-      { repos: [repo()], width: 24, height: 24 },
-      (app) =>
-        Effect.gen(function* () {
-          yield* send(
-            app,
-            AppMessage.ChangedPrState({
-              state: prState("feature", prFacts({ isMergeQueueEnabled: true })),
-            }),
-          );
-          yield* presses(app, "down", "down", "right", "down", "p");
-          yield* app.settle;
-          const opening = lines(app).findIndex((line) =>
-            line.includes("Review queue"),
-          );
-          if (opening < 0) throw new Error("Missing queue action");
-          yield* app.click(6, opening);
-          const confirm = lines(app).findIndex((line) =>
-            line.includes("y: Queue"),
-          );
-          return { opening, confirm };
-        }),
-    );
-    expect(result.confirm).toBeGreaterThan(result.opening);
-  });
+  test.each([false, true])(
+    "a narrow queue confirmation stays visible below the opening click (long branches %s)",
+    async (long) => {
+      const result = await run(
+        { repos: [repo()], width: 24, height: 24 },
+        (app) =>
+          Effect.gen(function* () {
+            yield* send(
+              app,
+              AppMessage.ChangedPrState({
+                state: prState(
+                  "feature",
+                  prFacts({
+                    isMergeQueueEnabled: true,
+                    headRefName: long
+                      ? "feature/" + "x".repeat(200)
+                      : "feature",
+                    baseRefName: long ? "release/" + "y".repeat(200) : "main",
+                  }),
+                ),
+              }),
+            );
+            yield* presses(app, "down", "down", "right", "down", "p");
+            yield* app.settle;
+            const opening = lines(app).findIndex((line) =>
+              line.includes("Review queue"),
+            );
+            if (opening < 0) throw new Error("Missing queue action");
+            yield* app.click(6, opening);
+            const confirm = lines(app).findIndex((line) =>
+              line.includes("y: Queue"),
+            );
+            return { opening, confirm, frame: app.captureFrame() };
+          }),
+      );
+      if (long) {
+        expect(result.frame).toContain("feature/xxxxxxxxx…");
+        expect(result.frame).toContain("→ release/yyyyyyy…");
+      } else expect(result.frame).toContain("feature → main");
+      expect(result.frame).toContain("Commit abc123");
+      expect(result.confirm).toBeGreaterThan(result.opening);
+    },
+  );
 
   test("p on a PR row opens the menu and clicking an option runs it", async () => {
     const refreshes: unknown[][] = [];

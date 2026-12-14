@@ -1,5 +1,5 @@
 import type { BunServices } from "@effect/platform-bun";
-import { Clock, Context, Effect } from "effect";
+import { Clock, Context, Effect, Option } from "effect";
 import {
   captureBunService,
   type ServiceImplementation,
@@ -355,7 +355,7 @@ export const liveGitHubService: GitHubServiceImplementation = {
       "gh",
       ["pr", "view", "--web", target || String(number)],
       { cwd: repoPath },
-    );
+    ).pipe(Effect.asVoid);
     // Leave browser commands with flags or placeholders to gh. Never invoke a shell.
     const configured = process.env.GH_BROWSER || process.env.BROWSER;
     const opener = configured
@@ -365,14 +365,27 @@ export const liveGitHubService: GitHubServiceImplementation = {
         : "xdg-open";
     const command =
       review && opener
-        ? execProcess(opener, [url], { cwd: repoPath }).pipe(
-            Effect.timeout("10 seconds"),
-            Effect.catch(() => openPr),
+        ? Effect.tryPromise(() => {
+            // The opener may be the browser itself. Observe startup failures
+            // without tying the browser's lifetime to the TUI or its timeout.
+            const child = Bun.spawn([opener, url], {
+              cwd: repoPath,
+              detached: true,
+              stdio: ["ignore", "ignore", "ignore"],
+            });
+            child.unref();
+            return child.exited;
+          }).pipe(
+            Effect.timeoutOption("1 second"),
+            Effect.matchEffect({
+              onFailure: () => openPr,
+              onSuccess: (exit) =>
+                Option.isSome(exit) && exit.value !== 0 ? openPr : Effect.void,
+            }),
           )
         : openPr;
     return command.pipe(
       Effect.timeout("30 seconds"),
-      Effect.asVoid,
       Effect.mapError((error) =>
         commandError(
           "pr_error",

@@ -333,7 +333,11 @@ describe("AddProjectModal terminal", () => {
         { width: 100, height: 24 },
       );
       assert.include(app.captureFrame(), "Add Project");
-      assert.include(app.captureFrame(), "~/");
+      const path = app.setup
+        .captureSpans()
+        .lines.flatMap((line) => line.spans)
+        .find((span) => span.text.includes("~/"));
+      assert.strictEqual(path?.fg.intent, "default");
 
       yield* app.pressKey(BACKSPACE);
       yield* app.pressKey(BACKSPACE);

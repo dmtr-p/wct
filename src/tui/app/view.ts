@@ -1,5 +1,5 @@
 import type { OpenTui } from "@effect/ui-opentui";
-import { TextAttributes } from "@opentui/core";
+import { type ColorInput, TextAttributes } from "@opentui/core";
 import { agentPaneLabel, type AgentState } from "../../services/agent-model";
 import { worktreeIdentityKey } from "../../services/identities";
 import {
@@ -8,6 +8,7 @@ import {
   worktreeSessionName,
 } from "../../services/session-identity";
 import { formatSync } from "../../services/worktree-service";
+import { colors } from "../colors";
 import {
   confirmationQuestionLines,
   type ConfirmMode,
@@ -23,7 +24,7 @@ import {
 } from "../lifecycle";
 import { prMenuOptions, prMenuTitle } from "../pr-actions";
 import { PR_SUBROW_INDENT } from "../pr-layout";
-import { compactPrSegments, PR_COLORS, prColumns } from "../pr-status";
+import { compactPrSegments, prColumns, type PrTone } from "../pr-status";
 import {
   isInertTreeItem,
   isWorktreeEffectivelyExpanded,
@@ -45,7 +46,6 @@ import type { AppModel } from "./model";
 
 type H = OpenTui.H<AppMessage>;
 
-const SELECTED_ROW_BACKGROUND = "cyan";
 const SELECTED_ROW_FOREGROUND = "#f2f2f2";
 // A selected PR still needs independent colors for merge, review and checks.
 const SELECTED_PR_COLORS = {
@@ -54,13 +54,10 @@ const SELECTED_PR_COLORS = {
   yellow: "#f9e2af",
   mauve: "#cba6f7",
   muted: "#bac2de",
-} satisfies Record<keyof typeof PR_COLORS, string>;
-const ACCENT = "cyan";
-const MUTED = "#6c6f85";
+} satisfies Record<PrTone, string>;
 
 interface SpanStyle {
-  readonly fg?: string | undefined;
-  readonly bg?: string | undefined;
+  readonly fg?: ColorInput | undefined;
   readonly bold?: boolean | undefined;
   readonly dim?: boolean | undefined;
   readonly inverse?: boolean | undefined;
@@ -77,8 +74,7 @@ function attributes(style: SpanStyle): number {
 const span = (h: H, text: string, style: SpanStyle = {}) =>
   h.span
     .style({
-      ...(style.fg ? { fg: style.fg } : {}),
-      ...(style.bg ? { bg: style.bg } : {}),
+      fg: style.fg ?? colors.text,
       attributes: attributes(style),
     })
     .children(text);
@@ -92,7 +88,7 @@ const line = (h: H, ...spans: ReturnType<typeof span>[]) =>
 const rowBox = (
   h: H,
   selected: boolean,
-  backgroundColor = SELECTED_ROW_BACKGROUND,
+  backgroundColor: ColorInput = colors.accent,
 ) =>
   h.box.style({
     height: 1,
@@ -119,7 +115,7 @@ function header(h: H, model: AppModel) {
       .on("mouseout", AppMessage.HoveredHeader({ target: null }))
       .children(
         span(h, label, {
-          fg: ACCENT,
+          fg: colors.accent,
           bold: true,
           inverse: model.hoveredHeader === target,
         }),
@@ -164,12 +160,14 @@ function confirmBox(
     h.text
       .style({ wrapMode: "none" })
       .on("mousedown", message)
-      .children(span(h, label, destructive ? { fg: "red" } : { dim: true }));
+      .children(
+        span(h, label, destructive ? { fg: colors.red } : { dim: true }),
+      );
   return h.box
     .style({
       border: true,
       borderStyle: "rounded",
-      borderColor: "red",
+      borderColor: colors.red,
       flexDirection: "column",
       width,
       flexShrink: 0,
@@ -253,7 +251,7 @@ function worktreeLine(
     span(h, prefix, { fg }),
     span(h, expandIcon, { fg, dim: !active }),
     span(h, indicator, {
-      fg: isSelected ? fg : options.hasSession ? "green" : "gray",
+      fg: isSelected ? fg : options.hasSession ? colors.green : colors.muted,
     }),
     span(h, ` ${label}`, { fg, bold: active }),
     span(h, attached, { fg, dim: !active, bold: isHovered }),
@@ -285,7 +283,7 @@ function detailLine(
     }
     case "pr": {
       const { presentation, pr, expanded } = item.meta;
-      const colors = isSelected ? SELECTED_PR_COLORS : PR_COLORS;
+      const prColors = isSelected ? SELECTED_PR_COLORS : colors;
       const segments = compactPrSegments(
         pr.number,
         presentation,
@@ -302,9 +300,9 @@ function detailLine(
               segment.tone === "red",
             fg:
               presentation.stale && segment.kind !== "number"
-                ? colors.muted
+                ? prColors.muted
                 : segment.tone
-                  ? colors[segment.tone]
+                  ? prColors[segment.tone]
                   : isSelected
                     ? "#89dceb"
                     : undefined,
@@ -326,7 +324,7 @@ function detailLine(
           indent +
             truncateBranch(prLine ?? item.label, maxWidth - indent.length),
           {
-            fg: isSelected ? fg : PR_COLORS[item.meta.tone ?? "muted"],
+            fg: isSelected ? fg : colors[item.meta.tone ?? "muted"],
           },
         ),
       );
@@ -417,7 +415,7 @@ function treeRowContent(h: H, row: TreeRow, ctx: RowContext) {
       return line(
         h,
         span(h, lifecycleProgressContent(row.phase, maxWidth, canCancel), {
-          fg: "yellow",
+          fg: colors.yellow,
         }),
       );
     }
@@ -433,7 +431,7 @@ function treeRowContent(h: H, row: TreeRow, ctx: RowContext) {
         span(
           h,
           wt.changedFiles > 0 ? `${hasSync ? " " : ""}~${wt.changedFiles}` : "",
-          { fg: "yellow" },
+          { fg: colors.yellow },
         ),
       );
     }
@@ -483,9 +481,12 @@ function treeRowContent(h: H, row: TreeRow, ctx: RowContext) {
       return line(
         h,
         span(h, " ", { fg }),
-        span(h, project, { fg: isSelected ? fg : "yellow", bold: active }),
+        span(h, project, { fg: isSelected ? fg : colors.yellow, bold: active }),
         span(h, refreshSuffix, { fg, dim: !active }),
-        span(h, errorSuffix, { fg: isSelected ? fg : "yellow", bold: active }),
+        span(h, errorSuffix, {
+          fg: isSelected ? fg : colors.yellow,
+          bold: active,
+        }),
         span(h, heading, { fg, dim: true }),
       );
     }
@@ -592,7 +593,7 @@ function treeView(h: H, model: AppModel, derived: Derived) {
     const background =
       item?.type === "detail" && item.detailKind === "pr"
         ? "#26354a"
-        : SELECTED_ROW_BACKGROUND;
+        : colors.accent;
     let box = rowBox(h, selected, background).key(`row:${rowIndex}`);
     if (selectable && row.itemIndex !== null) {
       const itemIndex = row.itemIndex;
@@ -620,11 +621,11 @@ function treeView(h: H, model: AppModel, derived: Derived) {
 
 // --- Agents -----------------------------------------------------------------
 
-const STATE_COLORS: Record<AgentState, string> = {
-  working: "yellow",
-  blocked: "red",
-  idle: "green",
-  unknown: "gray",
+const STATE_COLORS: Record<AgentState, ColorInput> = {
+  working: colors.yellow,
+  blocked: colors.red,
+  idle: colors.green,
+  unknown: colors.muted,
 };
 const STATE_MARKERS: Record<AgentState, string> = {
   working: "●",
@@ -655,7 +656,7 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
           }`,
           maxWidth,
         ),
-        { fg: "yellow" },
+        { fg: colors.yellow },
       ),
     ),
   );
@@ -759,7 +760,7 @@ const modalBox = (h: H, title: string, width: number) =>
     .style({
       border: true,
       borderStyle: "rounded",
-      borderColor: ACCENT,
+      borderColor: colors.accent,
       flexDirection: "column",
       width,
       flexShrink: 0,
@@ -804,7 +805,7 @@ const AGENT_SHORTCUTS = [
 function shortcutsModal(h: H, model: AppModel) {
   return modalBox(h, "Shortcuts", Math.min(model.width, 60)).children(
     ...(model.agentsView ? AGENT_SHORTCUTS : SHORTCUTS).map(([key, text]) =>
-      line(h, span(h, key.padEnd(11), { fg: ACCENT }), span(h, text)),
+      line(h, span(h, key.padEnd(11), { fg: colors.accent }), span(h, text)),
     ),
     h.box
       .style({ marginTop: 1, height: 1 })
@@ -856,7 +857,7 @@ function prMenuModal(h: H, model: AppModel) {
             ...methods.map((method) => {
               const chosen = method.id === `method:${state.method}`;
               return button(options.indexOf(method), method.label, method.id, {
-                fg: chosen ? ACCENT : undefined,
+                fg: chosen ? colors.accent : undefined,
                 bold: chosen,
               });
             }),
@@ -894,17 +895,24 @@ function prMenuModal(h: H, model: AppModel) {
     for (const [i, text] of lines.entries())
       rows.push(
         button(index, prefix + text, `${id}:${i}`, {
-          fg: active ? ACCENT : warning ? "yellow" : muted ? MUTED : undefined,
+          fg: active
+            ? colors.accent
+            : warning
+              ? colors.yellow
+              : muted
+                ? colors.muted
+                : undefined,
           bold: active || id === "summary",
         }),
       );
   }
   return modalBox(h, prMenuTitle(state), width).children(
     ...rows,
-    options.length === 0 && line(h, span(h, "No matching PRs", { fg: MUTED })),
+    options.length === 0 &&
+      line(h, span(h, "No matching PRs", { fg: colors.muted })),
     state.screen !== "submitting" &&
       state.screen !== "confirm" &&
-      line(h, span(h, "esc:close", { fg: MUTED })),
+      line(h, span(h, "esc:close", { fg: colors.muted })),
   );
 }
 
@@ -919,9 +927,13 @@ function statusBar(h: H, model: AppModel, derived: Derived) {
     return h.box.style({ flexDirection: "column", flexShrink: 0 }).children(
       divider,
       h.box.style({ flexDirection: "row", height: 1 }).children(
-        line(h, span(h, "/", { fg: ACCENT })),
+        line(h, span(h, "/", { fg: colors.accent })),
         h.input
-          .style({ flexGrow: 1, textColor: ACCENT })
+          .style({
+            flexGrow: 1,
+            textColor: colors.accent,
+            cursorColor: colors.accent,
+          })
           .value(model.searchQuery)
           .focused(true)
           .on("input", ({ value }) => AppMessage.UpdatedSearch({ value })),
@@ -935,7 +947,7 @@ function statusBar(h: H, model: AppModel, derived: Derived) {
     );
   if (mode.type === "Navigate" || mode.type === "Expanded")
     return repoError
-      ? line(h, span(h, `⚠ ${toSingleLine(repoError)}`, { fg: "yellow" }))
+      ? line(h, span(h, `⚠ ${toSingleLine(repoError)}`, { fg: colors.yellow }))
       : null;
   return null;
 }
@@ -958,21 +970,23 @@ function footer(h: H, model: AppModel, derived: Derived) {
     .style({ flexDirection: "column", flexShrink: 0 })
     .children(
       model.tmuxError && !model.actionError
-        ? line(h, span(h, toSingleLine(model.tmuxError), { fg: "yellow" }))
+        ? line(h, span(h, toSingleLine(model.tmuxError), { fg: colors.yellow }))
         : null,
       model.actionError
         ? line(
             h,
-            span(h, toSingleLine(model.actionError.message), { fg: "red" }),
+            span(h, toSingleLine(model.actionError.message), {
+              fg: colors.red,
+            }),
           )
         : null,
       model.prOutcome
-        ? line(h, span(h, model.prOutcome, { fg: "#40a02b" }))
+        ? line(h, span(h, model.prOutcome, { fg: colors.green }))
         : null,
       derived.removalStatus
         ? line(
             h,
-            span(h, toSingleLine(derived.removalStatus), { fg: "yellow" }),
+            span(h, toSingleLine(derived.removalStatus), { fg: colors.yellow }),
           )
         : null,
       confirming ? null : statusBar(h, model, derived),

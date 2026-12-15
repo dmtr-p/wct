@@ -3,15 +3,7 @@ import { countChecks, type PrFacts } from "../services/pr-model";
 import { displayWidth, graphemeWidths } from "./utils/display-width";
 import { replaceTerminalControls, terminalSingleLine } from "./utils/truncate";
 
-export const PR_COLORS = {
-  green: "#40a02b",
-  red: "#d20f39",
-  yellow: "#df8e1d",
-  mauve: "#8839ef",
-  muted: "#6c6f85",
-} as const;
-
-export type PrTone = keyof typeof PR_COLORS;
+export type PrTone = "green" | "red" | "yellow" | "mauve" | "muted";
 
 export type PrPrimaryStatus =
   | "merged"

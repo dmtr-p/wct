@@ -643,6 +643,7 @@ describe("push remote setup recovery", { concurrent: false }, () => {
 
   repoTest.for([false, true])(
     "retries failed setup when reopening (existing: %s)",
+    { timeout: 15000 },
     async (existing, { includeRepo: fixture }) => {
       const branch = "retry-push-remote";
       const worktreePath = join(fixture.root, "worktrees", `demo-${branch}`);

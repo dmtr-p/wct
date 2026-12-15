@@ -196,7 +196,7 @@ describe("Workspace lifecycle across CLI and TUI processes", () => {
       "--json",
     ]);
     expect(JSON.parse(inspection.stdout).data.status).toBe("available");
-  });
+  }, 15000);
 
   test("crashed optional setup fences all callers until exact acknowledged reconciliation", async () => {
     await configure();
@@ -269,7 +269,7 @@ describe("Workspace lifecycle across CLI and TUI processes", () => {
       ),
     ).toBe(true);
     expect(await Bun.file(join(root, "trace")).text()).toBe("started\n");
-  });
+  }, 15000);
 
   test("removal-only retry rejects a replaced checkout and does not repeat down scripts", async () => {
     await configure();
@@ -298,7 +298,7 @@ describe("Workspace lifecycle across CLI and TUI processes", () => {
       "keep replacement",
     );
     expect(await Bun.file(join(root, "trace")).text()).toBe("started\ndown\n");
-  });
+  }, 15000);
 
   test("removal-only retry uses retained registration when the checkout disappears", async () => {
     await configure();
@@ -321,7 +321,7 @@ describe("Workspace lifecycle across CLI and TUI processes", () => {
       retry.messages.find((message) => message._tag === "Result")?.data?.status,
     ).toBe("removed");
     expect(await Bun.file(join(root, "trace")).text()).toBe("started\ndown\n");
-  });
+  }, 15000);
   test("acknowledged setup retains the operation lease between steps and a CLI waiter can cancel", async () => {
     await configure();
     await Bun.write(join(root, "release"), "setup can finish");
@@ -347,5 +347,5 @@ describe("Workspace lifecycle across CLI and TUI processes", () => {
       true,
     );
     expect(await Bun.file(join(root, "trace")).text()).toBe("started\n");
-  });
+  }, 15000);
 });

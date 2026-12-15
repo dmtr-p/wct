@@ -219,20 +219,23 @@ describe("WorkspaceService target resolution", () => {
 });
 
 describe("WorkspaceService open", () => {
+  let parentDir: string;
   let repoDir: string;
   let worktreeRoot: string;
 
   beforeEach(async () => {
-    repoDir = await mkdtemp(join(tmpdir(), "wct-workspace-open-repo-"));
+    // The config resolves ../worktrees relative to the repository.
+    parentDir = await mkdtemp(join(tmpdir(), "wct-workspace-open-"));
+    repoDir = join(parentDir, "repo");
+    worktreeRoot = join(parentDir, "worktrees");
+    await mkdir(repoDir);
     await prepareCopyRepo(repoDir);
-    worktreeRoot = join(repoDir, "..", "worktrees");
-    await mkdir(worktreeRoot, { recursive: true });
+    await mkdir(worktreeRoot);
     await writeConfig(repoDir);
   });
 
   afterEach(async () => {
-    await rm(repoDir, { recursive: true, force: true });
-    await rm(worktreeRoot, { recursive: true, force: true });
+    await rm(parentDir, { recursive: true, force: true });
   });
 
   function makeWorktreeService(
@@ -2259,6 +2262,7 @@ project_name: "myapp"
   test("down and close emit the stop phase before killSession, and only when a session exists", async () => {
     const worktree: WorktreeService = {
       ...shutdownWorktreeService,
+      getMainRepoPath: () => Effect.succeed(repoDir),
       isGitRepo: () => Effect.succeed(true),
       removeWorktree: (path) =>
         Effect.succeed({ _tag: "Removed" as const, path }),
@@ -2294,7 +2298,7 @@ project_name: "myapp"
           withTestServices(
             WorkspaceService.use((service) =>
               service.down({
-                path: join(realpathSync("/tmp"), "myapp-feature"),
+                path: join(worktreeRoot, "myapp-feature"),
                 reporter,
               }),
             ),
@@ -2307,7 +2311,7 @@ project_name: "myapp"
         withTestServices(
           WorkspaceService.use((service) =>
             service.close({
-              path: join(realpathSync("/tmp"), "myapp-feature"),
+              path: join(worktreeRoot, "myapp-feature"),
               reporter,
             }),
           ),

@@ -132,18 +132,17 @@ describe("TUI rendering", () => {
     expect(frames.shortcuts).toContain("start session, switch, or open link");
   });
 
-  test("a click selects a row and a double-click expands the Workspace", async () => {
-    const frames = await run((app) =>
+  test("clicks select and expand a row without selecting text", async () => {
+    await run((app) =>
       Effect.gen(function* () {
-        // Header and spacer take two rows: the repo is row 2, main row 3,
-        // feature row 4.
-        yield* app.click(6, 4);
-        const index = app.root.model()?.nav.selectedIndex;
-        yield* app.click(6, 4);
-        return { index, expanded: app.captureFrame() };
+        // Click inside the branch name on the feature row.
+        yield* app.click(9, 4);
+        expect(app.root.model()?.nav.selectedIndex).toBe(2);
+        expect(app.setup.renderer.hasSelection).toBe(false);
+        yield* app.click(9, 4);
+        expect(app.captureFrame()).toContain("▼ ○ feature");
+        expect(app.setup.renderer.hasSelection).toBe(false);
       }),
     );
-    expect(frames.index).toBe(2);
-    expect(frames.expanded).toContain("▼ ○ feature");
   });
 });

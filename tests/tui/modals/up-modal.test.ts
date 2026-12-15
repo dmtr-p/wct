@@ -302,6 +302,7 @@ describe("UpModal mouse", () => {
         .split("\n")
         .findIndex((line) => line.includes("review"));
       yield* app.click(10, row);
+      assert.isFalse(app.setup.renderer.hasSelection);
       assert.include(app.captureFrame(), "▸ review");
       yield* app.pressKey(CTRL_ENTER);
       assert.deepStrictEqual(app.root.model()?.events, [

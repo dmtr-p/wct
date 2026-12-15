@@ -546,9 +546,11 @@ describe("inline confirmations on screen", () => {
           };
           yield* presses(app, "down", "down", "c");
           yield* clickText("esc:cancel");
+          expect(app.setup.renderer.hasSelection).toBe(false);
           const cancelled = model(app);
           yield* presses(app, "c");
           yield* clickText("enter:confirm");
+          expect(app.setup.renderer.hasSelection).toBe(false);
           return { cancelled, confirmed: model(app) };
         }),
     );
@@ -578,6 +580,13 @@ describe("PR menu on screen", () => {
           );
           if (opening < 0) throw new Error("Missing merge action");
           yield* app.click(6, opening);
+          expect(app.setup.renderer.hasSelection).toBe(false);
+          const commit = lines(app).findIndex((line) =>
+            line.includes("Commit abc123"),
+          );
+          if (commit < 0) throw new Error("Missing commit information");
+          yield* app.click(6, commit);
+          expect(app.setup.renderer.hasSelection).toBe(true);
           return { opening, rows: lines(app) };
         }),
     );

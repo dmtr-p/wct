@@ -79,6 +79,32 @@ function run<A>(body: (app: Mounted) => Effect.Effect<A>) {
 }
 
 describe("TUI rendering", () => {
+  test("uses the terminal foreground and ANSI palette as selection moves", async () => {
+    const { initial, moved } = await run((app) =>
+      Effect.gen(function* () {
+        const capture = () => {
+          const spans = app.setup
+            .captureSpans()
+            .lines.flatMap((line) => line.spans);
+          return (label: string) =>
+            spans.find((span) => span.text.includes(label));
+        };
+        const initial = capture();
+        yield* app.pressArrow("down");
+        return { initial, moved: capture() };
+      }),
+    );
+    const cyan = { intent: "indexed", slot: 6 };
+    const yellow = { intent: "indexed", slot: 3 };
+    expect(initial("wct")?.fg.intent).toBe("default");
+    expect(initial("main")?.fg.intent).toBe("default");
+    expect(initial("[Agents]")?.fg).toMatchObject(cyan);
+    expect(initial("No tmux client")?.fg).toMatchObject(yellow);
+    expect(initial("demo")?.bg).toMatchObject(cyan);
+    expect(moved("demo")?.fg).toMatchObject(yellow);
+    expect(moved("main")?.bg).toMatchObject(cyan);
+  });
+
   test("renders the tree, an inline confirmation, and the shortcuts", async () => {
     const frames = await run((app) =>
       Effect.gen(function* () {

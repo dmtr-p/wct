@@ -4,8 +4,8 @@ import { Effect, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import { OpenPrChoice } from "../../services/pr-model";
 import { WorktreeService } from "../../services/worktree-service";
+import { colors } from "../colors";
 import {
-  ACCENT,
   clampIndex,
   cycleField,
   Direction,
@@ -527,8 +527,8 @@ const selectorView = OpenModalDef.fragment((h, model: OpenModalModel) =>
     .style({
       border: true,
       borderStyle: "rounded",
-      borderColor: ACCENT,
-      titleColor: ACCENT,
+      borderColor: colors.accent,
+      titleColor: colors.accent,
       bottomTitle: `${model.selectorIndex + 1} of ${MODES.length}`,
       bottomTitleAlignment: "right",
       flexDirection: "column",
@@ -545,7 +545,7 @@ const selectorView = OpenModalDef.fragment((h, model: OpenModalModel) =>
           .children(
             h.text
               .style({
-                fg: selected ? ACCENT : undefined,
+                fg: selected ? colors.accent : colors.text,
                 attributes: selected ? TextAttributes.BOLD : TextAttributes.DIM,
               })
               .children(`${selected ? "▸ " : "  "}${mode.label}`),

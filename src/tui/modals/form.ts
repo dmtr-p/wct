@@ -1,14 +1,13 @@
 import type { OpenTui } from "@effect/ui-opentui";
 import { TextAttributes } from "@opentui/core";
 import { Schema } from "effect";
+import { colors } from "../colors";
 import { wheelDirection } from "../input/mouse";
 import {
   clampListScrollOffset,
   scrollToRevealListItem,
 } from "../utils/list-scroll";
 
-export const ACCENT = "cyan";
-export const MUTED = "gray";
 const LIST_MAX_VISIBLE = 5;
 
 export interface ListItem {
@@ -221,15 +220,13 @@ export function isSpace(key: OpenTui.KeyPayload): boolean {
   return key.key === "space" || key.sequence === " ";
 }
 
-const highlight = (active: boolean) => ({
-  fg: active ? ACCENT : undefined,
-  attributes: active ? TextAttributes.BOLD : TextAttributes.DIM,
-});
+const dimText = { fg: colors.text, attributes: TextAttributes.DIM };
 
 /** Text input colors; a transparent background keeps the box's own. */
 export const INPUT_STYLE = {
-  textColor: MUTED,
-  focusedTextColor: "white",
+  textColor: colors.muted,
+  focusedTextColor: colors.text,
+  cursorColor: colors.accent,
   backgroundColor: "transparent",
   focusedBackgroundColor: "transparent",
 } as const;
@@ -242,8 +239,8 @@ export const ModalFrame = <M>(
     .style({
       border: true,
       borderStyle: "rounded",
-      borderColor: ACCENT,
-      titleColor: ACCENT,
+      borderColor: colors.accent,
+      titleColor: colors.accent,
       flexDirection: "column",
       width: Math.max(options.width, 4),
       paddingLeft: 1,
@@ -264,8 +261,8 @@ export const TitledBox = <M>(
     .style({
       border: true,
       borderStyle: "rounded",
-      borderColor: options.focused ? ACCENT : MUTED,
-      titleColor: options.focused ? ACCENT : MUTED,
+      borderColor: options.focused ? colors.accent : colors.muted,
+      titleColor: options.focused ? colors.accent : colors.muted,
       bottomTitle: options.footer,
       bottomTitleAlignment: "right",
       flexDirection: "column",
@@ -337,11 +334,10 @@ export const FilterBox = <M>(
         .children(
           h.input
             .style({
-              placeholderColor: options.focused ? ACCENT : MUTED,
-              textColor: options.focused ? ACCENT : MUTED,
-              focusedTextColor: ACCENT,
-              backgroundColor: "transparent",
-              focusedBackgroundColor: "transparent",
+              ...INPUT_STYLE,
+              placeholderColor: options.focused ? colors.accent : colors.muted,
+              textColor: options.focused ? colors.accent : colors.muted,
+              focusedTextColor: colors.accent,
               width: Math.max(options.query.length + 1, options.title.length),
             })
             // A transparent space shows the border beneath it, so the title
@@ -406,14 +402,14 @@ export const ListRows = <M>(
       .children(
         h.text
           .style({
-            fg: selected && options.focused ? ACCENT : undefined,
+            fg: selected && options.focused ? colors.accent : colors.text,
             wrapMode: "none",
           })
           .children(selected ? "▸ " : "  "),
         h.text
           .style({
-            ...highlight(selected),
-            fg: undefined,
+            fg: colors.text,
+            attributes: selected ? TextAttributes.BOLD : TextAttributes.DIM,
             wrapMode: "none",
             flexShrink: 1,
           })
@@ -422,7 +418,7 @@ export const ListRows = <M>(
           ? h.text
               // The description gives way before the label.
               .style({
-                attributes: TextAttributes.DIM,
+                ...dimText,
                 wrapMode: "none",
                 flexShrink: 100,
               })
@@ -432,7 +428,7 @@ export const ListRows = <M>(
         onThumb
           ? h.box
               .style({ position: "absolute", right: -1, width: 1, height: 1 })
-              .children(h.text.style({ fg: ACCENT }).children("█"))
+              .children(h.text.style({ fg: colors.accent }).children("█"))
           : null,
       );
   });
@@ -444,7 +440,7 @@ export const ListRows = <M>(
     showEmpty
       ? h.text
           .key("empty")
-          .style({ attributes: TextAttributes.DIM, height: 1 })
+          .style({ ...dimText, height: 1 })
           .children(options.emptyLabel)
       : null,
     padding > 0 ? h.box.key("padding").style({ height: padding }) : null,
@@ -465,7 +461,11 @@ const ToggleRow = <M>(
     .on("mousedown", options.onClick)
     .children(
       h.text
-        .style(highlight(options.focused))
+        .style(
+          options.focused
+            ? { fg: colors.accent, attributes: TextAttributes.BOLD }
+            : dimText,
+        )
         .children(`${options.checked ? "[x]" : "[ ]"} ${options.label}`),
     );
 
@@ -483,7 +483,8 @@ export const SubmitButton = <M>(
     .children(
       h.text
         .style({
-          fg: !options.disabled && options.focused ? ACCENT : undefined,
+          fg:
+            !options.disabled && options.focused ? colors.accent : colors.text,
           attributes:
             (options.focused ? TextAttributes.BOLD : 0) |
             (options.disabled || !options.focused ? TextAttributes.DIM : 0),
@@ -504,7 +505,7 @@ export const HintRow = <M>(
     .children(
       h.text
         .style({
-          attributes: TextAttributes.DIM,
+          ...dimText,
           wrapMode: "none",
           flexShrink: 1,
         })
@@ -514,15 +515,13 @@ export const HintRow = <M>(
         .on("mousedown", options.onEsc)
         .children(
           h.text
-            .style({ attributes: TextAttributes.DIM, wrapMode: "none" })
+            .style({ ...dimText, wrapMode: "none" })
             .children(options.escLabel),
         ),
     );
 
 export const Subtitle = <M>(h: OpenTui.H<M>, text: string) =>
-  h.text
-    .style({ attributes: TextAttributes.DIM, marginBottom: 1, height: 1 })
-    .children(text);
+  h.text.style({ ...dimText, marginBottom: 1, height: 1 }).children(text);
 
 export const SessionOptionsSection = <M>(
   h: OpenTui.H<M>,

@@ -1710,7 +1710,9 @@ describe("WorkspaceService semantic phases", () => {
   let worktreeRoot: string;
 
   beforeEach(async () => {
-    parentDir = await mkdtemp(join(tmpdir(), "wct-workspace-phase-"));
+    parentDir = realpathSync(
+      await mkdtemp(join(tmpdir(), "wct-workspace-phase-")),
+    );
     repoDir = join(parentDir, "repo");
     worktreeRoot = join(parentDir, "worktrees");
     await mkdir(repoDir, { recursive: true });

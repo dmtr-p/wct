@@ -335,6 +335,38 @@ describe("agents view rendering", () => {
     expect(result.pending).toBe("ConfirmAgentKill");
   });
 
+  test("confirmation hover bolds only the action under the pointer without inverting colors", async () => {
+    const model = send(agentModel(), key("g"), key("x")).model;
+    await run(model, (app) =>
+      Effect.gen(function* () {
+        const frame = app.captureFrame();
+        const row = rowOf(frame, "enter:confirm");
+        const actions = lines(frame)[row] ?? "";
+        const move = (x: number) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(() => app.setup.mockMouse.moveTo(x, row));
+            yield* app.settle;
+            const spans = app.setup.captureSpans().lines[row]?.spans ?? [];
+            expect(
+              spans.some((span) => span.attributes & TextAttributes.INVERSE),
+            ).toBe(false);
+            return spans
+              .filter((span) => span.attributes & TextAttributes.BOLD)
+              .map((span) => span.text.trim());
+          });
+        const confirm = actions.indexOf("enter:confirm");
+        const cancel = actions.indexOf("esc:cancel");
+        expect(yield* move(confirm)).toEqual(["enter:confirm"]);
+        expect(yield* move(cancel)).toEqual(["esc:cancel"]);
+        expect(yield* move(cancel - 1)).toEqual([]);
+        yield* move(confirm);
+        yield* app.pressEscape;
+        expect(app.root.model()?.mode.type).toBe("Navigate");
+        expect(app.root.model()?.hoveredConfirmAction).toBeNull();
+      }),
+    );
+  });
+
   test("the kill confirmation fills the sidebar and reflows on resize", async () => {
     const fixture = defaultFixture();
     const title = "Review navigation and confirmation handling";

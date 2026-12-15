@@ -91,6 +91,7 @@ export interface AppModel {
   readonly hoveredItem: number | null;
   readonly hoveredAgent: { itemId: string; pr: boolean } | null;
   readonly hoveredHeader: "toggle" | "add" | null;
+  readonly hoveredConfirmAction: "confirm" | "cancel" | null;
   readonly lastClick: MouseClickHistory | null;
   readonly actionError: {
     readonly id: number;
@@ -166,6 +167,7 @@ export function initialModel(
     hoveredItem: null,
     hoveredAgent: null,
     hoveredHeader: null,
+    hoveredConfirmAction: null,
     lastClick: null,
     actionError: null,
     prOutcome: null,
@@ -185,7 +187,12 @@ export function initialModel(
 
 /** Change mode and give the new mode a fresh identity. */
 export function withMode(model: AppModel, mode: Mode): AppModel {
-  return { ...model, mode, modeId: model.modeId + 1 };
+  return {
+    ...model,
+    mode,
+    modeId: model.modeId + 1,
+    hoveredConfirmAction: null,
+  };
 }
 
 export function withReturnMode(

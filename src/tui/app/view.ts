@@ -159,19 +159,34 @@ function header(h: H, model: AppModel) {
 
 function confirmBox(
   h: H,
+  model: AppModel,
   mode: ConfirmMode,
-  width: number,
   maxQuestionRows?: number,
 ) {
+  const { width, hoveredConfirmAction } = model;
   const { title, confirmLabel } = copyFor(mode);
   const lines = confirmationQuestionLines(mode, width, maxQuestionRows);
-  const action = (label: string, message: AppMessage, destructive: boolean) =>
-    h.text
+  const action = (target: "confirm" | "cancel") => {
+    const confirm = target === "confirm";
+    const hovered = hoveredConfirmAction === target;
+    return h.text
       .style({ selectable: false, wrapMode: "none" })
-      .on("mousedown", message)
+      .on(
+        "mousedown",
+        confirm
+          ? AppMessage.ClickedConfirm()
+          : AppMessage.ClickedCancelConfirm(),
+      )
+      .on("mouseover", AppMessage.HoveredConfirmAction({ target }))
+      .on("mouseout", AppMessage.HoveredConfirmAction({ target: null }))
       .children(
-        span(h, label, destructive ? { fg: colors.red } : { dim: true }),
+        span(h, confirm ? confirmLabel : "esc:cancel", {
+          fg: confirm ? colors.red : colors.text,
+          dim: !confirm && !hovered,
+          bold: hovered,
+        }),
       );
+  };
   return h.box
     .style({
       border: true,
@@ -195,10 +210,7 @@ function confirmBox(
           marginTop: 1,
           height: 1,
         })
-        .children(
-          action(confirmLabel, AppMessage.ClickedConfirm(), true),
-          action("esc:cancel", AppMessage.ClickedCancelConfirm(), false),
-        ),
+        .children(action("confirm"), action("cancel")),
     );
 }
 
@@ -585,7 +597,7 @@ function treeView(h: H, model: AppModel, derived: Derived) {
         h.box
           .key("confirmation")
           .style({ flexShrink: 0 })
-          .children(confirmBox(h, derived.confirmationMode, model.width)),
+          .children(confirmBox(h, model, derived.confirmationMode)),
       );
       continue;
     }
@@ -813,8 +825,8 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
       elements.push(
         confirmBox(
           h,
+          model,
           derived.agentConfirmationMode,
-          model.width,
           view.maxQuestionRows,
         ).key("agent-confirmation"),
       );

@@ -1,6 +1,7 @@
 import { OpenTuiCommand } from "@effect/ui-opentui";
 import { prIdentity } from "../../../services/pr-model";
 import { AGENT_ROWS, type AgentListItem } from "../../agent-view";
+import { isConfirmMode } from "../../confirm";
 import { detectDoubleClick } from "../../input/mouse";
 import { closeRetentionMessage, lifecycleIdentityKey } from "../../lifecycle";
 import {
@@ -304,6 +305,10 @@ export const inputHandlers = {
   HoveredHeader: (model, { target }) => ({
     ...model,
     hoveredHeader: isTreeMode(model) ? target : null,
+  }),
+  HoveredConfirmAction: (model, { target }) => ({
+    ...model,
+    hoveredConfirmAction: isConfirmMode(model.mode) ? target : null,
   }),
   ClickedViewToggle: (model) =>
     model.quitting || !isTreeMode(model)

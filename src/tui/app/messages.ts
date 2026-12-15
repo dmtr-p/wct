@@ -59,6 +59,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   HoveredHeader: { target: Schema.NullOr(Schema.Literals(["toggle", "add"])) },
   ClickedViewToggle: {},
   ClickedAddProject: {},
+  HoveredConfirmAction: {
+    target: Schema.NullOr(Schema.Literals(["confirm", "cancel"])),
+  },
   ClickedConfirm: {},
   ClickedCancelConfirm: {},
   ClickedPrMenuOption: { index: Schema.Int, at: Schema.Int },

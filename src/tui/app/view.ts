@@ -585,9 +585,7 @@ function treeView(h: H, model: AppModel, derived: Derived) {
         h.box
           .key("confirmation")
           .style({ flexShrink: 0 })
-          .children(
-            confirmBox(h, derived.confirmationMode, derived.confirmationWidth),
-          ),
+          .children(confirmBox(h, derived.confirmationMode, model.width)),
       );
       continue;
     }
@@ -816,7 +814,7 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
         confirmBox(
           h,
           derived.agentConfirmationMode,
-          derived.confirmationWidth,
+          model.width,
           view.maxQuestionRows,
         ).key("agent-confirmation"),
       );

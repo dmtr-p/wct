@@ -335,6 +335,34 @@ describe("agents view rendering", () => {
     expect(result.pending).toBe("ConfirmAgentKill");
   });
 
+  test("the kill confirmation fills the sidebar and reflows on resize", async () => {
+    const fixture = defaultFixture();
+    const title = "Review navigation and confirmation handling";
+    fixture.panes["alpha-branch"] = [
+      pane("%1", title),
+      pane("%2", "Fix navigation"),
+    ];
+    const model = send(agentModel(fixture), key("g"), key("x")).model;
+    const frames = await run(model, (app) =>
+      Effect.gen(function* () {
+        const wide = app.captureFrame();
+        yield* app.resize(44, 24);
+        return { wide, narrow: app.captureFrame() };
+      }),
+    );
+    const question = `Kill pane alpha-branch · ${title}?`;
+    expect(frames.wide).toContain(question);
+    expect(frames.narrow).not.toContain(question);
+    for (const [frame, width] of [
+      [frames.wide, 80],
+      [frames.narrow, 44],
+    ] as const) {
+      const top = rowOf(frame, "Kill Pane");
+      expect(lines(frame)[top]?.trimEnd()).toHaveLength(width);
+      expect(rowOf(frame, "enter:confirm") - top).toBe(width === 80 ? 3 : 4);
+    }
+  });
+
   test.each([8, 12])(
     "a long kill question keeps its actions on a 32×8 screen (initial height %i)",
     async (initialRows) => {

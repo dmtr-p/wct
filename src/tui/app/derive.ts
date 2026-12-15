@@ -141,7 +141,6 @@ export interface Derived {
   readonly confirmationMode: ConfirmMode | null;
   readonly agentConfirmationMode: ConfirmMode | null;
   readonly agentCloseTargetExists: boolean;
-  readonly confirmationWidth: number;
   readonly confirmationAnchorItemIndex: number | null;
   readonly removalStatus: string | null;
   readonly repoError: string | undefined;
@@ -271,7 +270,6 @@ function compute(model: AppModel): Derived {
           ),
       )
     : false;
-  const confirmationWidth = Math.min(width, 60);
   const confirmationAnchorItemIndex = resolveConfirmationAnchorItemIndex(
     mode,
     treeItems,
@@ -288,7 +286,7 @@ function compute(model: AppModel): Derived {
       : insertConfirmationRows(
           baseRows,
           confirmationAnchorItemIndex,
-          confirmModalRowCount(confirmationMode, confirmationWidth),
+          confirmModalRowCount(confirmationMode, width),
         );
 
   const viewportFor = (hasRepoError: boolean) =>
@@ -325,7 +323,6 @@ function compute(model: AppModel): Derived {
     confirmationMode,
     agentConfirmationMode,
     agentCloseTargetExists,
-    confirmationWidth,
     confirmationAnchorItemIndex,
     removalStatus,
     repoError,
@@ -343,7 +340,6 @@ function compute(model: AppModel): Derived {
       viewportRows,
       agentConfirmationMode,
       agentConfirmationItemId,
-      confirmationWidth,
     ),
   };
 }
@@ -356,14 +352,13 @@ function deriveAgentView(
   viewportRows: number,
   confirmation: ConfirmMode | null,
   confirmationItemId: string | undefined,
-  confirmationWidth: number,
 ): AgentViewDerived {
   const waiting = [...model.lifecycle.values()].filter(
     (entry) => entry.phase._tag === "Waiting",
   );
   const maxQuestionRows = Math.max(1, viewportRows - 4);
   const confirmationRows = confirmation
-    ? confirmModalRowCount(confirmation, confirmationWidth, maxQuestionRows)
+    ? confirmModalRowCount(confirmation, model.width, maxQuestionRows)
     : 0;
   const shownWaiting = waiting.slice(
     0,

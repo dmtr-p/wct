@@ -818,16 +818,22 @@ function prMenuModal(h: H, model: AppModel) {
   const methods = options.filter((o) => o.id.startsWith("method:"));
   const inline = methods.map((o) => o.label).join("  ");
   const horizontal = displayWidth(inline) <= available;
-  const button = (index: number, text: string, key: string, style: SpanStyle) =>
-    h.text
-      .key(key)
-      .style({ selectable: false, wrapMode: "none", height: 1, flexShrink: 0 })
+  const optionLine = (
+    index: number,
+    text: string,
+    key: string,
+    style: SpanStyle,
+  ) => {
+    const row = line(h, span(h, text, style)).key(key);
+    if (options[index]?.disabled) return row;
+    return row
+      .style({ selectable: false })
       .on("mousedown", (event) =>
         event.button === 0
           ? AppMessage.ClickedPrMenuOption({ index, at: Date.now() })
           : undefined,
-      )
-      .children(span(h, text, style));
+      );
+  };
 
   const rows = [];
   for (const [index, option] of options.entries()) {
@@ -850,10 +856,15 @@ function prMenuModal(h: H, model: AppModel) {
           .children(
             ...methods.map((method) => {
               const chosen = method.id === `method:${state.method}`;
-              return button(options.indexOf(method), method.label, method.id, {
-                fg: chosen ? colors.accent : undefined,
-                bold: chosen,
-              });
+              return optionLine(
+                options.indexOf(method),
+                method.label,
+                method.id,
+                {
+                  fg: chosen ? colors.accent : undefined,
+                  bold: chosen,
+                },
+              );
             }),
           ),
       );
@@ -888,7 +899,7 @@ function prMenuModal(h: H, model: AppModel) {
     const prefix = selected && state.screen !== "confirm" ? "▸ " : "  ";
     for (const [i, text] of lines.entries())
       rows.push(
-        button(index, prefix + text, `${id}:${i}`, {
+        optionLine(index, prefix + text, `${id}:${i}`, {
           fg: active
             ? colors.accent
             : warning

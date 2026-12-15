@@ -16,8 +16,8 @@ multiple terminal rows, each with its own mouse target.
 The form modals in `src/tui/modals/form.ts` also track an independent offset
 for their lists. Wheel scrolling leaves selection unchanged. Selection or
 filter changes reveal the selected item; list size changes clamp the offset.
-The Agents view applies `scrollToRevealListItem` and `clampListScrollOffset`
-from `src/tui/utils/list-scroll.ts` the same way.
+The Agents view follows the same rule and reveals the full range of rows
+for the selected agent when it fits.
 
 Keeping viewport and selection separate lets users browse with the wheel
 without changing the target of a keyboard action. Both tree and modal lists

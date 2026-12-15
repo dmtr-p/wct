@@ -1,21 +1,27 @@
 import { OpenTui, OpenTuiSubscription } from "@effect/ui-opentui";
 import { OpenTuiTest } from "@effect/ui-opentui/testing";
+import { TextAttributes } from "@opentui/core";
 import { Effect, Schema } from "effect";
 import { describe, expect, test } from "vitest";
 import { runBunPromise } from "../../../src/effect/runtime";
 import type { WorkspaceCloseResult } from "../../../src/services/workspace-service";
+import { derive } from "../../../src/tui/app/derive";
 import { AppMessage } from "../../../src/tui/app/messages";
 import { type AppModel, AppModelSchema } from "../../../src/tui/app/model";
 import { update } from "../../../src/tui/app/update";
 import { bodyView, footerView, headerView } from "../../../src/tui/app/view";
+import { prFacts } from "../../helpers/pr";
 import {
   agentModel,
   defaultFixture,
+  observation,
   observed,
   pane,
+  project,
   ROOT,
   selectedPane,
   waitingEntries,
+  withAgentPr,
 } from "./agents-fixtures";
 import { key, send } from "./fixtures";
 
@@ -102,12 +108,15 @@ function blank(frame: string, from: number) {
 }
 
 describe("agents view rendering", () => {
-  test("groups agents under their projects and labels the header toggle", async () => {
+  test("renders three lines per agent and labels the header toggle", async () => {
     const frames = await run(agentModel(), (app) =>
       Effect.gen(function* () {
         const worktrees = app.captureFrame();
         yield* app.pressKey("g");
-        return { worktrees, agents: app.captureFrame() };
+        const agents = app.captureFrame();
+        app.root.send(AppMessage.AdvancedAgentSpinner());
+        yield* app.settle;
+        return { worktrees, agents, next: app.captureFrame() };
       }),
     );
     const header = lines(frames.worktrees)[0] ?? "";
@@ -117,14 +126,168 @@ describe("agents view rendering", () => {
       lines(frames.worktrees)[rowOf(frames.worktrees, "alpha-branch")],
     ).toContain("[1 blocked · 1 working]");
     expect(lines(frames.agents)[0]).toContain("[Worktrees]");
-    expect(frames.agents).toContain(
-      "alpha-branch · Add agents view toggle | wct",
-    );
-    expect(frames.agents).toContain("working · claude");
-    expect(frames.agents).toContain("blocked · codex");
-    expect(frames.agents).toContain("idle · claude");
+    expect(
+      lines(frames.agents)
+        .slice(2, 11)
+        .map((line) => line.trim()),
+    ).toEqual([
+      "alpha \uf418 alpha-branch",
+      "Add agents view toggle | wct",
+      "◉ Blocked · Claude",
+      "alpha \uf418 alpha-branch",
+      "Fix navigation",
+      "⠋ Working · Codex",
+      "beta \uf418 beta-branch",
+      "Review changes",
+      "○ Idle · Claude",
+    ]);
     expect(frames.agents).not.toContain("%1");
     expect(frames.agents).not.toContain("empty");
+    expect(frames.next).toBe(frames.agents.replace("⠋", "⠙"));
+  });
+
+  test("hover marks all three lines without moving text or underlining the title", async () => {
+    const fixture = defaultFixture();
+    fixture.panes["alpha-branch"] = [pane("%1", "✳ Claude Code")];
+    fixture.panes["beta-branch"] = [pane("%3", "Review Claude Code changes")];
+    const model = withAgentPr(agentModel(fixture), prFacts());
+    const result = await run(send(model, key("g")).model, (app) =>
+      Effect.gen(function* () {
+        const frame = app.captureFrame();
+        const row = rowOf(frame, "Review Claude Code changes");
+        const over = (x: number, y: number) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(() => app.setup.mockMouse.moveTo(x, y));
+            yield* app.settle;
+            return app.captureFrame();
+          });
+        const hover = yield* over(4, row);
+        const title = app.setup
+          .captureSpans()
+          .lines[row]?.spans.find((span) => span.text.includes("Review"));
+        const link = yield* over(model.width - 1, row + 1);
+        const pr = app.setup
+          .captureSpans()
+          .lines[row + 1]?.spans.find((span) => span.text.includes("#42"));
+        const current = app.root.model();
+        const cleared = yield* over(4, 0);
+        return {
+          frame,
+          title,
+          hover,
+          link,
+          pr,
+          cleared,
+          selected: current && selectedPane(current),
+        };
+      }),
+    );
+    expect(result.frame).toContain("✳ Claude");
+    expect(
+      lines(result.hover)
+        .slice(8, 11)
+        .map((line) => line[0]),
+    ).toEqual(["▎", "▎", "▎"]);
+    expect(result.hover.replaceAll("▎", " ")).toBe(result.frame);
+    expect(result.link).toBe(result.hover);
+    expect(
+      (result.pr?.attributes ?? 0) & TextAttributes.UNDERLINE,
+    ).toBeTruthy();
+    expect(result.selected).toBe("%1");
+    expect(result.cleared).toBe(result.frame);
+    expect(result.title?.text).toContain("Review Claude Code changes");
+    expect((result.title?.attributes ?? 0) & TextAttributes.UNDERLINE).toBe(0);
+  });
+
+  test("the right-aligned PR icon and number open the PR without selecting or jumping", async () => {
+    const model = withAgentPr(
+      agentModel(defaultFixture(), { width: 32 }),
+      prFacts({ state: "MERGED" }),
+    );
+    const result = await run(send(model, key("g")).model, (app, issued) =>
+      Effect.gen(function* () {
+        const frame = app.captureFrame();
+        const row = rowOf(frame, "\uf419 #42");
+        yield* clickLabel(app, "\uf419 #42");
+        yield* clickLabel(app, "#42");
+        const current = app.root.model();
+        const selected = current && selectedPane(current);
+        yield* app.click(26, row);
+        const after = app.root.model();
+        return {
+          line: lines(frame)[row],
+          issued,
+          selected,
+          after: after && selectedPane(after),
+        };
+      }),
+    );
+    expect(result.line).toMatch(/Idle · Claude +\uf419 #42$/);
+    expect(result.line?.length).toBe(32);
+    expect(result.issued).toEqual([
+      "wct/tui/OpenPrInBrowser",
+      "wct/tui/OpenPrInBrowser",
+    ]);
+    expect(result.selected).toBe("%1");
+    expect(result.after).toBe("%3");
+  });
+
+  test("a PR hover follows the same agent when a state change moves its row", async () => {
+    const model = send(withAgentPr(agentModel(), prFacts()), key("g")).model;
+    const target = derive(model).agentView.items[2];
+    if (!target) throw new Error("missing beta agent");
+    const fixture = defaultFixture();
+    fixture.observations.set("%3", observation("%3", "blocked"));
+    const reordered = send(
+      model,
+      AppMessage.HoveredAgentRow({ itemId: target.id, pr: true }),
+      observed(fixture),
+    ).model;
+    const frame = await run(reordered, (app) =>
+      Effect.succeed(app.setup.captureSpans()),
+    );
+    const pr = frame.lines[7]?.spans.find((span) => span.text.includes("#42"));
+    expect((pr?.attributes ?? 0) & TextAttributes.UNDERLINE).toBeTruthy();
+    expect(frame.lines[10]?.spans.some((span) => span.text.includes("▎"))).toBe(
+      false,
+    );
+  });
+
+  test("a short branch leaves room for the full project name", async () => {
+    const fixture = defaultFixture();
+    fixture.repos[0] = { ...project("alpha"), project: "alpha-platform" };
+    const model = { ...agentModel(fixture, { width: 32 }), nerdFont: false };
+    const frame = await run(send(model, key("g")).model, (app) =>
+      Effect.succeed(app.captureFrame()),
+    );
+    expect(lines(frame)[2]?.trim()).toBe("alpha-platform ⎇ alpha-branch");
+  });
+
+  test.each([false, true])(
+    "detached folders use a neutral separator (Nerd Font %s)",
+    async (nerdFont) => {
+      const fixture = defaultFixture();
+      fixture.repos[0] = project("alpha", ["/work/alpha-branch"]);
+      const model = { ...agentModel(fixture), nerdFont };
+      const frame = await run(send(model, key("g")).model, (app) =>
+        Effect.succeed(app.captureFrame()),
+      );
+      expect(lines(frame)[2]?.trim()).toBe("alpha · alpha-branch (detached)");
+    },
+  );
+
+  test("a missing title and a long PR number keep their own lines on a narrow terminal", async () => {
+    const fixture = defaultFixture();
+    fixture.panes["beta-branch"] = [pane("%3", "  ")];
+    const model = withAgentPr(
+      { ...agentModel(fixture, { width: 18 }), nerdFont: false },
+      prFacts({ number: 123456 }),
+    );
+    const frame = await run(send(model, key("g")).model, (app) =>
+      Effect.succeed(app.captureFrame()),
+    );
+    expect(lines(frame)[9]?.trim()).toBe("Untitled");
+    expect(lines(frame)[10]).toMatch(/○.* ↗ #123456$/);
   });
 
   test("shows an empty state when no agents run", async () => {
@@ -137,7 +300,7 @@ describe("agents view rendering", () => {
 
   test("the kill confirmation renders below its agent and mouse actions work", async () => {
     const model = send(
-      agentModel(defaultFixture(), { width: 32, height: 14 }),
+      agentModel(defaultFixture(), { width: 32, height: 15 }),
       key("g"),
       key("down"),
     ).model;
@@ -160,12 +323,12 @@ describe("agents view rendering", () => {
       }),
     );
     expect(rowOf(result.confirm, "Kill Pane")).toBe(
-      rowOf(result.confirm, "blocked · codex") + 1,
+      rowOf(result.confirm, "Working · Codex") + 1,
     );
     expect(rowOf(result.confirm, " beta")).toBeGreaterThan(
       rowOf(result.confirm, "Kill Pane"),
     );
-    expect(blank(result.confirm, 14)).toBe(true);
+    expect(blank(result.confirm, 15)).toBe(true);
     expect(result.cancelled).not.toContain("Kill Pane");
     expect(result.afterCancel).toEqual([]);
     expect(result.issued).toEqual(["wct/tui/KillPane"]);
@@ -192,6 +355,9 @@ describe("agents view rendering", () => {
           const confirm = app.captureFrame();
           const cancelRow = rowOf(confirm, "esc:cancel");
           yield* clickLabel(app, "esc:cancel");
+          // Cancel leaves the pointer over a restored agent. Compare both frames without hover.
+          yield* Effect.promise(() => app.setup.mockMouse.moveTo(4, 0));
+          yield* app.settle;
           const cancelled = app.captureFrame();
           yield* app.pressKey("x");
           yield* clickLabel(app, "enter:confirm");
@@ -218,7 +384,7 @@ describe("agents view rendering", () => {
     ).model;
     const model = send(
       { ...confirming, lifecycle: waitingEntries(`${ROOT}/alpha`, 12) },
-      AppMessage.HoveredAgentRow({ itemIndex: null }),
+      AppMessage.HoveredAgentRow({ itemId: null }),
     ).model;
     const frame = await run(model, (app) => Effect.succeed(app.captureFrame()));
     expect(frame).toContain("waiting-0");
@@ -241,7 +407,7 @@ describe("agents view rendering", () => {
           expect(app.setup.renderer.hasSelection).toBe(false);
           const agents = app.captureFrame();
           const selected: (string | undefined)[] = [];
-          for (const row of [3, 4, 5, 6]) {
+          for (const row of [2, 3, 4, 5, 6, 7]) {
             yield* app.click(4, row);
             expect(app.setup.renderer.hasSelection).toBe(false);
             const current = app.root.model();
@@ -263,9 +429,8 @@ describe("agents view rendering", () => {
       const agentsHeader = lines(result.agents)[0] ?? "";
       expect(agentsHeader).toMatch(/\[(?:Worktrees|W)\]/);
       expect(agentsHeader.trimEnd().length).toBeLessThanOrEqual(columns);
-      expect(lines(result.agents)[2]?.trim()).toBe("alpha");
-      // Both lines of each agent select it.
-      expect(result.selected).toEqual(["%1", "%1", "%2", "%2"]);
+      expect(lines(result.agents)[2]?.trim()).toContain("alpha \uf418 alpha");
+      expect(result.selected).toEqual(["%1", "%1", "%1", "%2", "%2", "%2"]);
       expect(result.add).toBeGreaterThan(0);
       expect(result.missed).toBe("Navigate");
       expect(result.opened).toBe("AddProjectModal");

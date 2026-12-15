@@ -39,6 +39,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   // Terminal
   ResizedTerminal: { width: Schema.Int, height: Schema.Int },
   PressedKey: { key: Schema.String, ctrl: Schema.Boolean },
+  AdvancedAgentSpinner: {},
 
   // Mouse
   ClickedTreeRow: {
@@ -48,8 +49,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   HoveredTreeRow: { itemIndex: Schema.NullOr(Schema.Int) },
   ScrolledTree: { delta: Schema.Int },
-  ClickedAgentRow: { itemIndex: Schema.Int, at: Schema.Int },
-  HoveredAgentRow: { itemIndex: Schema.NullOr(Schema.Int) },
+  ClickedAgentRow: { itemId: Schema.String, at: Schema.Int },
+  ClickedAgentPr: { itemId: Schema.String, prKey: Schema.String },
+  HoveredAgentRow: {
+    itemId: Schema.NullOr(Schema.String),
+    pr: Schema.optional(Schema.Boolean),
+  },
   ScrolledAgents: { delta: Schema.Int },
   HoveredHeader: { target: Schema.NullOr(Schema.Literals(["toggle", "add"])) },
   ClickedViewToggle: {},

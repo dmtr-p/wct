@@ -77,12 +77,27 @@ Queue submission reports a queued result until GitHub reports the merge.
 
 ## Agents view
 
-Agents are grouped by Registered Project. Only projects with observed
-foreground agents appear; linked panes appear once per project. Each agent
-shows its branch, tmux pane title (`pane_title`, also `#T`), state, agent type,
-and observation freshness. When pane metadata is unavailable or its title is
-empty, only the branch appears on the first line. Pane IDs remain internal
-action targets.
+Agents appear in one list across Registered Projects, ordered by state
+(blocked, working, idle, unknown). Linked panes appear once per project.
+Each agent uses three lines.
+
+1. Project name and branch or detached checkout.
+2. Tmux pane title (`pane_title`, also `#T`), or **Untitled** if unavailable.
+3. State, agent name, and any observation freshness warning, with the
+   associated PR on the right.
+
+The spinner beside **Working** moves while the observation is fresh. A stale
+working agent shows a stationary dot.
+
+Click the PR icon or number to open it in the browser without changing the
+selected agent. Press `p` to open the selected agent's PR, even when the
+terminal is too narrow to show the PR number.
+
+Branch and PR icons use a Nerd Font by default. If your terminal shows
+missing glyphs, run `WCT_NERD_FONT= wct tui` to use plain Unicode for
+branches (`⎇`) and PRs that are open (`↗`), draft (`◌`), merged (`✓`), or
+closed without merging (`×`). Detached checkouts always use a dot between
+the project and folder name.
 
 Idle, blocked, and unknown agents remain listed while their foreground process
 is observed. Exited agents disappear with their observation. See
@@ -91,15 +106,17 @@ freshness rules, and compatibility.
 
 Use Up/Down to select an agent and Enter, Space, or a double-click to switch
 the selected tmux client to its pane. Home/End and Page Up/Page Down navigate
-the list; wheel scrolling preserves selection. Selection follows the pane's
-foreground generation across refreshes.
+the list. Wheel scrolling preserves selection, and state changes that reorder
+the list preserve the scroll position. Selection follows the pane's foreground
+generation across refreshes.
 If that generation disappears or is replaced, selection clears. Use navigation
 or click a row to select an agent before jumping to or killing its pane.
 
 Press `x` to kill the selected agent's pane, Enter to confirm, or Escape to
 cancel. The confirmation appears directly below that agent's status line and
-scrolls into view; canceling restores the prior list position. For linked panes
-shown under multiple projects, it stays below the selected project's
+scrolls into view. Canceling a kill or close restores the prior list position
+and scrolls just enough to show the selected agent if it moved. For linked panes
+shared by multiple projects, it stays below the selected project's
 occurrence.
 
 Long confirmation questions are truncated with an ellipsis to keep the action
@@ -111,8 +128,8 @@ before submission. A pending kill keeps the confirmation until it settles;
 failed kills can be retried.
 
 Press `c` to close the selected agent's Workspace, Enter to confirm, or Escape
-to cancel. The confirmation appears below that agent and targets the Workspace
-shown under its project. Closing uses the shared
+to cancel. The confirmation appears below the agent and targets the Workspace
+identified by its project and checkout. Closing uses the shared
 [Workspace shutdown flow](workspace-operations.md), including moving the tmux
 client away and asking separately before force-removing uncommitted changes.
 The force confirmation remains available after shutdown removes the agent pane.

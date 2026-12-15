@@ -127,6 +127,10 @@ interface AgentViewDerived {
   readonly maxQuestionRows: number;
 }
 
+export function visibleAgentRows(view: AgentViewDerived) {
+  return view.rows.slice(view.offset, view.offset + view.viewportRows);
+}
+
 export interface Derived {
   readonly filteredRepos: RepoInfo[];
   readonly detachedPaths: ReadonlySet<string>;
@@ -335,6 +339,7 @@ function compute(model: AppModel): Derived {
       model,
       agents,
       panes,
+      prData,
       viewportRows,
       agentConfirmationMode,
       agentConfirmationItemId,
@@ -347,6 +352,7 @@ function deriveAgentView(
   model: AppModel,
   agents: WorkspaceAgentSnapshot,
   panes: ReadonlyMap<string, PaneInfo[]>,
+  prData: ReadonlyMap<WorkspaceIdentityKey, PrFacts>,
   viewportRows: number,
   confirmation: ConfirmMode | null,
   confirmationItemId: string | undefined,
@@ -364,7 +370,12 @@ function deriveAgentView(
     Math.max(0, viewportRows - confirmationRows),
   );
   const agentViewportRows = Math.max(0, viewportRows - shownWaiting.length);
-  const { items, rows: baseRows } = agentListFor(model.repos, agents, panes);
+  const { items, rows: baseRows } = agentListFor(
+    model.repos,
+    agents,
+    panes,
+    prData,
+  );
   const rows =
     confirmation && confirmationItemId
       ? insertAgentConfirmationRows(

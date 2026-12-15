@@ -96,7 +96,7 @@ describe("tui renderer options", () => {
       rendererOptions.pipe(
         Effect.provideService(
           ConfigProvider.ConfigProvider,
-          ConfigProvider.fromUnknown(env),
+          ConfigProvider.fromEnvRecord(env, { preserveEmptyStrings: true }),
         ),
       ),
     );
@@ -119,5 +119,12 @@ describe("tui renderer options", () => {
     expect(await options({ WCT_DISABLE_MOUSE: "" })).toMatchObject({
       useMouse: true,
     });
+  });
+
+  test("Nerd Font icons default on unless WCT_NERD_FONT is empty", async () => {
+    expect((await options({})).nerdFont).toBe(true);
+    expect((await options({ WCT_NERD_FONT: "" })).nerdFont).toBe(false);
+    for (const value of ["1", "true", "0"])
+      expect((await options({ WCT_NERD_FONT: value })).nerdFont).toBe(true);
   });
 });

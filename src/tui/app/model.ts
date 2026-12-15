@@ -19,9 +19,6 @@ interface AgentNavigationState {
   readonly selection: string | null | undefined;
   readonly scrollOffset: number;
   readonly confirmationReturnOffset: number | null;
-  /** Scroll follows the selection only when what it reveals changes, so
-   * wheel scrolling can move away from the selected agent. */
-  readonly revealKey: string;
 }
 
 interface OpenModalContext {
@@ -64,6 +61,7 @@ export interface OperationContext {
 export interface AppModel {
   readonly width: number;
   readonly height: number;
+  readonly nerdFont: boolean;
   readonly loading: boolean;
 
   readonly repos: RepoInfo[];
@@ -77,6 +75,7 @@ export interface AppModel {
   readonly pr: PrState;
   readonly agents: AgentSnapshot;
   readonly agentsObservedAt: number;
+  readonly agentSpinnerFrame: number;
 
   readonly mode: Mode;
   /** Bumped on every mode change so async results can tell whether the user
@@ -90,7 +89,7 @@ export interface AppModel {
   readonly expandedPrKeys: Set<string>;
   readonly searchQuery: string;
   readonly hoveredItem: number | null;
-  readonly hoveredAgent: number | null;
+  readonly hoveredAgent: { itemId: string; pr: boolean } | null;
   readonly hoveredHeader: "toggle" | "add" | null;
   readonly lastClick: MouseClickHistory | null;
   readonly actionError: {
@@ -118,11 +117,16 @@ export interface AppModel {
 
 export const AppModelSchema = opaque<AppModel>("WctTuiModel");
 
-export function initialModel(width: number, height: number): AppModel {
+export function initialModel(
+  width: number,
+  height: number,
+  nerdFont = true,
+): AppModel {
   const navigate = Mode.Navigate;
   return {
     width,
     height,
+    nerdFont,
     loading: true,
     repos: [],
     reposSeq: 0,
@@ -135,6 +139,7 @@ export function initialModel(width: number, height: number): AppModel {
     pr: emptyPrState(),
     agents: emptyAgentSnapshot(),
     agentsObservedAt: 0,
+    agentSpinnerFrame: 0,
     mode: navigate,
     modeId: 0,
     returnModes: {
@@ -154,7 +159,6 @@ export function initialModel(width: number, height: number): AppModel {
       selection: undefined,
       scrollOffset: 0,
       confirmationReturnOffset: null,
-      revealKey: "",
     },
     expandedWorkspaceKeys: new Set(),
     expandedPrKeys: new Set(),

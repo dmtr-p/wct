@@ -2,7 +2,9 @@ import { OpenTuiSubscription } from "@effect/ui-opentui";
 import { Clock, Effect, FileSystem, Schedule, Stream } from "effect";
 import { Subscription } from "effect/ui";
 import { getWctDir } from "../../services/db";
+import { isLiveWorkingAgent } from "../agent-view";
 import { nextAgentExpiry } from "../agents";
+import { derive, visibleAgentRows } from "./derive";
 import { memo } from "./memo";
 import { AppMessage } from "./messages";
 import type { AppModel } from "./model";
@@ -12,6 +14,23 @@ const POLL_INTERVAL = "5 seconds";
 const GITHUB_POLL_INTERVAL = "120 seconds";
 const ACTION_ERROR_TIMEOUT = "5 seconds";
 const WATCH_DEBOUNCE = "150 millis";
+const agentSpinner = Subscription.make(
+  "agent-spinner",
+  Stream.fromSchedule(Schedule.spaced("120 millis")).pipe(
+    Stream.as(AppMessage.AdvancedAgentSpinner()),
+  ),
+);
+
+function showAgentSpinner(model: AppModel) {
+  if (!model.agentsView || model.loading || model.quitting || model.width < 3)
+    return false;
+  const view = derive(model).agentView;
+  return visibleAgentRows(view).some((row) => {
+    if (row.kind !== "agent" || row.part !== "status") return false;
+    const item = view.items[row.itemIndex];
+    return item !== undefined && isLiveWorkingAgent(item);
+  });
+}
 
 /**
  * Registry database and WAL changes. A missing directory leaves polling to
@@ -88,6 +107,7 @@ export function subscriptions({ model }: { readonly model: AppModel }) {
         ),
       ),
     ),
+    showAgentSpinner(model) && agentSpinner,
     agentExpiry !== undefined &&
       Subscription.make("agent-expiry", agentExpiry, (deadline) =>
         Stream.fromEffect(

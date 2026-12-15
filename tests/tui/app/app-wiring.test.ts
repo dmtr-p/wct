@@ -29,7 +29,12 @@ import { update } from "../../../src/tui/app/update";
 import type { RepoInfo } from "../../../src/tui/types";
 import { verifiedSession, withTestServices } from "../../helpers/services";
 import { CTRL_ENTER } from "../modals/keys";
-import { agentModel } from "./agents-fixtures";
+import {
+  agentModel,
+  defaultFixture,
+  observation,
+  observed,
+} from "./agents-fixtures";
 import {
   commandArgs,
   commandNames,
@@ -88,6 +93,22 @@ describe("subscriptions", () => {
       active(withAgents).get("agents"),
     );
     expect(active(withAgents).has("agent-expiry")).toBe(true);
+  });
+
+  test("the spinner runs only for visible, freshly observed working agents", () => {
+    const fixture = defaultFixture();
+    const worktrees = agentModel(fixture, { height: 7 });
+    const spinning = (model: AppModel) => active(model).has("agent-spinner");
+    expect(spinning(worktrees)).toBe(false);
+    const clipped = send(worktrees, key("g")).model;
+    expect(spinning(clipped)).toBe(false);
+    const visible = send(clipped, key("down")).model;
+    expect(spinning(visible)).toBe(true);
+    expect(spinning(send(visible, key("g")).model)).toBe(false);
+    expect(spinning({ ...visible, quitting: true })).toBe(false);
+    const stale = defaultFixture();
+    stale.observations.set("%2", { ...observation("%2"), freshness: "stale" });
+    expect(spinning(send(visible, observed(stale)).model)).toBe(false);
   });
 });
 

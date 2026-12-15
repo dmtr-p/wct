@@ -1,12 +1,15 @@
 import { OpenTuiCommand } from "@effect/ui-opentui";
+import { prIdentity } from "../../../services/pr-model";
+import { AGENT_ROWS, type AgentListItem } from "../../agent-view";
 import { detectDoubleClick } from "../../input/mouse";
 import { closeRetentionMessage, lifecycleIdentityKey } from "../../lifecycle";
-import { scrollRangeToKeepVisible, worktreeLabel } from "../../tree-helpers";
-import { Mode } from "../../types";
 import {
-  clampListScrollOffset,
-  scrollToRevealListItem,
-} from "../../utils/list-scroll";
+  openPrActivation,
+  scrollRangeToKeepVisible,
+  worktreeLabel,
+} from "../../tree-helpers";
+import { Mode } from "../../types";
+import { clampListScrollOffset } from "../../utils/list-scroll";
 import { toSingleLine } from "../../utils/truncate";
 import { CancelAllWaits, CancelWait } from "../commands";
 import { derive } from "../derive";
@@ -19,6 +22,7 @@ import {
   withReturnMode,
 } from "../model";
 import {
+  activateDetail,
   cancelConfirm,
   closeWorktreeForAgent,
   jumpToPane,
@@ -67,8 +71,23 @@ function toggleView(model: AppModel): AppModel {
   // A view change ends ownership of deferred prompts even when the mode's
   // tag remains Navigate or Expanded.
   return withMode(
-    { ...model, agentsView: !model.agentsView, hoveredHeader: null },
+    {
+      ...model,
+      agentsView: !model.agentsView,
+      hoveredHeader: null,
+      hoveredAgent: null,
+    },
     { ...model.mode },
+  );
+}
+
+function revealAgent(index: number, offset: number, viewportRows: number) {
+  if (index < 0) return offset;
+  const start = index * AGENT_ROWS;
+  return scrollRangeToKeepVisible(
+    { start, end: start + AGENT_ROWS - 1 },
+    offset,
+    viewportRows,
   );
 }
 
@@ -76,28 +95,17 @@ function selectAgent(model: AppModel, index: number): AppModel {
   const view = derive(model).agentView;
   const item = view.items[index];
   if (!item) return model;
-  const { rows, viewportRows } = view;
-  const start = rows.findIndex(
-    (row) => row.kind === "agent" && row.itemIndex === index,
-  );
-  // Reveal both lines when possible, including a preceding project heading.
-  const end = Math.min(rows.length - 1, start + 1);
-  const top = rows[start - 1]?.kind === "project" ? start - 1 : start;
-  const offset = scrollToRevealListItem(
-    scrollToRevealListItem(
-      model.agentNav.scrollOffset,
-      end,
-      rows.length,
-      viewportRows,
-    ),
-    top,
-    rows.length,
-    viewportRows,
-  );
+  const offset = revealAgent(index, view.offset, view.viewportRows);
   return {
     ...model,
     agentNav: { ...model.agentNav, selection: item.id, scrollOffset: offset },
   };
+}
+
+function openAgentPr(model: AppModel, item: AgentListItem): Transition {
+  return item.pr
+    ? activateDetail(model, openPrActivation(item.repoPath, item.pr))
+    : to(model);
 }
 
 function handleAgentKey(model: AppModel, key: string): Transition {
@@ -112,7 +120,7 @@ function handleAgentKey(model: AppModel, key: string): Transition {
   if (key === "home") return to(selectAgent(model, 0));
   if (key === "end") return to(selectAgent(model, last));
   if (key === "pageup" || key === "pagedown") {
-    const delta = Math.max(1, Math.floor(view.viewportRows / 2));
+    const delta = Math.max(1, Math.floor(view.viewportRows / AGENT_ROWS));
     return to(
       selectAgent(
         model,
@@ -127,6 +135,7 @@ function handleAgentKey(model: AppModel, key: string): Transition {
     );
   }
   if (!selected) return to(model);
+  if (key === "p") return openAgentPr(model, selected);
   if (key === "return" || key === "space")
     return jumpToPane(clearError(model), selected.paneId, true);
   if (key === "x") {
@@ -231,12 +240,15 @@ function handleKey(model: AppModel, message: KeyMessage): Transition {
 
 function clickAgentRow(
   model: AppModel,
-  itemIndex: number,
+  itemId: string,
   at: number,
 ): Transition {
-  if (model.quitting || !isTreeMode(model)) return to(model);
-  const item = derive(model).agentView.items[itemIndex];
-  if (!item) return to(model);
+  if (model.quitting || !model.agentsView || !isTreeMode(model))
+    return to(model);
+  const view = derive(model).agentView;
+  const itemIndex = view.items.findIndex((entry) => entry.id === itemId);
+  const item = view.items[itemIndex];
+  if (!item || view.viewportRows <= 0) return to(model);
   const selected = selectAgent(model, itemIndex);
   const detection = detectDoubleClick(model.lastClick, item.id, at);
   const next = { ...selected, lastClick: detection.history };
@@ -259,17 +271,28 @@ export const inputHandlers = {
     !isTreeMode(model) || model.agentsView
       ? model
       : navigate({ ...model, lastClick: null }, { type: "wheel", delta }),
-  ClickedAgentRow: (model, { itemIndex, at }) =>
-    clickAgentRow(model, itemIndex, at),
-  HoveredAgentRow: (model, { itemIndex }) => ({
+  ClickedAgentRow: (model, { itemId, at }) => clickAgentRow(model, itemId, at),
+  ClickedAgentPr: (model, { itemId, prKey }) => {
+    if (model.quitting || !model.agentsView || !isTreeMode(model)) return model;
+    const view = derive(model).agentView;
+    const item = view.items.find((entry) => entry.id === itemId);
+    if (!view.viewportRows || !item?.pr || prIdentity(item.pr) !== prKey)
+      return model;
+    return openAgentPr({ ...model, lastClick: null }, item);
+  },
+  HoveredAgentRow: (model, { itemId, pr }) => ({
     ...model,
-    hoveredAgent: itemIndex,
+    hoveredAgent:
+      itemId !== null && model.agentsView && isTreeMode(model)
+        ? { itemId, pr: !!pr }
+        : null,
   }),
   ScrolledAgents: (model, { delta }) => {
     const view = derive(model).agentView;
     return {
       ...model,
       lastClick: null,
+      hoveredAgent: null,
       agentNav: {
         ...model.agentNav,
         scrollOffset: clampListScrollOffset(
@@ -303,7 +326,7 @@ export const inputHandlers = {
  * and an inline confirmation stays in view.
  */
 export function reconcileAgentNavigation(model: AppModel): AppModel {
-  const view = derive(model).agentView;
+  const { agentView: view, agentConfirmationMode } = derive(model);
   const { agentNav } = model;
   const selectedId = view.items[view.selectedIndex]?.id;
   const selection =
@@ -312,68 +335,46 @@ export function reconcileAgentNavigation(model: AppModel): AppModel {
       : agentNav.selection === undefined
         ? undefined
         : null;
-  const selectedRow = view.rows.findIndex(
-    (row) => row.kind === "agent" && row.itemIndex === view.selectedIndex,
-  );
-  const confirmationStart = view.rows.findIndex(
-    (row) => row.kind === "confirmation",
-  );
-  const confirmationEnd = view.rows.findLastIndex(
-    (row) => row.kind === "confirmation",
-  );
-  const revealKey = JSON.stringify([
-    selectedId ?? null,
-    selectedRow,
-    view.rows.length,
-    view.viewportRows,
-    confirmationStart,
-    confirmationEnd,
-  ]);
-  if (revealKey === agentNav.revealKey)
-    return selection === agentNav.selection
-      ? model
-      : { ...model, agentNav: { ...agentNav, selection } };
+  let scrollOffset = view.offset;
   let confirmationReturnOffset = agentNav.confirmationReturnOffset;
-  let restoreOffset: number | undefined;
-  if (confirmationStart >= 0)
+  if (agentConfirmationMode) {
     confirmationReturnOffset ??= agentNav.scrollOffset;
-  else {
-    restoreOffset = confirmationReturnOffset ?? undefined;
+    const start = view.rows.findIndex((row) => row.kind === "confirmation");
+    const end = view.rows.findLastIndex((row) => row.kind === "confirmation");
+    if (start >= 0) {
+      // The dialog takes priority when it cannot fit alongside its agent.
+      const above = view.rows[start - 1];
+      const base =
+        above?.kind === "agent" && above.itemIndex === view.selectedIndex
+          ? revealAgent(view.selectedIndex, view.offset, view.viewportRows)
+          : view.offset;
+      scrollOffset = scrollRangeToKeepVisible(
+        { start, end },
+        base,
+        view.viewportRows,
+      );
+    }
+  } else if (confirmationReturnOffset !== null) {
+    scrollOffset = clampListScrollOffset(
+      confirmationReturnOffset,
+      view.rows.length,
+      view.viewportRows,
+    );
     confirmationReturnOffset = null;
+    scrollOffset = revealAgent(
+      view.selectedIndex,
+      scrollOffset,
+      view.viewportRows,
+    );
   }
-  const base =
-    restoreOffset === undefined
-      ? selectedRow < 0
-        ? clampListScrollOffset(
-            agentNav.scrollOffset,
-            view.rows.length,
-            view.viewportRows,
-          )
-        : scrollToRevealListItem(
-            agentNav.scrollOffset,
-            selectedRow,
-            view.rows.length,
-            view.viewportRows,
-          )
-      : clampListScrollOffset(
-          restoreOffset,
-          view.rows.length,
-          view.viewportRows,
-        );
-  const scrollOffset =
-    confirmationStart < 0
-      ? base
-      : clampListScrollOffset(
-          scrollRangeToKeepVisible(
-            { start: confirmationStart, end: confirmationEnd },
-            base,
-            view.viewportRows,
-          ),
-          view.rows.length,
-          view.viewportRows,
-        );
+  if (
+    selection === agentNav.selection &&
+    scrollOffset === agentNav.scrollOffset &&
+    confirmationReturnOffset === agentNav.confirmationReturnOffset
+  )
+    return model;
   return {
     ...model,
-    agentNav: { selection, scrollOffset, confirmationReturnOffset, revealKey },
+    agentNav: { selection, scrollOffset, confirmationReturnOffset },
   };
 }

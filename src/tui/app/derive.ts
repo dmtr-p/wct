@@ -127,6 +127,10 @@ interface AgentViewDerived {
   readonly maxQuestionRows: number;
 }
 
+export function visibleAgentRows(view: AgentViewDerived) {
+  return view.rows.slice(view.offset, view.offset + view.viewportRows);
+}
+
 export interface Derived {
   readonly filteredRepos: RepoInfo[];
   readonly detachedPaths: ReadonlySet<string>;
@@ -137,7 +141,6 @@ export interface Derived {
   readonly confirmationMode: ConfirmMode | null;
   readonly agentConfirmationMode: ConfirmMode | null;
   readonly agentCloseTargetExists: boolean;
-  readonly confirmationWidth: number;
   readonly confirmationAnchorItemIndex: number | null;
   readonly removalStatus: string | null;
   readonly repoError: string | undefined;
@@ -267,7 +270,6 @@ function compute(model: AppModel): Derived {
           ),
       )
     : false;
-  const confirmationWidth = Math.min(width, 60);
   const confirmationAnchorItemIndex = resolveConfirmationAnchorItemIndex(
     mode,
     treeItems,
@@ -284,7 +286,7 @@ function compute(model: AppModel): Derived {
       : insertConfirmationRows(
           baseRows,
           confirmationAnchorItemIndex,
-          confirmModalRowCount(confirmationMode, confirmationWidth),
+          confirmModalRowCount(confirmationMode, width),
         );
 
   const viewportFor = (hasRepoError: boolean) =>
@@ -321,7 +323,6 @@ function compute(model: AppModel): Derived {
     confirmationMode,
     agentConfirmationMode,
     agentCloseTargetExists,
-    confirmationWidth,
     confirmationAnchorItemIndex,
     removalStatus,
     repoError,
@@ -335,10 +336,10 @@ function compute(model: AppModel): Derived {
       model,
       agents,
       panes,
+      prData,
       viewportRows,
       agentConfirmationMode,
       agentConfirmationItemId,
-      confirmationWidth,
     ),
   };
 }
@@ -347,24 +348,29 @@ function deriveAgentView(
   model: AppModel,
   agents: WorkspaceAgentSnapshot,
   panes: ReadonlyMap<string, PaneInfo[]>,
+  prData: ReadonlyMap<WorkspaceIdentityKey, PrFacts>,
   viewportRows: number,
   confirmation: ConfirmMode | null,
   confirmationItemId: string | undefined,
-  confirmationWidth: number,
 ): AgentViewDerived {
   const waiting = [...model.lifecycle.values()].filter(
     (entry) => entry.phase._tag === "Waiting",
   );
   const maxQuestionRows = Math.max(1, viewportRows - 4);
   const confirmationRows = confirmation
-    ? confirmModalRowCount(confirmation, confirmationWidth, maxQuestionRows)
+    ? confirmModalRowCount(confirmation, model.width, maxQuestionRows)
     : 0;
   const shownWaiting = waiting.slice(
     0,
     Math.max(0, viewportRows - confirmationRows),
   );
   const agentViewportRows = Math.max(0, viewportRows - shownWaiting.length);
-  const { items, rows: baseRows } = agentListFor(model.repos, agents, panes);
+  const { items, rows: baseRows } = agentListFor(
+    model.repos,
+    agents,
+    panes,
+    prData,
+  );
   const rows =
     confirmation && confirmationItemId
       ? insertAgentConfirmationRows(

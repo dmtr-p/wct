@@ -507,7 +507,7 @@ describe("inline confirmations on screen", () => {
             frame: lines(app),
             rows: confirmModalRowCount(
               current.mode as ConfirmMode,
-              derive(current).confirmationWidth,
+              current.width,
             ),
           };
         }),
@@ -521,15 +521,16 @@ describe("inline confirmations on screen", () => {
   });
 
   test("project removal explains that worktrees are kept", async () => {
-    const frame = await run({ repos: [repo()], width: 70 }, (app) =>
+    const frame = await run({ repos: [repo()], width: 80 }, (app) =>
       Effect.gen(function* () {
         yield* app.pressKey("DELETE");
         return app.captureFrame();
       }),
     );
     expect(frame).toContain("Remove Project");
-    expect(frame).toContain("Its sessions will be stopped");
-    expect(frame).toContain("worktrees will be kept");
+    expect(frame).toContain(
+      "Remove project demo? Its sessions will be stopped; worktrees will be kept.",
+    );
     expect(frame).toContain("enter:remove");
     expect(frame).toContain("esc:cancel");
   });

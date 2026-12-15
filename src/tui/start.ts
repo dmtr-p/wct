@@ -40,12 +40,18 @@ const tuiServices = Layer.mergeAll(
  */
 export const TuiLayer = CommandsLayer.pipe(Layer.provideMerge(tuiServices));
 
-/** Renderer options; any nonempty WCT_DISABLE_MOUSE turns mouse reporting off. */
+/** An explicitly empty WCT_NERD_FONT selects plain Unicode icons. */
 export const rendererOptions = Effect.map(
   loadRuntimeConfig(
-    Config.String("WCT_DISABLE_MOUSE").pipe(Config.withDefault("")),
+    Config.all({
+      disableMouse: Config.String("WCT_DISABLE_MOUSE").pipe(
+        Config.withDefault(""),
+      ),
+      nerdFont: Config.String("WCT_NERD_FONT").pipe(Config.withDefault("1")),
+    }),
   ),
-  (disableMouse) => ({
+  ({ disableMouse, nerdFont }) => ({
+    nerdFont: Boolean(nerdFont),
     exitOnCtrlC: false,
     screenMode: "alternate-screen" as const,
     useMouse: !disableMouse,
@@ -59,14 +65,14 @@ export const rendererOptions = Effect.map(
  */
 export const startTui = Effect.gen(function* () {
   const reports: string[] = [];
-  const renderer = yield* rendererOptions;
+  const { nerdFont, ...renderer } = yield* rendererOptions;
   const terminal = yield* Terminal.Terminal;
   // A terminal that reports no size gets the conventional 80×24.
   const width = (yield* terminal.columns) || 80;
   const height = (yield* terminal.rows) || 24;
   yield* OpenTuiHost.run(
     App,
-    { width, height },
+    { width, height, nerdFont },
     {
       onEmit: (event) => {
         reports.push(event.message);

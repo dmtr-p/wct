@@ -4,6 +4,7 @@ import type {
   AgentState,
 } from "../../../src/services/agent-model";
 import { RegistrationId } from "../../../src/services/identities";
+import type { PrFacts } from "../../../src/services/pr-model";
 import {
   formatSessionName,
   workspaceSessionTarget,
@@ -86,11 +87,33 @@ export function defaultFixture(): AgentFixture {
       "beta-branch": [pane("%3", "Review changes")],
     },
     observations: new Map([
-      ["%1", observation("%1")],
-      ["%2", observation("%2", "blocked")],
+      ["%1", observation("%1", "blocked")],
+      ["%2", observation("%2")],
       ["%3", observation("%3", "idle")],
     ]),
     memberships: { "alpha-branch": ["%1", "%2"], "beta-branch": ["%3"] },
+  };
+}
+
+export function withAgentPr(model: AppModel, pr: PrFacts): AppModel {
+  const key = workspaceIdentityKey(`${ROOT}/beta`, "beta-branch");
+  return {
+    ...model,
+    pr: {
+      ...model.pr,
+      associations: new Map([
+        [
+          key,
+          {
+            pr,
+            candidates: [],
+            newerOpenPr: null,
+            fetchedAt: 1,
+            lastError: null,
+          },
+        ],
+      ]),
+    },
   };
 }
 

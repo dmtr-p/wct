@@ -355,7 +355,7 @@ export function reconcileExpandedWorkspaceKeys(
   return next.size === previous.size ? previous : next;
 }
 
-function openPrActivation(
+export function openPrActivation(
   repoPath: string,
   pr: PrFacts,
   url = pr.url,

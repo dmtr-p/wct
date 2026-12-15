@@ -1,3 +1,4 @@
+import { AGENT_SPINNER } from "../../agent-view";
 import { reconcileExpandedWorkspaceKeys } from "../../tree-helpers";
 import {
   DiscoverClients,
@@ -77,6 +78,10 @@ function receivedClients(model: AppModel, observed: ObservedClients): AppModel {
 }
 
 export const dataHandlers = {
+  AdvancedAgentSpinner: (model) => ({
+    ...model,
+    agentSpinnerFrame: (model.agentSpinnerFrame + 1) % AGENT_SPINNER.length,
+  }),
   ResizedTerminal: (model, { width, height }) => ({ ...model, width, height }),
   RequestedRefresh: (model) => refreshAll(model),
   RequestedPrPoll: (model) => to(model, RefreshPrs.make({ kind: "poll" })),

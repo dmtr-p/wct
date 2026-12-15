@@ -18,7 +18,11 @@ import {
 
 const AppDef = OpenTui.component({
   name: "WctTui",
-  props: Schema.Struct({ width: Schema.Int, height: Schema.Int }),
+  props: Schema.Struct({
+    width: Schema.Int,
+    height: Schema.Int,
+    nerdFont: Schema.optional(Schema.Boolean),
+  }),
   model: AppModelSchema,
   message: AppMessage,
   events: AppEvents,
@@ -81,7 +85,7 @@ const modals = AppDef.fragment((h, model: AppModel) => {
 
 export const App = AppDef.make({
   init: ($) =>
-    $.set(initialModel($.props.width, $.props.height)).run(
+    $.set(initialModel($.props.width, $.props.height, $.props.nerdFont)).run(
       ScanRepositories.make(),
       ScanSessions.make(),
       DiscoverClients.make(),

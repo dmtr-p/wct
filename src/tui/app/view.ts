@@ -1,13 +1,20 @@
 import type { OpenTui } from "@effect/ui-opentui";
 import { type ColorInput, TextAttributes } from "@opentui/core";
 import { agentPaneLabel, type AgentState } from "../../services/agent-model";
-import { worktreeIdentityKey } from "../../services/identities";
+import { prIdentity, worktreeIdentityKey } from "../../services/identities";
 import {
   findWorkspaceSession,
   workspaceSessionTarget,
   worktreeSessionName,
 } from "../../services/session-identity";
 import { formatSync } from "../../services/worktree-service";
+import {
+  AGENT_SPINNER,
+  type AgentListItem,
+  type AgentListRow,
+  agentPrLabel,
+  isLiveWorkingAgent,
+} from "../agent-view";
 import { colors } from "../colors";
 import {
   confirmationQuestionLines,
@@ -40,7 +47,7 @@ import {
   truncateWithPrefix,
 } from "../utils/truncate";
 import { wrapText } from "../utils/wrap-text";
-import { derive, type Derived } from "./derive";
+import { derive, type Derived, visibleAgentRows } from "./derive";
 import { AppMessage } from "./messages";
 import type { AppModel } from "./model";
 
@@ -61,12 +68,14 @@ interface SpanStyle {
   readonly bold?: boolean | undefined;
   readonly dim?: boolean | undefined;
   readonly inverse?: boolean | undefined;
+  readonly underline?: boolean | undefined;
 }
 
 function attributes(style: SpanStyle): number {
   return (
     (style.bold ? TextAttributes.BOLD : 0) |
     (style.dim ? TextAttributes.DIM : 0) |
+    (style.underline ? TextAttributes.UNDERLINE : 0) |
     (style.inverse ? TextAttributes.INVERSE : 0)
   );
 }
@@ -85,12 +94,16 @@ const line = (h: H, ...spans: ReturnType<typeof span>[]) =>
     .style({ wrapMode: "none", height: 1, flexShrink: 0 })
     .children(...spans);
 
-const rowBox = (h: H, selected: boolean) =>
+const rowBox = (
+  h: H,
+  selected: boolean,
+  backgroundColor: ColorInput = colors.accent,
+) =>
   h.box.style({
     height: 1,
     flexShrink: 0,
     flexDirection: "row",
-    ...(selected ? { backgroundColor: colors.accent } : {}),
+    ...(selected ? { backgroundColor } : {}),
   });
 
 // --- Header -----------------------------------------------------------------
@@ -146,19 +159,34 @@ function header(h: H, model: AppModel) {
 
 function confirmBox(
   h: H,
+  model: AppModel,
   mode: ConfirmMode,
-  width: number,
   maxQuestionRows?: number,
 ) {
+  const { width, hoveredConfirmAction } = model;
   const { title, confirmLabel } = copyFor(mode);
   const lines = confirmationQuestionLines(mode, width, maxQuestionRows);
-  const action = (label: string, message: AppMessage, destructive: boolean) =>
-    h.text
+  const action = (target: "confirm" | "cancel") => {
+    const confirm = target === "confirm";
+    const hovered = hoveredConfirmAction === target;
+    return h.text
       .style({ selectable: false, wrapMode: "none" })
-      .on("mousedown", message)
+      .on(
+        "mousedown",
+        confirm
+          ? AppMessage.ClickedConfirm()
+          : AppMessage.ClickedCancelConfirm(),
+      )
+      .on("mouseover", AppMessage.HoveredConfirmAction({ target }))
+      .on("mouseout", AppMessage.HoveredConfirmAction({ target: null }))
       .children(
-        span(h, label, destructive ? { fg: colors.red } : { dim: true }),
+        span(h, confirm ? confirmLabel : "esc:cancel", {
+          fg: confirm ? colors.red : colors.text,
+          dim: !confirm && !hovered,
+          bold: hovered,
+        }),
       );
+  };
   return h.box
     .style({
       border: true,
@@ -182,10 +210,7 @@ function confirmBox(
           marginTop: 1,
           height: 1,
         })
-        .children(
-          action(confirmLabel, AppMessage.ClickedConfirm(), true),
-          action("esc:cancel", AppMessage.ClickedCancelConfirm(), false),
-        ),
+        .children(action("confirm"), action("cancel")),
     );
 }
 
@@ -572,9 +597,7 @@ function treeView(h: H, model: AppModel, derived: Derived) {
         h.box
           .key("confirmation")
           .style({ flexShrink: 0 })
-          .children(
-            confirmBox(h, derived.confirmationMode, derived.confirmationWidth),
-          ),
+          .children(confirmBox(h, model, derived.confirmationMode)),
       );
       continue;
     }
@@ -611,18 +634,149 @@ function treeView(h: H, model: AppModel, derived: Derived) {
 
 // --- Agents -----------------------------------------------------------------
 
-const STATE_COLORS: Record<AgentState, ColorInput> = {
-  working: colors.yellow,
-  blocked: colors.red,
-  idle: colors.green,
-  unknown: colors.muted,
-};
-const STATE_MARKERS: Record<AgentState, string> = {
-  working: "●",
-  blocked: "◉",
-  idle: "○",
-  unknown: "?",
-};
+const selectedAgentColors = {
+  background: "#d7eff7",
+  accent: "#00627a",
+  text: "#132e40",
+  muted: "#405b6c",
+  green: "#13633c",
+  yellow: "#804700",
+  red: "#a12540",
+  mauve: "#6932a0",
+} as const;
+
+const agentStates = {
+  working: { marker: "●", label: "Working", tone: "yellow" },
+  blocked: { marker: "◉", label: "Blocked", tone: "red" },
+  idle: { marker: "○", label: "Idle", tone: "green" },
+  unknown: { marker: "?", label: "Unknown", tone: "muted" },
+} as const satisfies Record<
+  AgentState,
+  { marker: string; label: string; tone: PrTone }
+>;
+
+function agentRow(
+  h: H,
+  model: AppModel,
+  derived: Derived,
+  row: Extract<AgentListRow, { kind: "agent" }>,
+  item: AgentListItem,
+  active: boolean,
+) {
+  const { itemIndex, part } = row;
+  const selected = itemIndex === derived.agentView.selectedIndex;
+  const hovered = active && model.hoveredAgent?.itemId === item.id;
+  const tones = selected ? selectedAgentColors : colors;
+  const fg = tones.text;
+  const { observation, pr } = item;
+  const name = observation.agent === "claude" ? "Claude" : "Codex";
+  const link =
+    part === "status" && pr ? agentPrLabel(pr, model.nerdFont) : null;
+  const linkWidth = link ? displayWidth(link.text) : 0;
+  // Keep the number whole and leave at least the agent state marker visible.
+  const showLink = link && model.width >= linkWidth + 4;
+  const width = model.width - (showLink ? linkWidth : 0);
+  const content = [span(h, hovered ? "▎" : " ", { fg: tones.accent })];
+  if (part === "workspace") {
+    const branch = terminalSingleLine(
+      worktreeLabel(item, derived.detachedPaths.has(item.worktreePath)),
+    );
+    const separator = item.isDetached
+      ? " · "
+      : model.nerdFont
+        ? " \uf418 "
+        : " ⎇ ";
+    const project = truncateBranch(
+      item.project,
+      Math.max(
+        Math.floor(width * 0.4),
+        width - 1 - displayWidth(separator + branch),
+      ),
+    );
+    content.push(
+      span(h, project, { fg: tones.accent, bold: true }),
+      span(
+        h,
+        truncateBranch(separator + branch, width - displayWidth(project) - 1),
+        {
+          fg: selected ? tones.muted : fg,
+          dim: !selected && !hovered,
+          bold: hovered,
+        },
+      ),
+    );
+  } else if (part === "title") {
+    const title =
+      observation.agent === "claude"
+        ? item.title.replace(/^(✳\s+)?Claude Code$/u, `$1${name}`)
+        : item.title;
+    content.push(
+      span(h, truncateBranch(title || "Untitled", width - 1), {
+        fg,
+        bold: true,
+        dim: !title,
+      }),
+    );
+  } else {
+    const { marker, label, tone } = agentStates[item.state];
+    const icon = isLiveWorkingAgent(item)
+      ? AGENT_SPINNER.charAt(model.agentSpinnerFrame)
+      : marker;
+    const available = width - 1 - (showLink ? 1 : 0);
+    const freshness =
+      observation.freshness === "fresh" ? "" : ` (${observation.freshness})`;
+    const compact =
+      displayWidth(`${icon} ${label} · ${name}${freshness}`) > available;
+    const state = truncateBranch(
+      compact ? icon : `${icon} ${label}`,
+      available,
+    );
+    const detail = `${compact ? " " : " · "}${name}${freshness}`;
+    content.push(
+      span(h, state, { fg: tones[tone], bold: selected || hovered }),
+      span(h, truncateBranch(detail, available - displayWidth(state)), { fg }),
+    );
+  }
+  // Sibling hit targets prevent a PR click from also counting as a pane click.
+  const leave = AppMessage.HoveredAgentRow({ itemId: null });
+  const body = line(h, ...content)
+    .style({ selectable: false, width })
+    .on("mouseover", AppMessage.HoveredAgentRow({ itemId: item.id }))
+    .on("mouseout", leave)
+    .on("mousedown", (payload) =>
+      payload.button === 0
+        ? AppMessage.ClickedAgentRow({ itemId: item.id, at: Date.now() })
+        : undefined,
+    );
+  const button =
+    showLink && pr
+      ? line(
+          h,
+          span(h, link.text, {
+            fg: tones[link.tone],
+            bold: true,
+            underline: hovered && model.hoveredAgent?.pr,
+          }),
+        )
+          .style({ selectable: false, width: linkWidth })
+          .on("mousedown", (payload) =>
+            payload.button === 0
+              ? AppMessage.ClickedAgentPr({
+                  itemId: item.id,
+                  prKey: prIdentity(pr),
+                })
+              : undefined,
+          )
+          .on(
+            "mouseover",
+            AppMessage.HoveredAgentRow({ itemId: item.id, pr: true }),
+          )
+          .on("mouseout", leave)
+      : null;
+  return rowBox(h, selected, selectedAgentColors.background)
+    .key(`agent:${item.id}:${part}`)
+    .children(body, button);
+}
 
 function agentsView(h: H, model: AppModel, derived: Derived) {
   const view = derived.agentView;
@@ -661,7 +815,7 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
           ),
         ...waitRows,
       );
-  const rows = view.rows.slice(view.offset, view.offset + view.viewportRows);
+  const rows = visibleAgentRows(view);
   const elements = [];
   let confirmationShown = false;
   for (const row of rows) {
@@ -671,66 +825,15 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
       elements.push(
         confirmBox(
           h,
+          model,
           derived.agentConfirmationMode,
-          derived.confirmationWidth,
           view.maxQuestionRows,
-        ),
-      );
-      continue;
-    }
-    if (row.kind === "project") {
-      elements.push(
-        line(
-          h,
-          span(h, truncateBranch(` ${toSingleLine(row.project)}`, maxWidth), {
-            bold: true,
-          }),
-        ),
+        ).key("agent-confirmation"),
       );
       continue;
     }
     const item = view.items[row.itemIndex];
-    if (!item) continue;
-    const { observation } = item;
-    const selected = row.itemIndex === view.selectedIndex;
-    const highlighted =
-      selected || (active && model.hoveredAgent === row.itemIndex);
-    const state: AgentState =
-      observation.freshness === "unavailable" ? "unknown" : observation.state;
-    const freshness =
-      observation.freshness === "fresh" ? "" : ` (${observation.freshness})`;
-    const content = truncateBranch(
-      row.part === "name"
-        ? `  ${STATE_MARKERS[state]} ${toSingleLine(
-            worktreeLabel(item, derived.detachedPaths.has(item.worktreePath)),
-          )}${item.title ? ` · ${item.title}` : ""}`
-        : `    ${state} · ${observation.agent}${freshness}`,
-      maxWidth,
-    );
-    const itemIndex = row.itemIndex;
-    elements.push(
-      rowBox(h, selected)
-        .on("mousedown", (payload) =>
-          payload.button === 0
-            ? AppMessage.ClickedAgentRow({ itemIndex, at: Date.now() })
-            : undefined,
-        )
-        .on("mouseover", AppMessage.HoveredAgentRow({ itemIndex }))
-        .on("mouseout", AppMessage.HoveredAgentRow({ itemIndex: null }))
-        .children(
-          line(
-            h,
-            span(h, content, {
-              fg: selected
-                ? SELECTED_ROW_FOREGROUND
-                : row.part === "status"
-                  ? STATE_COLORS[state]
-                  : undefined,
-              bold: row.part === "name" && highlighted,
-            }),
-          ).style({ selectable: false }),
-        ),
-    );
+    if (item) elements.push(agentRow(h, model, derived, row, item, active));
   }
   return h.box
     .style({ flexDirection: "column", flexShrink: 0 })
@@ -783,6 +886,7 @@ const AGENT_SHORTCUTS = [
   ["↑ / ↓", "select agent"],
   ["enter", "switch to agent pane"],
   ["space", "switch to agent pane"],
+  ["p", "open agent PR in browser"],
   ["x", "kill agent pane (confirm)"],
   ["c", "close agent workspace (confirm)"],
   ["home / end", "first / last agent"],

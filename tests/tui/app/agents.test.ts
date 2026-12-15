@@ -9,7 +9,7 @@ import {
 } from "../../../src/services/identities";
 import { workspaceSessionName } from "../../../src/services/session-identity";
 import type { WorkspaceCloseResult } from "../../../src/services/workspace-service";
-import { buildAgentList } from "../../../src/tui/agent-view";
+import { agentPrLabel, buildAgentList } from "../../../src/tui/agent-view";
 import { workspaceAgentSummaries } from "../../../src/tui/agents";
 import { derive } from "../../../src/tui/app/derive";
 import { AppMessage } from "../../../src/tui/app/messages";
@@ -17,6 +17,7 @@ import type { AppModel } from "../../../src/tui/app/model";
 import type { OperationRequest } from "../../../src/tui/app/operations";
 import { workspaceIdentityKey } from "../../../src/tui/lifecycle";
 import { buildTreeItems, buildTreeRows } from "../../../src/tui/tree-helpers";
+import { prFacts } from "../../helpers/pr";
 import {
   type AgentFixture,
   agentIndex,
@@ -31,6 +32,7 @@ import {
   ROOT,
   selectedPane,
   waitingEntries,
+  withAgentPr,
 } from "./agents-fixtures";
 import { commandArgs, commandNames, key, send } from "./fixtures";
 
@@ -46,6 +48,12 @@ function agents(model = agentModel()): AppModel {
 
 function jumpTarget(transition: ReturnType<typeof send>) {
   return commandArgs<{ paneId: string }>(transition, JUMP).paneId;
+}
+
+function agentClick(model: AppModel, paneId: string, at: number) {
+  const item = derive(model).agentView.items[agentIndex(model, paneId)];
+  if (!item) throw new Error(`missing agent ${paneId}`);
+  return AppMessage.ClickedAgentRow({ itemId: item.id, at });
 }
 
 function confirmationRows(model: AppModel) {
@@ -120,7 +128,7 @@ function manyAgents(): AgentFixture {
 }
 
 describe("agents view navigation", () => {
-  test("groups agents by project, jumps to the selected pane, and ignores Worktree actions", () => {
+  test("lists three rows per agent, jumps to the selected pane, and ignores Worktree actions", () => {
     const view = agents();
     expect(view.agentsView).toBe(true);
     const derived = derive(view).agentView;
@@ -129,10 +137,12 @@ describe("agents view navigation", () => {
       "%2",
       "%3",
     ]);
-    // Projects without agents are omitted.
-    expect(
-      derived.rows.flatMap((row) => (row.kind === "project" ? [row.id] : [])),
-    ).toEqual([ALPHA, BETA]);
+    expect(derived.items.map((item) => item.project)).toEqual([
+      "alpha",
+      "alpha",
+      "beta",
+    ]);
+    expect(derived.rows).toHaveLength(9);
     expect(selectedPane(view)).toBe("%1");
 
     expect(jumpTarget(send(view, key("enter")))).toBe("%1");
@@ -144,6 +154,43 @@ describe("agents view navigation", () => {
       expect(ignored.commands).toEqual([]);
       expect(ignored.model.mode.type).toBe("Navigate");
     }
+  });
+
+  test("changes in attention order keep the selection and confirmation on the same pane", () => {
+    const fixture = defaultFixture();
+    const confirming = send(agents(), key("down"), key("x")).model;
+    fixture.observations.set("%3", observation("%3", "blocked"));
+    const reordered = send(confirming, observed(fixture)).model;
+    const view = derive(reordered).agentView;
+    expect(view.items.map((item) => item.paneId)).toEqual(["%1", "%3", "%2"]);
+    expect(selectedPane(reordered)).toBe("%2");
+    expect(confirmationRows(reordered)[0]).toBe(statusRow(reordered, 2) + 1);
+  });
+
+  test("p and PR clicks open only the associated PR and leave the pane selection alone", () => {
+    const pr = prFacts({ number: 128 });
+    const view = withAgentPr(agents(), pr);
+    const target = derive(view).agentView.items[2];
+    if (!target) throw new Error("missing beta agent");
+    const click = AppMessage.ClickedAgentPr({
+      itemId: target.id,
+      prKey: "owner/repo#128",
+    });
+    const opened = send(view, click);
+    expect(selectedPane(opened.model)).toBe("%1");
+    expect(send(view, key("p")).commands).toEqual([]);
+    for (const result of [opened, send(view, key("end"), key("p"))]) {
+      expect(commandNames(result)).toEqual(["wct/tui/OpenPrInBrowser"]);
+      expect(commandArgs(result, "wct/tui/OpenPrInBrowser")).toEqual({
+        repoPath: BETA,
+        number: 128,
+        url: pr.url,
+      });
+    }
+    expect(send(view, key("x"), click).commands).toEqual([]);
+    expect(
+      send(withAgentPr(view, prFacts({ number: 129 })), click).commands,
+    ).toEqual([]);
   });
 
   test("Home, End, and page keys move the agent selection", () => {
@@ -229,10 +276,7 @@ describe("agents view navigation", () => {
       const target = change === "exits" ? "%3" : "%2";
       const clicked = send(
         reselected,
-        AppMessage.ClickedAgentRow({
-          itemIndex: agentIndex(reselected, target),
-          at: 1_000,
-        }),
+        agentClick(reselected, target, 1_000),
         key("x"),
       ).model;
       expect(clicked.mode).toMatchObject({
@@ -271,7 +315,7 @@ describe("agent pane kill", () => {
     const rows = confirmationRows(confirming);
     expect(rows[0]).toBe(statusRow(confirming, 1) + 1);
     const betaRow = derive(confirming).agentView.rows.findIndex(
-      (row) => row.kind === "project" && row.id === BETA,
+      (row) => row.kind === "agent" && row.itemIndex === 2,
     );
     expect(betaRow).toBeGreaterThan(rows.at(-1) ?? Infinity);
 
@@ -677,6 +721,61 @@ describe("agent Workspace close", () => {
 });
 
 describe("agents viewport", () => {
+  test("wheel input preserves PR hover until the list actually scrolls", () => {
+    const model = agents(
+      withAgentPr(agentModel(defaultFixture(), { height: 8 }), prFacts()),
+    );
+    const end = send(model, key("end")).model;
+    const target = derive(end).agentView.items.at(-1);
+    if (!target?.pr) throw new Error("missing agent PR");
+    const hover = { itemId: target.id, pr: true };
+    const clamped = send(
+      end,
+      AppMessage.HoveredAgentRow(hover),
+      AppMessage.ScrolledAgents({ delta: 1 }),
+    ).model;
+    expect(clamped.hoveredAgent).toEqual(hover);
+    const moved = send(clamped, AppMessage.ScrolledAgents({ delta: -1 })).model;
+    expect(moved.hoveredAgent).toBeNull();
+  });
+
+  test("wheel position survives reordering, list changes, and spinner updates", () => {
+    const model = agents(agentModel(manyAgents(), { height: 8 }));
+    const scrolled = send(
+      model,
+      AppMessage.ScrolledAgents({ delta: 15 }),
+    ).model;
+    const fixture = manyAgents();
+    fixture.observations.set("%11", observation("%11", "blocked"));
+    const reordered = send(scrolled, observed(fixture)).model;
+    expect(derive(reordered).agentView.selectedIndex).toBe(1);
+    expect(reordered.agentNav.scrollOffset).toBe(15);
+    const updated = send(
+      reordered,
+      observed(changed(fixture, "%10", "exits")),
+      AppMessage.AdvancedAgentSpinner(),
+    ).model;
+    expect(updated.agentNav.scrollOffset).toBe(15);
+    expect(selectedPane(updated)).toBe("%0");
+    expect(send(updated, key("down")).model.agentNav.scrollOffset).toBe(6);
+  });
+
+  test.each(["x", "c"])(
+    "canceling %s reveals the selected pane after it changes position",
+    (action) => {
+      const model = agents(agentModel(manyAgents(), { height: 10 }));
+      const confirming = send(model, key("end"), key(action)).model;
+      expect(confirmationRows(confirming).length).toBeGreaterThan(0);
+      const fixture = manyAgents();
+      fixture.observations.set("%11", observation("%11", "blocked"));
+      const reordered = send(confirming, observed(fixture)).model;
+      const cancelled = send(reordered, key("escape")).model;
+      expect(cancelled.agentNav.scrollOffset).toBe(0);
+      expect(selectedPane(cancelled)).toBe("%11");
+      expect(jumpTarget(send(cancelled, key("enter")))).toBe("%11");
+    },
+  );
+
   test("waits filling the viewport block hidden-agent actions but Escape still cancels", () => {
     const base = agents(agentModel(defaultFixture(), { height: 10 }));
     const rows = derive(base).agentView.viewportRows;
@@ -702,7 +801,7 @@ describe("agents viewport", () => {
     // Waits that arrive after the dialog opened.
     const confirming = send(
       { ...send(base, key("x")).model, lifecycle: waitingEntries(ALPHA, 12) },
-      AppMessage.HoveredAgentRow({ itemIndex: null }),
+      AppMessage.HoveredAgentRow({ itemId: null }),
     ).model;
     const view = derive(confirming).agentView;
     const confirmation = confirmationRows(confirming);
@@ -720,7 +819,8 @@ describe("agents viewport", () => {
     expect(selectedPane(end)).toBe("%11");
     const selectedRow = statusRow(end, view.selectedIndex);
     expect(selectedRow).toBeLessThan(view.offset + view.viewportRows);
-    expect(selectedRow - 1).toBeGreaterThanOrEqual(view.offset);
+    expect(selectedRow - 2).toBeGreaterThanOrEqual(view.offset);
+    expect(selectedPane(send(model, key("pagedown")).model)).toBe("%2");
 
     const scrolled = send(end, AppMessage.ScrolledAgents({ delta: -1 })).model;
     expect(scrolled.agentNav.scrollOffset).toBe(view.offset - 1);
@@ -782,12 +882,32 @@ describe("quit with agent actions in flight", () => {
 });
 
 describe("agents view mouse and header", () => {
+  test("a queued click follows the rendered agent through a reorder and ignores a replacement", () => {
+    const view = agents();
+    const click = agentClick(view, "%2", 1_000);
+    const fixture = defaultFixture();
+    fixture.observations.set("%3", observation("%3", "blocked"));
+    const reordered = send(view, observed(fixture)).model;
+    expect(agentIndex(reordered, "%2")).toBe(2);
+    const clicked = send(reordered, click).model;
+    expect(selectedPane(clicked)).toBe("%2");
+    expect(jumpTarget(send(clicked, key("enter")))).toBe("%2");
+    expect(send(clicked, key("x")).model.mode).toMatchObject({ paneId: "%2" });
+    const replaced = send(
+      view,
+      observed(changed(fixture, "%2", "is replaced")),
+      click,
+    );
+    expect(replaced.commands).toEqual([]);
+    expect(selectedPane(replaced.model)).toBe("%1");
+  });
+
   test("header targets toggle the view and open Add Project; modals suspend the agents view", () => {
     const view = send(agentModel(), AppMessage.ClickedViewToggle()).model;
     expect(view.agentsView).toBe(true);
 
     const statusClick = (model: AppModel, at: number) =>
-      send(model, AppMessage.ClickedAgentRow({ itemIndex: 1, at }));
+      send(model, agentClick(model, "%2", at));
     const first = statusClick(view, 1_000);
     expect(first.commands).toEqual([]);
     expect(selectedPane(first.model)).toBe("%2");
@@ -799,8 +919,8 @@ describe("agents view mouse and header", () => {
       adding,
       key("g"),
       key("enter"),
-      AppMessage.ClickedAgentRow({ itemIndex: 0, at: 2_000 }),
-      AppMessage.ClickedAgentRow({ itemIndex: 0, at: 2_050 }),
+      agentClick(view, "%1", 2_000),
+      agentClick(view, "%1", 2_050),
     );
     expect(suspended.commands).toEqual([]);
     expect(suspended.model.agentsView).toBe(true);
@@ -819,10 +939,10 @@ describe("agents view mouse and header", () => {
     const view = agents();
     const broken = send(
       view,
-      AppMessage.ClickedAgentRow({ itemIndex: 0, at: 1_000 }),
+      agentClick(view, "%1", 1_000),
       key("down"),
       key("up"),
-      AppMessage.ClickedAgentRow({ itemIndex: 0, at: 1_050 }),
+      agentClick(view, "%1", 1_050),
     );
     expect(broken.commands).toEqual([]);
   });
@@ -831,15 +951,29 @@ describe("agents view mouse and header", () => {
     const view = agents(agentModel(manyAgents(), { width: 32, height: 8 }));
     const broken = send(
       view,
-      AppMessage.ClickedAgentRow({ itemIndex: 0, at: 1_000 }),
+      agentClick(view, "%0", 1_000),
       AppMessage.ScrolledAgents({ delta: 0 }),
-      AppMessage.ClickedAgentRow({ itemIndex: 0, at: 1_050 }),
+      agentClick(view, "%0", 1_050),
     );
     expect(broken.commands).toEqual([]);
   });
 });
 
 describe("agent presentation", () => {
+  test.each([
+    ["OPEN", false, "↗", "\uf407", "green"],
+    ["OPEN", true, "◌", "\uf4dd", "muted"],
+    ["MERGED", false, "✓", "\uf419", "mauve"],
+    ["CLOSED", true, "×", "\uf4dc", "red"],
+  ] as const)(
+    "PR %s with draft=%s has a distinct symbol and tone",
+    (state, isDraft, symbol, glyph, tone) => {
+      const pr = prFacts({ state, isDraft });
+      expect(agentPrLabel(pr, false)).toEqual({ text: `${symbol} #42`, tone });
+      expect(agentPrLabel(pr, true)).toEqual({ text: `${glyph} #42`, tone });
+    },
+  );
+
   test("detached checkouts sharing a folder name are labelled by path", () => {
     const paths = ["/work/first/scratch", "/work/second/scratch"];
     const repo = project("alpha", paths);
@@ -930,7 +1064,7 @@ describe("agent presentation", () => {
     ).toHaveLength(1);
   });
 
-  test("grouping deduplicates linked panes per project and keeps duplicate project names distinct", () => {
+  test("deduplicates linked panes per project and keeps duplicate project names distinct", () => {
     const a = {
       ...project("same-name"),
       repoPath: "/a",
@@ -974,9 +1108,7 @@ describe("agent presentation", () => {
     expect(list.items.map((item) => item.paneId)).toEqual(["%1", "%1"]);
     expect(list.items[0]?.title).toBe("Task name");
     expect(new Set(list.items.map((item) => item.id)).size).toBe(2);
-    expect(
-      list.rows.filter((row) => row.kind === "project").map((row) => row.id),
-    ).toEqual(["/a", "/b"]);
+    expect(list.items.map((item) => item.repoPath)).toEqual(["/a", "/b"]);
   });
 
   test("agent pane titles replace C0, DEL, and C1 control characters", () => {

@@ -115,9 +115,9 @@ or click a row to select an agent before jumping to or killing its pane.
 Press `x` to kill the selected agent's pane, Enter to confirm, or Escape to
 cancel. The confirmation appears directly below that agent's status line and
 scrolls into view. Canceling a kill or close restores the prior list position
-and scrolls just enough to show the selected agent if it moved. For linked panes
-shared by multiple projects, it stays below the selected project's
-occurrence.
+and scrolls just enough to show the selected agent if it is off-screen.
+For panes shared by multiple projects, the confirmation stays below the
+selected project's entry.
 
 Long confirmation questions are truncated with an ellipsis to keep the action
 controls visible within the agent viewport.

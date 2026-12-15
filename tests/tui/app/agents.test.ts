@@ -721,6 +721,24 @@ describe("agent Workspace close", () => {
 });
 
 describe("agents viewport", () => {
+  test("wheel input preserves PR hover until the list actually scrolls", () => {
+    const model = agents(
+      withAgentPr(agentModel(defaultFixture(), { height: 8 }), prFacts()),
+    );
+    const end = send(model, key("end")).model;
+    const target = derive(end).agentView.items.at(-1);
+    if (!target?.pr) throw new Error("missing agent PR");
+    const hover = { itemId: target.id, pr: true };
+    const clamped = send(
+      end,
+      AppMessage.HoveredAgentRow(hover),
+      AppMessage.ScrolledAgents({ delta: 1 }),
+    ).model;
+    expect(clamped.hoveredAgent).toEqual(hover);
+    const moved = send(clamped, AppMessage.ScrolledAgents({ delta: -1 })).model;
+    expect(moved.hoveredAgent).toBeNull();
+  });
+
   test("wheel position survives reordering, list changes, and spinner updates", () => {
     const model = agents(agentModel(manyAgents(), { height: 8 }));
     const scrolled = send(

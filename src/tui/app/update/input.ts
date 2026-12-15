@@ -289,18 +289,16 @@ export const inputHandlers = {
   }),
   ScrolledAgents: (model, { delta }) => {
     const view = derive(model).agentView;
+    const scrollOffset = clampListScrollOffset(
+      view.offset + delta,
+      view.rows.length,
+      view.viewportRows,
+    );
     return {
       ...model,
       lastClick: null,
-      hoveredAgent: null,
-      agentNav: {
-        ...model.agentNav,
-        scrollOffset: clampListScrollOffset(
-          view.offset + delta,
-          view.rows.length,
-          view.viewportRows,
-        ),
-      },
+      hoveredAgent: scrollOffset === view.offset ? model.hoveredAgent : null,
+      agentNav: { ...model.agentNav, scrollOffset },
     };
   },
   HoveredHeader: (model, { target }) => ({

@@ -238,10 +238,12 @@ describe("agents view rendering", () => {
           const worktrees = app.captureFrame();
           const header = lines(worktrees)[0] ?? "";
           yield* app.click(header.indexOf("[Agents]"), 0);
+          expect(app.setup.renderer.hasSelection).toBe(false);
           const agents = app.captureFrame();
           const selected: (string | undefined)[] = [];
           for (const row of [3, 4, 5, 6]) {
             yield* app.click(4, row);
+            expect(app.setup.renderer.hasSelection).toBe(false);
             const current = app.root.model();
             selected.push(current && selectedPane(current));
           }

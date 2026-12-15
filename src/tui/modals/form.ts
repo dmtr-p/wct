@@ -370,6 +370,10 @@ export function positionFooter(index: number, count: number): string {
   return count > 0 ? `${clampIndex(index, count) + 1} of ${count}` : "0 of 0";
 }
 
+// OpenTUI starts text selection before the enclosing control gets the click.
+export const ControlText = <M>(h: OpenTui.H<M>) =>
+  h.text.style({ selectable: false });
+
 export const ListRows = <M>(
   h: OpenTui.H<M>,
   options: {
@@ -400,13 +404,13 @@ export const ListRows = <M>(
       .style({ flexDirection: "row", height: 1, flexShrink: 0 })
       .on("mousedown", options.onClick(rowIndex))
       .children(
-        h.text
+        ControlText(h)
           .style({
             fg: selected && options.focused ? colors.accent : colors.text,
             wrapMode: "none",
           })
           .children(selected ? "▸ " : "  "),
-        h.text
+        ControlText(h)
           .style({
             fg: colors.text,
             attributes: selected ? TextAttributes.BOLD : TextAttributes.DIM,
@@ -415,7 +419,7 @@ export const ListRows = <M>(
           })
           .children(`${item.label}${options.suffix ?? ""}`),
         item.description
-          ? h.text
+          ? ControlText(h)
               // The description gives way before the label.
               .style({
                 ...dimText,
@@ -428,7 +432,9 @@ export const ListRows = <M>(
         onThumb
           ? h.box
               .style({ position: "absolute", right: -1, width: 1, height: 1 })
-              .children(h.text.style({ fg: colors.accent }).children("█"))
+              .children(
+                ControlText(h).style({ fg: colors.accent }).children("█"),
+              )
           : null,
       );
   });
@@ -460,7 +466,7 @@ const ToggleRow = <M>(
     .style({ height: 1, flexShrink: 0 })
     .on("mousedown", options.onClick)
     .children(
-      h.text
+      ControlText(h)
         .style(
           options.focused
             ? { fg: colors.accent, attributes: TextAttributes.BOLD }
@@ -481,7 +487,7 @@ export const SubmitButton = <M>(
     .style({ height: 1, marginTop: 1, flexShrink: 0 })
     .on("mousedown", options.onClick)
     .children(
-      h.text
+      ControlText(h)
         .style({
           fg:
             !options.disabled && options.focused ? colors.accent : colors.text,
@@ -514,7 +520,7 @@ export const HintRow = <M>(
         .style({ flexShrink: 0 })
         .on("mousedown", options.onEsc)
         .children(
-          h.text
+          ControlText(h)
             .style({ ...dimText, wrapMode: "none" })
             .children(options.escLabel),
         ),

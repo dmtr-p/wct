@@ -7,6 +7,7 @@ import { WorktreeService } from "../../services/worktree-service";
 import { colors } from "../colors";
 import {
   clampIndex,
+  ControlText,
   cycleField,
   Direction,
   emptyList,
@@ -543,7 +544,7 @@ const selectorView = OpenModalDef.fragment((h, model: OpenModalModel) =>
           .style({ height: 1 })
           .on("mousedown", OpenModalMessage.ClickedMode({ index }))
           .children(
-            h.text
+            ControlText(h)
               .style({
                 fg: selected ? colors.accent : colors.text,
                 attributes: selected ? TextAttributes.BOLD : TextAttributes.DIM,

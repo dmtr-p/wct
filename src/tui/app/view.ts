@@ -99,7 +99,7 @@ function header(h: H, model: AppModel) {
   const layout = getHeaderLayout(model.width, model.agentsView);
   const button = (label: string, target: "toggle" | "add") =>
     h.text
-      .style({ wrapMode: "none", flexShrink: 0 })
+      .style({ selectable: false, wrapMode: "none", flexShrink: 0 })
       .on("mousedown", (payload) =>
         payload.button === 0
           ? target === "toggle"
@@ -154,7 +154,7 @@ function confirmBox(
   const lines = confirmationQuestionLines(mode, width, maxQuestionRows);
   const action = (label: string, message: AppMessage, destructive: boolean) =>
     h.text
-      .style({ wrapMode: "none" })
+      .style({ selectable: false, wrapMode: "none" })
       .on("mousedown", message)
       .children(
         span(h, label, destructive ? { fg: colors.red } : { dim: true }),
@@ -578,14 +578,14 @@ function treeView(h: H, model: AppModel, derived: Derived) {
       );
       continue;
     }
-    const content = treeRowContent(h, row, ctx);
-    const selectable =
+    const content = treeRowContent(h, row, ctx) ?? line(h);
+    const clickable =
       row.itemIndex !== null &&
       !isInertTreeItem(derived.treeItems[row.itemIndex]);
     const selected =
       row.itemIndex !== null && row.itemIndex === model.nav.selectedIndex;
     let box = rowBox(h, selected).key(`row:${rowIndex}`);
-    if (selectable && row.itemIndex !== null) {
+    if (clickable && row.itemIndex !== null) {
       const itemIndex = row.itemIndex;
       box = box
         .on("mousedown", (payload) =>
@@ -596,7 +596,7 @@ function treeView(h: H, model: AppModel, derived: Derived) {
         .on("mouseover", AppMessage.HoveredTreeRow({ itemIndex }))
         .on("mouseout", AppMessage.HoveredTreeRow({ itemIndex: null }));
     }
-    elements.push(box.children(content ?? line(h)));
+    elements.push(box.children(content.style({ selectable: !clickable })));
   }
   return h.box
     .style({ flexDirection: "column", flexShrink: 0 })
@@ -728,7 +728,7 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
                   : undefined,
               bold: row.part === "name" && highlighted,
             }),
-          ),
+          ).style({ selectable: false }),
         ),
     );
   }
@@ -800,7 +800,11 @@ function shortcutsModal(h: H, model: AppModel) {
     h.box
       .style({ marginTop: 1, height: 1 })
       .on("mousedown", AppMessage.ClickedCloseShortcuts())
-      .children(line(h, span(h, "esc:close", { dim: true }))),
+      .children(
+        line(h, span(h, "esc:close", { dim: true })).style({
+          selectable: false,
+        }),
+      ),
   );
 }
 
@@ -817,7 +821,7 @@ function prMenuModal(h: H, model: AppModel) {
   const button = (index: number, text: string, key: string, style: SpanStyle) =>
     h.text
       .key(key)
-      .style({ wrapMode: "none", height: 1, flexShrink: 0 })
+      .style({ selectable: false, wrapMode: "none", height: 1, flexShrink: 0 })
       .on("mousedown", (event) =>
         event.button === 0
           ? AppMessage.ClickedPrMenuOption({ index, at: Date.now() })

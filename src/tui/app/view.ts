@@ -47,13 +47,13 @@ import type { AppModel } from "./model";
 type H = OpenTui.H<AppMessage>;
 
 const SELECTED_ROW_FOREGROUND = "#f2f2f2";
-// A selected PR still needs independent colors for merge, review and checks.
+// Dark tones retain status distinctions against the selected row's accent.
 const SELECTED_PR_COLORS = {
-  green: "#a6e3a1",
-  red: "#f38ba8",
-  yellow: "#f9e2af",
-  mauve: "#cba6f7",
-  muted: "#bac2de",
+  green: "#001e13",
+  red: "#420010",
+  yellow: "#261900",
+  mauve: "#280b42",
+  muted: "#151b20",
 } satisfies Record<PrTone, string>;
 
 interface SpanStyle {
@@ -85,16 +85,12 @@ const line = (h: H, ...spans: ReturnType<typeof span>[]) =>
     .style({ wrapMode: "none", height: 1, flexShrink: 0 })
     .children(...spans);
 
-const rowBox = (
-  h: H,
-  selected: boolean,
-  backgroundColor: ColorInput = colors.accent,
-) =>
+const rowBox = (h: H, selected: boolean) =>
   h.box.style({
     height: 1,
     flexShrink: 0,
     flexDirection: "row",
-    ...(selected ? { backgroundColor } : {}),
+    ...(selected ? { backgroundColor: colors.accent } : {}),
   });
 
 // --- Header -----------------------------------------------------------------
@@ -304,7 +300,7 @@ function detailLine(
                 : segment.tone
                   ? prColors[segment.tone]
                   : isSelected
-                    ? "#89dceb"
+                    ? "#001d20"
                     : undefined,
           }),
         ),
@@ -588,13 +584,7 @@ function treeView(h: H, model: AppModel, derived: Derived) {
       !isInertTreeItem(derived.treeItems[row.itemIndex]);
     const selected =
       row.itemIndex !== null && row.itemIndex === model.nav.selectedIndex;
-    const item =
-      row.itemIndex !== null ? derived.treeItems[row.itemIndex] : undefined;
-    const background =
-      item?.type === "detail" && item.detailKind === "pr"
-        ? "#26354a"
-        : colors.accent;
-    let box = rowBox(h, selected, background).key(`row:${rowIndex}`);
+    let box = rowBox(h, selected).key(`row:${rowIndex}`);
     if (selectable && row.itemIndex !== null) {
       const itemIndex = row.itemIndex;
       box = box

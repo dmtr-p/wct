@@ -1,5 +1,5 @@
 import type { BunServices } from "@effect/platform-bun";
-import { Clock, Context, Effect } from "effect";
+import { Clock, Context, Effect, Option } from "effect";
 import {
   captureBunService,
   type ServiceImplementation,
@@ -151,7 +151,7 @@ function detectRemoteUrl(owner: string, repo: string, cwd?: string) {
 }
 
 export const GITHUB_PR_JSON_FIELDS =
-  "id,number,title,state,url,isDraft,reviewDecision,mergeable,mergeStateStatus,headRefName,headRefOid,headRepository,headRepositoryOwner,baseRefName,statusCheckRollup,updatedAt";
+  "id,number,title,state,url,isDraft,reviewDecision,mergeable,mergeStateStatus,headRefName,headRefOid,headRepository,headRepositoryOwner,baseRefName,updatedAt";
 
 const DISCOVERY_GRAPHQL_FIELDS =
   "id number title state url isDraft reviewDecision mergeable mergeStateStatus headRefName headRefOid headRepository { nameWithOwner name } headRepositoryOwner { login } baseRefName updatedAt";
@@ -343,12 +343,49 @@ export type GitHubServiceImplementation = ServiceImplementation<
 >;
 
 export const liveGitHubService: GitHubServiceImplementation = {
-  openPrInBrowser: (repoPath, number, url) =>
-    execProcess("gh", ["pr", "view", "--web", url || String(number)], {
-      cwd: repoPath,
-    }).pipe(
+  openPrInBrowser: (repoPath, number, url) => {
+    // gh pr view resolves the canonical PR URL and drops review fragments.
+    const review =
+      url &&
+      /^https:\/\/[\w.-]+(?::\d+)?\/[\w.-]+\/[\w.-]+\/pull\/\d+#pullrequestreview-\d+$/.test(
+        url,
+      );
+    const target = review ? url.split("#")[0] : url;
+    const openPr = execProcess(
+      "gh",
+      ["pr", "view", "--web", target || String(number)],
+      { cwd: repoPath },
+    ).pipe(Effect.asVoid);
+    // Leave browser commands with flags or placeholders to gh. Never invoke a shell.
+    const configured = process.env.GH_BROWSER || process.env.BROWSER;
+    const opener = configured
+      ? Bun.which(configured)
+      : process.platform === "darwin"
+        ? "open"
+        : "xdg-open";
+    const command =
+      review && opener
+        ? Effect.tryPromise(() => {
+            // The opener may be the browser itself. Observe startup failures
+            // without tying the browser's lifetime to the TUI or its timeout.
+            const child = Bun.spawn([opener, url], {
+              cwd: repoPath,
+              detached: true,
+              stdio: ["ignore", "ignore", "ignore"],
+            });
+            child.unref();
+            return child.exited;
+          }).pipe(
+            Effect.timeoutOption("1 second"),
+            Effect.matchEffect({
+              onFailure: () => openPr,
+              onSuccess: (exit) =>
+                Option.isSome(exit) && exit.value !== 0 ? openPr : Effect.void,
+            }),
+          )
+        : openPr;
+    return command.pipe(
       Effect.timeout("30 seconds"),
-      Effect.asVoid,
       Effect.mapError((error) =>
         commandError(
           "pr_error",
@@ -356,7 +393,8 @@ export const liveGitHubService: GitHubServiceImplementation = {
           error,
         ),
       ),
-    ),
+    );
+  },
   isGhInstalled: runProcess("gh", ["--version"]).pipe(
     Effect.timeout("2 minutes"),
     Effect.mapError((error) =>

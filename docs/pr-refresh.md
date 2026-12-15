@@ -27,10 +27,10 @@ resolution completes; failures are not retained. Compatible concurrent lookups
 share one resolution. Removal or replacement of a registration invalidates its
 entry. Resolution failure backoff remains owned by refresh coordination.
 
-Manual refresh bypasses cache freshness and requests complete historical
-discovery and fresh terminal facts. Concurrent manual requests can share a
-complete scan. A changed base repository rebuilds discovery when resolution next
-runs.
+Full manual refresh (`r` in the tree) bypasses cache freshness and requests
+complete historical discovery and fresh terminal facts. Concurrent manual
+requests can share a complete scan. A changed base repository rebuilds
+discovery when resolution next runs.
 
 ## Association facts and details
 
@@ -43,13 +43,24 @@ for live associated PRs and open PR Candidates; terminal associations reuse
 complete checks for the same PR and known head. External facts are retained only
 while a Workspace explicitly references them.
 
+The first detail query for each associated open PR also reads up to 30 latest
+reviewer opinions and 100 review threads. Candidate-only PRs skip those fields
+in the same batch. The cache stores short excerpts for change
+requests, approval counts and unresolved thread counts. Review summaries
+never trigger pagination. Expanding a PR reads those facts locally. A separate
+alias in the same GraphQL request isolates discussion errors from check data.
+Review details must match the PR ID and head commit returned with the checks.
+
 Complete checks require every page to identify the same PR and known head.
 If discovery lacks a node ID, the first detail response establishes it for later
 pages. Missing identities, malformed pagination, and unfinished connections leave
 checks incomplete. An explicitly null check rollup represents no checks.
 
-Failed detail reads retain the latest discovered lifecycle and head facts;
-cached checks are reused only for the same PR, lifecycle state, and known head.
+Failed detail reads retain the latest discovered lifecycle and head facts.
+Cached checks are reused only for the same PR, lifecycle state, and known head.
+Cached review details also require an unchanged review decision. If only the
+discussion lookup fails, the TUI flags the review details as unavailable or
+potentially outdated while keeping the new checks.
 A failed associated PR retains stale data or an unresolved association without
 discarding discovery or blocking healthy Workspaces. Sibling candidate errors
 do not mark a healthy associated PR as stale.
@@ -76,6 +87,27 @@ summary lookup preserves the saved facts. Without a matching cached PR, the
 Workspace shows candidates and the timeout error. Explicit choices still take
 precedence. A completed lookup with an unknown destination leaves the automatic
 choice unresolved.
+
+## PR actions
+
+**Refresh** in the PR menu requests an incremental repository update. Opening
+the menu uses the displayed PR facts and skips settings reads for known
+blockers. A positive queue signal skips further routing reads. Successful
+settings lookups are shared for one minute within the TUI for the same local
+repository, base repository, target branch and queue signal.
+
+Choosing a method uses the menu snapshot. After confirmation, submission
+bypasses the settings cache and verifies current PR facts and routing, including
+the head commit and enabled methods. Verification reads the aggregate review
+decision and omits reviewer bodies and discussion threads. When verification
+requires another confirmation, the menu keeps the previous review details
+under the same conditions as a failed detail read.
+
+Moving between eligible merge states or between pending and passed on an
+explicitly optional check does not require another confirmation. Changes to
+check requirements, failures, the review decision, head, target, route or
+enabled methods still stop submission. An incomplete PR read stops verification
+before the settings lookup.
 
 ## Refresh coordination and failures
 

@@ -1,6 +1,7 @@
 import { Schema } from "effect";
+import { prIdentity } from "./identities";
 
-export { prIdentity } from "./identities";
+export { prIdentity };
 
 export const PrLifecycle = Schema.Literals(["OPEN", "MERGED", "CLOSED"]);
 export type PrLifecycle = typeof PrLifecycle.Type;
@@ -14,11 +15,30 @@ export const CheckOutcome = Schema.Literals([
 export type CheckOutcome = typeof CheckOutcome.Type;
 
 export const PrCheck = Schema.Struct({
+  id: Schema.optional(Schema.String),
   name: Schema.String,
   outcome: CheckOutcome,
   required: Schema.NullOr(Schema.Boolean),
 });
 export type PrCheck = typeof PrCheck.Type;
+
+const ReviewSummary = Schema.Struct({
+  requests: Schema.Array(
+    Schema.Struct({
+      login: Schema.String,
+      excerpt: Schema.String,
+      url: Schema.String,
+    }),
+  ),
+  approvals: Schema.Int,
+  more: Schema.Boolean,
+});
+const ThreadSummary = Schema.Struct({
+  unresolved: Schema.Int,
+  more: Schema.Boolean,
+});
+const isReviewSummary = Schema.is(ReviewSummary);
+const isThreadSummary = Schema.is(ThreadSummary);
 
 export const PrFacts = Schema.Struct({
   baseRepository: Schema.String,
@@ -32,6 +52,9 @@ export const PrFacts = Schema.Struct({
   headRefName: Schema.String,
   headOid: Schema.NullOr(Schema.String),
   baseRefName: Schema.NullOr(Schema.String),
+  reviews: Schema.optional(ReviewSummary),
+  threads: Schema.optional(ThreadSummary),
+  reviewDetailsUnavailable: Schema.optional(Schema.Boolean),
   reviewDecision: Schema.NullOr(
     Schema.Literals(["APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"]),
   ),
@@ -48,6 +71,36 @@ export const PrFacts = Schema.Struct({
   lastError: Schema.NullOr(Schema.String),
 });
 export type PrFacts = typeof PrFacts.Type;
+
+export function samePrRevision(a: PrFacts, b: PrFacts): boolean {
+  return (
+    prIdentity(a) === prIdentity(b) &&
+    a.state === b.state &&
+    a.headOid !== null &&
+    a.headOid === b.headOid
+  );
+}
+
+export function retainReviewDetails(
+  fresh: PrFacts,
+  previous: PrFacts,
+): PrFacts {
+  if (
+    !samePrRevision(fresh, previous) ||
+    fresh.reviewDecision !== previous.reviewDecision
+  )
+    return fresh;
+  return {
+    ...fresh,
+    reviews: fresh.reviews ?? previous.reviews,
+    threads: fresh.threads ?? previous.threads,
+    reviewDetailsUnavailable:
+      fresh.reviewDetailsUnavailable ??
+      (!fresh.reviews && !fresh.threads
+        ? previous.reviewDetailsUnavailable
+        : undefined),
+  };
+}
 
 export function normalizeReviewDecision(
   value: unknown,
@@ -176,6 +229,7 @@ export function hydratePrFacts(value: unknown): PrFacts | null {
         )
           checksComplete = false;
         return {
+          ...(typeof check.id === "string" && check.id ? { id: check.id } : {}),
           name: typeof check.name === "string" ? check.name : "unknown",
           outcome,
           required: typeof check.required === "boolean" ? check.required : null,
@@ -196,6 +250,11 @@ export function hydratePrFacts(value: unknown): PrFacts | null {
     headOid: typeof p.headOid === "string" ? p.headOid : null,
     baseRefName: typeof p.baseRefName === "string" ? p.baseRefName : null,
     reviewDecision: normalizeReviewDecision(p.reviewDecision),
+    ...(isReviewSummary(p.reviews) ? { reviews: p.reviews } : {}),
+    ...(isThreadSummary(p.threads) ? { threads: p.threads } : {}),
+    ...(p.reviewDetailsUnavailable === true
+      ? { reviewDetailsUnavailable: true }
+      : {}),
     mergeable: normalizeMergeable(p.mergeable),
     mergeStateStatus:
       typeof p.mergeStateStatus === "string" ? p.mergeStateStatus : null,

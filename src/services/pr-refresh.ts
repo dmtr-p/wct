@@ -13,7 +13,12 @@ import {
   type PushDestination,
   resolveWorkspacePr,
 } from "./pr-discovery";
-import { type PrFacts, prIdentity } from "./pr-model";
+import {
+  type PrFacts,
+  prIdentity,
+  retainReviewDetails,
+  samePrRevision,
+} from "./pr-model";
 
 export interface PrRefreshWorkspace {
   branch: string;
@@ -279,10 +284,7 @@ export function refreshWorkspacePrs(
             resolved.pr &&
             resolved.pr.state !== "OPEN" &&
             cachedPr &&
-            prIdentity(resolved.pr) === prIdentity(cachedPr) &&
-            resolved.pr.state === cachedPr.state &&
-            resolved.pr.headOid !== null &&
-            resolved.pr.headOid === cachedPr.headOid &&
+            samePrRevision(resolved.pr, cachedPr) &&
             cachedPr.checksComplete
               ? {
                   ...resolved.pr,
@@ -296,7 +298,9 @@ export function refreshWorkspacePrs(
         entries.set(workspace.branch, entry);
       }
       const detailTargets = new Map<PrIdentity, PrFacts>();
+      const associated = new Set<PrIdentity>();
       for (const [branch, entry] of entries) {
+        if (entry.pr) associated.add(prIdentity(entry.pr));
         // A cached candidate list alone cannot establish new detail targets.
         const targets = retained.has(branch)
           ? [entry.pr]
@@ -322,7 +326,11 @@ export function refreshWorkspacePrs(
         (yield* Effect.forEach(
           [...byBase],
           ([repository, prs]) =>
-            githubReads.withPermit(fetchPrDetails(cwd, repository, prs)),
+            githubReads.withPermit(
+              fetchPrDetails(cwd, repository, prs, (pr) =>
+                associated.has(prIdentity(pr)),
+              ),
+            ),
           { concurrency: 4 },
         ))
           .flat()
@@ -344,20 +352,14 @@ export function refreshWorkspacePrs(
         let lastError = entry.lastError;
         if (entry.pr) {
           const fresh = details.get(prIdentity(entry.pr)) ?? entry.pr;
+          const cachedPr = workspace.cached?.pr;
+          pr = cachedPr ? retainReviewDetails(fresh, cachedPr) : fresh;
           if (fresh.lastError || failed.has(prIdentity(fresh))) {
             lastError ??=
               fresh.lastError ?? failed.get(prIdentity(fresh)) ?? null;
-            const cachedPr = workspace.cached?.pr;
-            pr =
-              cachedPr &&
-              prIdentity(cachedPr) === prIdentity(fresh) &&
-              cachedPr.state === fresh.state &&
-              fresh.headOid !== null &&
-              cachedPr.headOid === fresh.headOid &&
-              cachedPr.checksComplete
-                ? { ...fresh, checks: cachedPr.checks, checksComplete: true }
-                : fresh;
-          } else pr = fresh;
+            if (cachedPr?.checksComplete && samePrRevision(fresh, cachedPr))
+              pr = { ...pr, checks: cachedPr.checks, checksComplete: true };
+          }
         }
         const candidates = entry.candidates.map(
           (candidate) => details.get(prIdentity(candidate)) ?? candidate,

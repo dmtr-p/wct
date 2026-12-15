@@ -103,6 +103,60 @@ describe("PR rows", () => {
     });
   });
 
+  test("expanding a PR uses cached requests and Enter targets the review", () => {
+    const url = PR.url + "#pullrequestreview-42";
+    const pr: PrFacts = {
+      ...PR,
+      reviewDecision: "CHANGES_REQUESTED",
+      reviews: {
+        requests: [{ login: "alice", excerpt: "Fix fallback", url }],
+        more: false,
+        approvals: 0,
+      },
+    };
+    const expanded = send(
+      onFirstDetail(withAssociation({ pr })),
+      ...keys("right", "down", "down"),
+    );
+    expect(commandNames(expanded)).toEqual([]);
+    expect(selected(expanded.model)).toMatchObject({
+      label: "@alice · Fix fallback",
+    });
+    expect(commandArgs(send(expanded.model, key("enter")), OPEN_PR)).toEqual({
+      repoPath: REPO,
+      number: 7,
+      url,
+    });
+    expect(kindOf(send(expanded.model, key("left")).model)).toBe("pr");
+  });
+
+  test("selection follows a check when same-named checks reorder", () => {
+    const lint = {
+      id: "CR_1",
+      name: "lint",
+      required: true,
+      outcome: "failed",
+    } as const;
+    const other = { ...lint, id: "CR_2", required: false };
+    const before = withAssociation({ pr: { ...PR, checks: [lint, other] } });
+    const expanded = send(
+      onFirstDetail(before),
+      ...keys("right", "down", "down"),
+    ).model;
+    expect(selected(expanded)).toMatchObject({
+      label: "failed · required · lint",
+    });
+    const refreshed = withAssociation({ pr: { ...PR, checks: [other, lint] } });
+    const after = send(
+      expanded,
+      AppMessage.ChangedPrState({ state: refreshed.pr }),
+    ).model;
+    expect(after.nav.selectedIndex).toBe(expanded.nav.selectedIndex + 1);
+    expect(selected(after)).toMatchObject({
+      label: "failed · required · lint",
+    });
+  });
+
   test("a newer PR hint without a matching candidate cannot activate the parent", () => {
     const model = send(
       onFirstDetail(withAssociation({ pr: PR, newerOpenPr: 9 })),

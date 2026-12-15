@@ -23,7 +23,7 @@ vi.mock("../../src/services/process", async () => ({
 }));
 const { liveGitHubService } = await import("../../src/services/github-service");
 const { fetchPrDetails } = await import("../../src/services/pr-details");
-const { fetchMergeSnapshot, submitPrMerge } =
+const { fetchMergeSnapshot, submitPrMerge, makeMergeMenuLookup } =
   await import("../../src/services/pr-merge-service");
 
 function page(nodes: unknown[], hasNextPage = false, endCursor?: string) {
@@ -83,6 +83,7 @@ describe("GitHub raw PR fetching", () => {
           ...expected,
           id: "detail-id",
           mergeStateStatus: "BLOCKED",
+          reviewDetailsUnavailable: true,
           isMergeQueueEnabled: true,
           isQueued: true,
           checks: [],
@@ -607,6 +608,137 @@ function respond(repository: Record<string, unknown>) {
   });
 }
 
+describe("review details", () => {
+  beforeEach(() => exec.mockReset());
+  test("one batch carries opinions and thread counts without paging reviews", async () => {
+    const url = "https://github.com/owner/repo/pull/42#pullrequestreview-5";
+    exec.mockReturnValueOnce(
+      respond({
+        p0: detail(undefined, { reviewDecision: "CHANGES_REQUESTED" }),
+        r0: {
+          id: "PR_42",
+          headRefOid: "abc123",
+          latestOpinionatedReviews: {
+            nodes: [
+              {
+                author: { login: "alice" },
+                state: "CHANGES_REQUESTED",
+                bodyText: " Fix the fallback ",
+                url,
+              },
+              { state: "APPROVED" },
+              { state: "DISMISSED" },
+              { state: "COMMENTED" },
+            ],
+            pageInfo: { hasNextPage: true },
+          },
+          reviewThreads: {
+            nodes: [{ isResolved: false }, { isResolved: true }],
+            pageInfo: { hasNextPage: true },
+          },
+        },
+        p1: detail(undefined, { number: 43, id: "PR_43" }),
+        p2: detail(undefined, { number: 44, id: "PR_44" }),
+      }),
+    );
+    const [first, , candidate] = await runBunPromise(
+      fetchPrDetails(
+        "/repo",
+        "owner/repo",
+        [
+          prFacts(),
+          prFacts({ number: 43, state: "MERGED" }),
+          prFacts({ number: 44 }),
+        ],
+        (pr) => pr.number !== 44,
+      ),
+    );
+    expect(exec).toHaveBeenCalledTimes(1);
+    const query = exec.mock.calls[0]?.[1]?.join(" ");
+    expect(query).toContain("r0: pullRequest(number: 42) { id headRefOid");
+    expect(query).not.toContain("r1:");
+    expect(query).toContain("p2: pullRequest(number: 44)");
+    expect(query).not.toContain("r2:");
+    expect(candidate?.checksComplete).toBe(true);
+    expect(candidate?.reviewDetailsUnavailable).toBeUndefined();
+    expect(query).toContain("latestOpinionatedReviews(first: 30)");
+    expect(query).toContain("reviewThreads(first: 100)");
+    expect(first).toMatchObject({
+      reviews: {
+        more: true,
+        approvals: 1,
+        requests: [{ login: "alice", excerpt: "Fix the fallback", url }],
+      },
+      threads: { more: true, unresolved: 1 },
+      checksComplete: true,
+    });
+  });
+
+  test("an optional discussion error leaves merge and check facts intact", async () => {
+    exec.mockReturnValueOnce(
+      ok(
+        JSON.stringify({
+          data: {
+            repository: {
+              p0: detail(
+                {
+                  nodes: [
+                    { context: "build", state: "SUCCESS", isRequired: true },
+                  ],
+                  pageInfo: { hasNextPage: false },
+                },
+                { reviewDecision: "CHANGES_REQUESTED" },
+              ),
+              r0: null,
+            },
+          },
+          errors: [
+            {
+              path: ["repository", "r0", "reviewThreads"],
+              message: "not available",
+            },
+          ],
+        }),
+      ),
+    );
+    const [pr] = await runBunPromise(
+      fetchPrDetails("/repo", "owner/repo", [prFacts()]),
+    );
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(pr).toMatchObject({
+      reviewDecision: "CHANGES_REQUESTED",
+      reviewDetailsUnavailable: true,
+      checks: [{ name: "build", outcome: "passed", required: true }],
+      checksComplete: true,
+      lastError: null,
+    });
+    expect(pr?.threads).toBeUndefined();
+  });
+
+  test.each([
+    { id: "PR_43", headRefOid: "abc123" },
+    { id: "PR_42", headRefOid: "different-head" },
+  ])("ignores reviews from a different PR or head %j", async (identity) => {
+    const empty = { nodes: [], pageInfo: { hasNextPage: false } };
+    exec.mockReturnValueOnce(
+      respond({
+        p0: detail(),
+        r0: {
+          ...identity,
+          latestOpinionatedReviews: empty,
+          reviewThreads: empty,
+        },
+      }),
+    );
+    const [pr] = await runBunPromise(
+      fetchPrDetails("/repo", "owner/repo", [prFacts()]),
+    );
+    expect(pr?.reviews).toBeUndefined();
+    expect(pr?.threads).toBeUndefined();
+    expect(pr?.checksComplete).toBe(true);
+  });
+});
+
 describe("verified PR check pages", () => {
   beforeEach(() => exec.mockReset());
 
@@ -719,20 +851,33 @@ describe("verified PR check pages", () => {
 
   test("combines unchanged-head pages and detects repeated cursors", async () => {
     const first = detail({
-      nodes: [{ name: "one", conclusion: "SUCCESS", status: "COMPLETED" }],
+      nodes: [
+        { id: "CR_1", name: "one", conclusion: "SUCCESS", status: "COMPLETED" },
+      ],
       pageInfo: { hasNextPage: true, endCursor: "next" },
+    });
+    const second = detail({
+      nodes: [{ id: "SC_2", context: "one", state: "FAILURE" }],
+      pageInfo: { hasNextPage: false },
     });
     exec
       .mockReturnValueOnce(respond({ p0: first }))
-      .mockReturnValueOnce(respond({ p: detail() }));
+      .mockReturnValueOnce(respond({ p: second }));
     expect(
       (
         await runBunPromise(fetchPrDetails("/repo", "owner/repo", [prFacts()]))
       )[0],
     ).toMatchObject({
       checksComplete: true,
-      checks: [{ name: "one", outcome: "passed" }],
+      checks: [
+        { id: "CR_1", name: "one", outcome: "passed" },
+        { id: "SC_2", name: "one", outcome: "failed" },
+      ],
     });
+    for (const [, args] of exec.mock.calls) {
+      expect(args?.join(" ")).toContain("on CheckRun { id ");
+      expect(args?.join(" ")).toContain("on StatusContext { id ");
+    }
     exec.mockReset();
     exec
       .mockReturnValueOnce(respond({ p0: first }))
@@ -984,6 +1129,9 @@ function mergeGitHub(world: {
     return respond({
       p0: detail(undefined, {
         headRefOid: world.headOid,
+        commits: {
+          nodes: [{ commit: { oid: world.headOid, statusCheckRollup: null } }],
+        },
         mergeStateStatus: "CLEAN",
       }),
     });
@@ -997,6 +1145,38 @@ const MERGED = {
 const QUEUED = {
   data: { enqueuePullRequest: { mergeQueueEntry: { id: "entry" } } },
 };
+
+describe("merge menu settings", () => {
+  beforeEach(() => exec.mockReset());
+
+  it.effect(
+    "reuses only branch configuration and expires after one minute",
+    () =>
+      Effect.gen(function* () {
+        mergeGitHub({ headOid: "abc123", queue: false, mutation: MERGED });
+        const lookup = yield* provideBunServices(makeMergeMenuLookup);
+        const first = yield* lookup("/repo", prFacts());
+        const second = yield* lookup("/repo", prFacts({ number: 99 }));
+        expect(first.methods).toEqual(["SQUASH", "REBASE"]);
+        expect(second.pr.number).toBe(99);
+        expect(exec).toHaveBeenCalledTimes(2);
+        yield* lookup("/repo", prFacts({ baseRefName: "other" }));
+        expect(exec).toHaveBeenCalledTimes(4);
+        yield* TestClock.adjust("61 seconds");
+        yield* lookup("/repo", prFacts());
+        expect(exec).toHaveBeenCalledTimes(6);
+      }),
+  );
+
+  test("known queue routing requires no settings calls", async () => {
+    const lookup = await runBunPromise(makeMergeMenuLookup);
+    const result = await runBunPromise(
+      lookup("/repo", prFacts({ isMergeQueueEnabled: true })),
+    );
+    expect(result.queueRequired).toBe(true);
+    expect(exec).not.toHaveBeenCalled();
+  });
+});
 
 describe("PR merge submission", () => {
   beforeEach(() => exec.mockReset());
@@ -1032,16 +1212,41 @@ describe("PR merge submission", () => {
     expect(mutations[0]).not.toContain("mergeMethod");
   });
 
+  test("an incomplete verification stops before settings or mutation without reporting a change", async () => {
+    const world = { headOid: "abc123", queue: false, mutation: MERGED };
+    const snapshot = await confirmed(world);
+    exec.mockClear();
+    exec.mockReturnValueOnce(
+      ok(JSON.stringify({ ...snapshot.pr, headRefOid: world.headOid })),
+    );
+    exec.mockReturnValueOnce(respond({ p0: detail(null) }));
+    const report = vi.fn();
+    await expect(
+      runBunPromise(submitPrMerge("/repo", snapshot, "SQUASH", report)),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("Couldn't verify PR #42"),
+    });
+    expect(report).not.toHaveBeenCalled();
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
   test("a head pushed after confirmation refuses before any mutation", async () => {
     const world = { headOid: "abc123", queue: false, mutation: MERGED };
     const snapshot = await confirmed(world);
     const mutations = mergeGitHub({ ...world, headOid: "def456" });
+    const report = vi.fn();
     await expect(
-      runBunPromise(submitPrMerge("/repo", snapshot, "SQUASH")),
+      runBunPromise(submitPrMerge("/repo", snapshot, "SQUASH", report)),
     ).rejects.toMatchObject({
       code: "pr_error",
       message: expect.stringContaining("changed"),
     });
+    expect(report).toHaveBeenCalledExactlyOnceWith(
+      "changed",
+      expect.objectContaining({
+        pr: expect.objectContaining({ headOid: "def456" }),
+      }),
+    );
     expect(mutations).toEqual([]);
   });
 
@@ -1144,6 +1349,57 @@ describe("PR checkout support", () => {
       { cwd: "/repo" },
     ]);
   });
+
+  it.effect.each(["running", "success", "nonzero", "spawn failure"] as const)(
+    "review links hand off to the browser and only fall back on launch failure (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const pr = "https://github.com/base/repo/pull/150";
+        const url = pr + "#pullrequestreview-123";
+        const unref = vi.fn();
+        const kill = vi.fn();
+        const spawn = vi.spyOn(Bun, "spawn").mockImplementation(() => {
+          if (outcome === "spawn failure") throw new Error("Cannot launch");
+          return {
+            exited:
+              outcome === "running"
+                ? Promise.withResolvers<number>().promise
+                : Promise.resolve(outcome === "success" ? 0 : 1),
+            unref,
+            kill,
+          } as unknown as ReturnType<typeof Bun.spawn>;
+        });
+        vi.stubEnv("GH_BROWSER", process.execPath);
+        try {
+          exec.mockReturnValueOnce(ok(""));
+          const fiber = yield* Effect.forkChild(
+            provideBunServices(
+              liveGitHubService.openPrInBrowser("/repo", 150, url),
+            ),
+          );
+          if (outcome === "running") yield* TestClock.adjust("15 seconds");
+          yield* Fiber.join(fiber);
+          expect(spawn).toHaveBeenCalledWith([process.execPath, url], {
+            cwd: "/repo",
+            detached: true,
+            stdio: ["ignore", "ignore", "ignore"],
+          });
+          if (outcome !== "spawn failure") expect(unref).toHaveBeenCalledOnce();
+          expect(kill).not.toHaveBeenCalled();
+          const fallback = outcome === "spawn failure" || outcome === "nonzero";
+          expect(exec).toHaveBeenCalledTimes(fallback ? 1 : 0);
+          if (fallback)
+            expect(exec.mock.calls[0]).toEqual([
+              "gh",
+              ["pr", "view", "--web", pr],
+              { cwd: "/repo" },
+            ]);
+        } finally {
+          spawn.mockRestore();
+          vi.unstubAllEnvs();
+        }
+      }),
+  );
 
   test("openPrInBrowser reports a gh failure", async () => {
     exec.mockReturnValueOnce(

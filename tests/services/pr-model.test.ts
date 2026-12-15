@@ -6,6 +6,7 @@ import {
   hydratePrFacts,
   type PrCheck,
   prIdentity,
+  retainReviewDetails,
 } from "../../src/services/pr-model";
 import { prFactEnumCases, prFacts } from "../helpers/pr";
 
@@ -22,6 +23,20 @@ test("PR identity uses the lowercase base repository and PR number", () => {
 });
 
 describe("PR fact normalization boundaries", () => {
+  test("an updated review decision invalidates cached requests on the same commit", () => {
+    const previous = prFacts({
+      reviewDecision: "CHANGES_REQUESTED",
+      reviews: {
+        requests: [{ login: "alice", excerpt: "Fix the fallback", url: "" }],
+        approvals: 0,
+        more: false,
+      },
+      threads: { unresolved: 1, more: false },
+    });
+    const fresh = prFacts({ reviewDecision: "APPROVED" });
+    expect(retainReviewDetails(fresh, previous)).toEqual(fresh);
+  });
+
   test.each(prFactEnumCases)(
     "normalizes enum fields %j",
     (fields, expected) => {
@@ -45,12 +60,18 @@ describe("PR fact normalization boundaries", () => {
     const cached = prFacts({
       headRepository: "fork/repo",
       headOid: "cached-head",
+      reviews: {
+        requests: [{ login: "reviewer", excerpt: "Needs a guard", url: "" }],
+        approvals: 1,
+        more: false,
+      },
+      threads: { unresolved: 2, more: true },
       updatedAt: "2026-10-15T00:01:00Z",
       fetchedAt: 123,
       isMergeQueueEnabled: true,
       isQueued: true,
       checks: [
-        { name: "required", outcome: "passed", required: true },
+        { id: "CR_1", name: "required", outcome: "passed", required: true },
         { name: "optional", outcome: "cancelled", required: false },
         { name: "unknown", outcome: "unknown", required: null },
       ],

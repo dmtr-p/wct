@@ -317,7 +317,35 @@ describe("confirmed submission", () => {
       ),
     ).toThrow(/changed/);
   });
-  test("same-name checks compare by all facts regardless of page order", () => {
+  test("an optional job finishing successfully needs no second confirmation", () => {
+    const check = { name: "preview", required: false };
+    const original = snapshot({
+      mergeStateStatus: "UNSTABLE",
+      checks: [{ ...check, outcome: "pending" }],
+    });
+    expect(
+      validateSubmission(
+        original,
+        snapshot({
+          checks: [{ ...check, outcome: "passed" }],
+        }),
+        "SQUASH",
+      ),
+    ).toBe("direct");
+    for (const outcome of ["failed", "cancelled", "unknown"] as const) {
+      expect(() =>
+        validateSubmission(
+          original,
+          snapshot({
+            checks: [{ ...check, outcome }],
+          }),
+          "SQUASH",
+        ),
+      ).toThrow(/changed/);
+    }
+  });
+
+  test("same-name checks retain their requirements regardless of page order", () => {
     const checks: NonNullable<PrFacts["checks"]> = [
       { name: "build", outcome: "passed", required: true },
       { name: "build", outcome: "passed", required: null },

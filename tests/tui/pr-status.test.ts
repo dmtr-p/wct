@@ -6,7 +6,6 @@ import {
   compactPrSegments,
   derivePrPresentation,
   type PrPrimaryStatus,
-  type PrTone,
 } from "../../src/tui/pr-status";
 import {
   buildTreeItems,
@@ -18,6 +17,7 @@ import {
   treeItemParentId,
 } from "../../src/tui/tree-helpers";
 import type { RepoInfo } from "../../src/tui/types";
+import { displayWidth } from "../../src/tui/utils/display-width";
 
 function compactPrText(...args: Parameters<typeof compactPrSegments>): string {
   return compactPrSegments(...args)
@@ -54,291 +54,198 @@ function facts(overrides: Partial<PrFacts> = {}): PrFacts {
 
 describe("PR status derivation", () => {
   test.each([
-    [{ state: "MERGED" }, "merged", "mauve", true, "merged"],
-    [{ state: "CLOSED" }, "closed", "muted", false, "closed"],
-    [{ isDraft: true }, "draft", "muted", false, "blocked (draft)"],
+    [{ state: "MERGED", isDraft: true }, "merged"],
+    [{ state: "CLOSED", mergeable: "CONFLICTING" }, "closed"],
+    [{ isDraft: true }, "draft"],
+    [{ isQueued: true }, "queued"],
     [
-      { mergeable: "CONFLICTING" },
-      "conflicts",
-      "red",
-      true,
-      "blocked (conflicts)",
-    ],
-    [
-      { reviewDecision: "CHANGES_REQUESTED" },
-      "changes requested",
-      "yellow",
-      true,
-      "blocked (changes requested)",
-    ],
-    [{ isQueued: true }, "queued", "yellow", false, "queued"],
-    [
-      { checks: [{ name: "test", outcome: "failed", required: true }] },
-      "checks failed",
-      "red",
-      true,
-      "blocked (required checks failed)",
-    ],
-    [
-      { mergeStateStatus: "BEHIND" },
-      "behind base",
-      "yellow",
-      false,
-      "blocked (behind base)",
-    ],
-    [
-      { reviewDecision: "REVIEW_REQUIRED" },
-      "awaiting review",
-      "yellow",
-      false,
-      "blocked (review required)",
-    ],
-    [
-      { checks: [{ name: "test", outcome: "pending", required: true }] },
-      "checks pending",
-      "yellow",
-      false,
-      "checks pending",
-    ],
-    [{ checksComplete: false }, "unknown", "muted", false, "unknown"],
-    [{ checks: null }, "unknown", "muted", false, "unknown"],
-    [
-      { checksComplete: false, mergeStateStatus: "BLOCKED" },
-      "blocked",
-      "muted",
-      false,
-      "blocked",
-    ],
-    [{ mergeStateStatus: "BLOCKED" }, "blocked", "muted", false, "blocked"],
-    [{}, "ready", "green", true, "ready"],
-    [{ checks: [] }, "ready", "green", true, "ready"],
-    [
-      { mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" },
-      "checking…",
-      "yellow",
-      false,
-      "checking…",
-    ],
-    [{ mergeStateStatus: "UNKNOWN" }, "unknown", "muted", false, "unknown"],
-    [{ mergeStateStatus: null }, "unknown", "muted", false, "unknown"],
-    [{ isDraft: null }, "open", "muted", false, "open"],
-  ] satisfies [Partial<PrFacts>, PrPrimaryStatus, PrTone, boolean, string][])(
-    "selects primary status for %j",
-    (overrides: Partial<PrFacts>, primary, tone, bold, merge) => {
-      const status = derivePrPresentation(facts(overrides));
-      expect(status).toMatchObject({ primary, tone, bold });
-      expect(status.stale).toBe(overrides.checksComplete === false);
-      expect(
-        status.details.find((detail) => detail.key === "merge")?.text,
-      ).toBe(`Merge: ${merge}`);
-    },
-  );
-
-  test.each([
-    [
-      {
-        state: "MERGED",
-        isDraft: true,
-        mergeable: "CONFLICTING",
-        isQueued: true,
-      },
-      "merged",
-    ],
-    [{ state: "CLOSED", isDraft: true, mergeable: "CONFLICTING" }, "closed"],
-    [
-      {
-        isDraft: true,
-        mergeable: "CONFLICTING",
-        reviewDecision: "CHANGES_REQUESTED",
-      },
-      "draft",
-    ],
-    [
-      {
-        mergeStateStatus: "DIRTY",
-        reviewDecision: "CHANGES_REQUESTED",
-        isQueued: true,
-      },
+      { mergeable: "CONFLICTING", reviewDecision: "CHANGES_REQUESTED" },
       "conflicts",
     ],
+    [{ reviewDecision: "CHANGES_REQUESTED" }, "blocked"],
+    [{ mergeStateStatus: "BEHIND" }, "behind"],
+    [{ reviewDecision: "REVIEW_REQUIRED" }, "waiting"],
     [
-      {
-        reviewDecision: "CHANGES_REQUESTED",
-        isQueued: true,
-        checks: [{ name: "test", outcome: "failed", required: true }],
-      },
-      "changes requested",
+      { checks: [{ name: "test", required: true, outcome: "failed" }] },
+      "blocked",
     ],
     [
-      {
-        mergeStateStatus: "BEHIND",
-        reviewDecision: "REVIEW_REQUIRED",
-        checks: [{ name: "test", outcome: "failed", required: true }],
-      },
-      "checks failed",
+      { checks: [{ name: "test", required: true, outcome: "pending" }] },
+      "waiting",
     ],
     [
-      {
-        mergeStateStatus: "BEHIND",
-        reviewDecision: "REVIEW_REQUIRED",
-        checks: [{ name: "test", outcome: "pending", required: true }],
-      },
-      "behind base",
+      { checks: [{ name: "test", required: true, outcome: "cancelled" }] },
+      "blocked",
     ],
     [
-      {
-        reviewDecision: "REVIEW_REQUIRED",
-        checks: [{ name: "test", outcome: "pending", required: true }],
-      },
-      "awaiting review",
+      { checks: [{ name: "test", required: true, outcome: "unknown" }] },
+      "blocked",
     ],
-    [
-      {
-        mergeStateStatus: "BLOCKED",
-        checks: [{ name: "test", outcome: "pending", required: true }],
-      },
-      "checks pending",
-    ],
-    [
-      {
-        mergeStateStatus: "BLOCKED",
-        checks: [{ name: "optional", outcome: "pending", required: false }],
-      },
-      "checks pending",
-    ],
-    [
-      { checks: null, mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" },
-      "unknown",
-    ],
+    [{ checksComplete: false }, "stale"],
+    [{ lastError: "offline" }, "stale"],
+    [{ checks: null }, "unknown"],
+    [{ mergeStateStatus: "BLOCKED" }, "blocked"],
+    [{ mergeable: "UNKNOWN" }, "checking…"],
+    [{ mergeStateStatus: null }, "unknown"],
+    [{ isDraft: null }, "unknown"],
+    [{ checks: [] }, "ready"],
+    [{ mergeStateStatus: "HAS_HOOKS" }, "ready"],
+    [{}, "ready"],
   ] satisfies [Partial<PrFacts>, PrPrimaryStatus][])(
-    "preserves primary precedence for overlapping facts %j",
+    "shows merge status for %j",
     (overrides: Partial<PrFacts>, primary) => {
       expect(derivePrPresentation(facts(overrides)).primary).toBe(primary);
     },
   );
 
-  test.each([
-    [{ state: "MERGED" }, "merged"],
-    [{ isQueued: true }, "queued"],
-    [{ mergeable: "CONFLICTING" }, "conflicts"],
-    [
-      { checks: [{ name: "test", outcome: "failed", required: true }] },
-      "checks failed",
-    ],
-    [
-      { checks: [{ name: "test", outcome: "pending", required: true }] },
-      "checks pending",
-    ],
-  ] satisfies [Partial<PrFacts>, PrPrimaryStatus][])(
-    "retains primary status with incomplete checks for %j",
-    (overrides: Partial<PrFacts>, primary) => {
-      const status = derivePrPresentation(
-        facts({ ...overrides, checksComplete: false }),
-      );
-      expect(status).toMatchObject({ primary, stale: true });
-      expect(status.checks).toBe(
-        overrides.state === "MERGED" ? null : "unknown",
-      );
-      expect(
-        status.details.find((detail) => detail.key === "checks")?.text,
-      ).toBe("Checks: unknown");
-    },
-  );
-
-  test("optional failure stays secondary when GitHub reports mergeable", () => {
+  test("non-blocking requests are yellow and cached reviews are identified", () => {
     const status = derivePrPresentation(
       facts({
-        mergeStateStatus: "UNSTABLE",
-        checks: [{ name: "optional", outcome: "failed", required: null }],
+        reviewDetailsUnavailable: true,
+        reviews: {
+          requests: [{ login: "amy", excerpt: "Check the fallback", url: "" }],
+          approvals: 1,
+          more: false,
+        },
       }),
     );
     expect(status.primary).toBe("ready");
-    expect(status.checks).toBe("failure");
-    expect(
-      status.details.find((detail) => detail.key === "checks")?.text,
-    ).toContain("optional or unclassified failed");
+    expect(status.review?.tone).toBe("yellow");
+    expect(status.details).toContainEqual({
+      key: "review-status",
+      text: "Review details may be outdated",
+      tone: "yellow",
+    });
+    expect(status.details.find((d) => d.key.startsWith("request:"))?.tone).toBe(
+      "yellow",
+    );
   });
 
-  test("failed checks beat running checks in the compact summary", () => {
-    const status = derivePrPresentation(
-      facts({
-        checks: [
-          { name: "optional", outcome: "failed", required: false },
-          { name: "running", outcome: "pending", required: false },
+  test("changes requested and mixed results are visible alongside conflicts", () => {
+    const pr = facts({
+      mergeable: "CONFLICTING",
+      reviewDecision: "CHANGES_REQUESTED",
+      reviews: {
+        requests: [
+          {
+            login: "mia",
+            excerpt: "Fix this\nplease",
+            url: "https://github.com/base/repo/pull/150#pullrequestreview-1",
+          },
         ],
-        mergeStateStatus: "BLOCKED",
-      }),
-    );
-    expect(status.primary).toBe("blocked");
-    expect(status.checks).toBe("failure");
-    expect(
-      status.details.find((detail) => detail.key === "checks")?.text,
-    ).toContain("pending");
+        approvals: 1,
+        more: false,
+      },
+      threads: { unresolved: 3, more: true },
+      checks: [
+        { name: "lint", required: true, outcome: "passed" },
+        { name: "linux", required: true, outcome: "failed" },
+        { name: "mac", required: false, outcome: "pending" },
+      ],
+    });
+    const status = derivePrPresentation(pr);
+    const row = compactPrText(150, status, 80);
+    expect(row).toContain("conflicts");
+    expect(row).toContain("changes requested (1)");
+    expect(row).toContain("✓1 ✗1 ◌1");
+    expect(status.review?.tone).toBe("red");
+    expect(status.details.map((d) => d.text)).toEqual([
+      pr.title,
+      "@mia · Fix this please",
+      "1 approval · 3+ unresolved threads",
+      "failed · required · linux",
+      "pending · optional · mac",
+    ]);
+    for (let width = 1; width < 90; width++)
+      expect(
+        displayWidth(compactPrText(150, status, width)),
+      ).toBeLessThanOrEqual(width);
+    const narrow = compactPrText(150, status, 40);
+    expect(narrow).toContain("changes");
+    expect(narrow).toContain("✗1");
   });
 
-  test("unknown block cause is not invented", () => {
-    expect(
-      derivePrPresentation(facts({ mergeStateStatus: "BLOCKED" })).details.find(
-        (detail) => detail.key === "merge",
-      )?.text,
-    ).toBe("Merge: blocked");
+  test("an optional failure remains distinct from an unknown requirement", () => {
+    const status = (required: boolean | null) =>
+      derivePrPresentation(
+        facts({
+          mergeStateStatus: "UNSTABLE",
+          checks: [{ name: "links", outcome: "failed", required }],
+        }),
+      );
+    expect(status(false).primary).toBe("ready");
+    expect(compactPrText(150, status(false), 80)).toContain("✗1 opt");
+    expect(status(null).details[1]?.text).toContain("requirement unknown");
+    expect(compactPrText(150, status(null), 80)).not.toContain("opt");
   });
 
-  test("merge detail follows the primary status when queued checks fail", () => {
-    const status = derivePrPresentation(
-      facts({
-        isQueued: true,
-        checks: [{ name: "test", outcome: "failed", required: true }],
-      }),
-    );
-    expect(status.primary).toBe("queued");
-    expect(status.details.find((detail) => detail.key === "merge")?.text).toBe(
-      "Merge: queued",
-    );
-  });
-
-  test("multi-line fetch errors stay on one detail row", () => {
+  test("stale rows never show ready and preserve the warning in narrow panes", () => {
     const status = derivePrPresentation(
       facts({ lastError: "fatal: offline\nhint: retry" }),
     );
-    expect(
-      status.details.find((detail) => detail.key === "updated")?.text,
-    ).toContain("fatal: offline hint: retry");
-  });
-
-  test("cancelled and unknown checks never show passed", () => {
-    const status = derivePrPresentation(
-      facts({
-        checks: [{ name: "test", outcome: "cancelled", required: true }],
-      }),
-    );
-    expect(status.checks).toBe("unknown");
-    expect(
-      status.details.find((detail) => detail.key === "checks")?.text,
-    ).toContain("cancelled");
-  });
-
-  test("compact row omits title, drops checks first, and preserves stale", () => {
-    const status = derivePrPresentation(facts({ lastError: "offline" }));
-    expect(compactPrText(150, status, 80)).toContain(
-      "ready · checks ✓ · stale",
-    );
-    expect(compactPrText(150, status, 80)).not.toContain("Fix session cleanup");
+    expect(compactPrText(150, status, 80)).not.toContain("ready");
     expect(compactPrText(150, status, 18)).toContain("#150 stale");
     expect(compactPrText(0, status, 18)).toContain("#? stale");
-    expect(compactPrText(-1, status, 18)).toContain("#? stale");
-    expect(compactPrText(150, status, 7).length).toBeLessThanOrEqual(7);
-    const segments = compactPrSegments(150, status, 18);
-    expect(segments.map((segment) => segment.text).join("")).toBe(
-      compactPrText(150, status, 18),
+    expect(status.details.find((d) => d.key === "updated")?.text).toContain(
+      "fatal: offline hint: retry",
     );
-    expect(segments.map((segment) => segment.kind)).toContain("number");
-    expect(segments.map((segment) => segment.kind)).toContain("stale");
     expect(
-      compactPrSegments(150, derivePrPresentation(facts()), 16).some(
-        (segment) => segment.kind === "status" && segment.text.length > 0,
+      compactPrText(
+        150,
+        derivePrPresentation(facts({ checksComplete: false })),
+        80,
       ),
-    ).toBe(true);
+    ).toContain("checks ?");
+  });
+
+  test.each(["MERGED", "CLOSED"] as const)(
+    "stale %s rows keep the warning when the lifecycle label does not fit",
+    (state) => {
+      const status = derivePrPresentation(
+        facts({ state, lastError: "offline" }),
+      );
+      expect(compactPrText(150, status, 18)).toBe("#150 stale");
+      expect(compactPrText(150, status, 19)).toBe(
+        `#150 ${state.toLowerCase()} · stale`,
+      );
+    },
+  );
+
+  test("column padding never displaces a check count that fits unaligned", () => {
+    const outcomes = [
+      "passed",
+      "failed",
+      "pending",
+      "cancelled",
+      "unknown",
+    ] as const;
+    const status = derivePrPresentation(
+      facts({
+        reviewDecision: "CHANGES_REQUESTED",
+        checks: outcomes.flatMap((outcome) =>
+          Array.from({ length: outcome === "passed" ? 100 : 10 }, () => ({
+            name: "build",
+            outcome,
+            required: true,
+          })),
+        ),
+      }),
+    );
+    for (const width of [45, 46, 47, 65, 80]) {
+      const row = compactPrText(150, status, width);
+      expect(row).toContain("✓100 ✗10 ◌10 ⊘10 ?10");
+      expect(displayWidth(row)).toBeLessThanOrEqual(width);
+    }
+    expect(compactPrText(150, status, 80).indexOf("✓100")).toBe(52);
+  });
+
+  test("closed and merged PRs omit live signals", () => {
+    const row = compactPrText(
+      150,
+      derivePrPresentation(facts({ state: "MERGED" })),
+      80,
+    );
+    expect(row.trim()).toMatch(/^▸ #150 +merged$/);
   });
 });
 

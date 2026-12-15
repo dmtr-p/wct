@@ -1,12 +1,11 @@
 import {
+  mergeBlocker,
   mergeEligibility,
-  type MergeSnapshot,
-  mergeSnapshotFingerprint,
 } from "../../../services/pr-merge-service";
+import { retainReviewDetails } from "../../../services/pr-model";
+import { detectDoubleClick } from "../../input/mouse";
 import { workspaceIdentityKey } from "../../lifecycle";
 import {
-  type AssociatedTarget,
-  type MergeChoice,
   type PrActionTarget,
   prMenuOptions,
   type PrMenuState,
@@ -25,7 +24,6 @@ import {
   type AppModel,
   beginWork,
   endWork,
-  type PrMenuModel,
   withError,
   withMode,
   withReport,
@@ -43,7 +41,7 @@ function firstEnabled(state: PrMenuState): number {
 function withMenu(
   model: AppModel,
   state: PrMenuState,
-  overrides: Partial<Pick<PrMenuModel, "token" | "pendingChoice">> = {},
+  { token }: { token?: number } = {},
 ): AppModel {
   const previous = model.prMenu;
   // A new screen starts at its first enabled option.
@@ -54,17 +52,11 @@ function withMenu(
   return {
     ...model,
     nextId:
-      overrides.token === undefined
-        ? model.nextId
-        : Math.max(model.nextId, overrides.token + 1),
+      token === undefined ? model.nextId : Math.max(model.nextId, token + 1),
     prMenu: {
       state,
       selected: Math.max(0, selected),
-      token: overrides.token ?? previous?.token ?? 0,
-      pendingChoice:
-        overrides.pendingChoice === undefined
-          ? (previous?.pendingChoice ?? null)
-          : overrides.pendingChoice,
+      token: token ?? previous?.token ?? 0,
     },
   };
 }
@@ -81,26 +73,30 @@ function openPrMenu(model: AppModel, target: PrActionTarget): Transition {
     ? model
     : withReturnMode(model, "prMenu", model.mode);
   const token = nextToken(base);
+  const blocker = target.kind === "pr" ? mergeBlocker(target.pr) : null;
   const state: PrMenuState =
     target.kind === "pr"
-      ? { screen: "actions", target, mergeCheck: { status: "refreshing" } }
+      ? {
+          screen: "actions",
+          target,
+          mergeCheck: blocker
+            ? { status: "blocked", reason: blocker }
+            : { status: "refreshing" },
+        }
       : { screen: "actions", target };
   const opened = withMode(
     withMenu({ ...base, prMenu: null, prOutcome: null }, state, {
       token,
-      pendingChoice: null,
     }),
     Mode.PrMenu,
   );
-  return target.kind === "pr"
+  return target.kind === "pr" && !blocker
     ? to(
         opened,
         FetchMergeSnapshot.make({
           token,
-          purpose: "load",
           repoPath: target.repoPath,
-          baseRepository: target.pr.baseRepository,
-          number: target.pr.number,
+          pr: target.pr,
         }),
       )
     : to(opened);
@@ -161,29 +157,14 @@ export function openPrActionsForItem(
 
 export function closePrMenu(model: AppModel): AppModel {
   if (!model.prMenu || model.prMenu.state.screen === "submitting") return model;
+  const menu = model.prMenu.state;
+  if (menu.screen === "confirm")
+    return withMenu(model, {
+      screen: "actions",
+      target: menu.target,
+      mergeCheck: { status: "ready", snapshot: menu.snapshot },
+    });
   return withMode({ ...model, prMenu: null }, model.returnModes.prMenu);
-}
-
-function prepareConfirmation(
-  model: AppModel,
-  target: AssociatedTarget,
-  choice: MergeChoice,
-): Transition {
-  const token = nextToken(model);
-  return to(
-    withMenu(
-      model,
-      { screen: "actions", target, mergeCheck: { status: "refreshing" } },
-      { token, pendingChoice: choice },
-    ),
-    FetchMergeSnapshot.make({
-      token,
-      purpose: "confirm",
-      repoPath: target.repoPath,
-      baseRepository: choice.snapshot.pr.baseRepository,
-      number: choice.snapshot.pr.number,
-    }),
-  );
 }
 
 function writeAssociation(
@@ -205,12 +186,22 @@ function choosePrMenuOption(model: AppModel, id: string): Transition {
     return to(model);
   const { target } = menu;
   if (menu.screen === "confirm") {
+    if (menu.route === "direct") {
+      const method = menu.snapshot.methods?.find((m) => id === `method:${m}`);
+      if (method) return to(withMenu(model, { ...menu, method }));
+    }
+    if (id !== "confirm") return to(model);
     const token = nextToken(model);
     return to(
       beginWork(
         withMenu(
           model,
-          { screen: "submitting", target: menu.target },
+          {
+            screen: "submitting",
+            target: { ...menu.target, pr: menu.snapshot.pr },
+            phase: "verifying",
+            route: menu.route,
+          },
           { token },
         ),
       ),
@@ -222,16 +213,6 @@ function choosePrMenuOption(model: AppModel, id: string): Transition {
       }),
     );
   }
-  if (menu.screen === "methods") {
-    const method = menu.merge.methods.find((m) => `method:${m}` === id);
-    return method
-      ? prepareConfirmation(model, menu.target, {
-          route: "direct",
-          snapshot: menu.merge.snapshot,
-          method,
-        })
-      : to(model);
-  }
   if (
     menu.screen === "actions" &&
     "mergeCheck" in menu &&
@@ -241,25 +222,26 @@ function choosePrMenuOption(model: AppModel, id: string): Transition {
     const eligibility = mergeEligibility(snapshot);
     if (id === "merge" && eligibility.route === "direct") {
       const [method] = eligibility.methods;
-      if (method && eligibility.methods.length === 1)
-        return prepareConfirmation(model, menu.target, {
-          route: "direct",
-          snapshot,
-          method,
-        });
-      return to(
-        withMenu(model, {
-          screen: "methods",
-          target: menu.target,
-          merge: { route: "direct", snapshot, methods: eligibility.methods },
-        }),
-      );
+      if (method)
+        return to(
+          withMenu(model, {
+            screen: "confirm",
+            target: menu.target,
+            route: "direct",
+            snapshot,
+            method,
+          }),
+        );
     }
     if (id === "queue" && eligibility.route === "queue")
-      return prepareConfirmation(model, menu.target, {
-        route: "queue",
-        snapshot,
-      });
+      return to(
+        withMenu(model, {
+          screen: "confirm",
+          target: menu.target,
+          route: "queue",
+          snapshot,
+        }),
+      );
   }
   if (id === "choose")
     return to(
@@ -281,7 +263,7 @@ function choosePrMenuOption(model: AppModel, id: string): Transition {
   if (id === "refresh")
     return to(
       closePrMenu(model),
-      RefreshPrs.make({ kind: "manual", repoPath: target.repoPath }),
+      RefreshPrs.make({ kind: "action", repoPath: target.repoPath }),
     );
   if (id === "clear") {
     const written = writeAssociation(
@@ -314,6 +296,18 @@ export function movePrMenuSelection(
 ): AppModel {
   const menu = model.prMenu;
   if (!menu) return model;
+  if (menu.state.screen === "confirm") {
+    const state = menu.state;
+    if (state.route === "queue") return model;
+    const methods = state.snapshot.methods;
+    if (!methods?.length) return model;
+    const method =
+      methods[
+        (methods.indexOf(state.method) + direction + methods.length) %
+          methods.length
+      ];
+    return method ? withMenu(model, { ...state, method }) : model;
+  }
   const options = prMenuOptions(menu.state);
   if (options.length === 0) return model;
   let next = menu.selected;
@@ -327,63 +321,17 @@ export function movePrMenuSelection(
 
 export function chooseSelectedPrMenuOption(model: AppModel): Transition {
   const menu = model.prMenu;
+  if (menu?.state.screen === "confirm") return to(model);
   const option = menu ? prMenuOptions(menu.state)[menu.selected] : undefined;
   return option && !option.disabled
     ? choosePrMenuOption(model, option.id)
     : to(model);
 }
 
-function checkedConfirmation(
-  model: AppModel,
-  snapshot: MergeSnapshot | null,
-  error: string | null,
-): Transition {
-  const menu = model.prMenu;
-  const choice = menu?.pendingChoice;
-  if (!menu || !choice || menu.state.screen === "submitting") return to(model);
-  const target = menu.state.target;
-  if (target.kind !== "pr") return to(model);
-  if (!snapshot)
-    return to(
-      withMenu(
-        model,
-        {
-          screen: "actions",
-          target,
-          mergeCheck: { status: "error", reason: error ?? "unknown error" },
-        },
-        { pendingChoice: null },
-      ),
-    );
-  const eligibility = mergeEligibility(snapshot);
-  const changed =
-    mergeSnapshotFingerprint(snapshot) !==
-      mergeSnapshotFingerprint(choice.snapshot) ||
-    eligibility.route !== choice.route ||
-    (choice.route === "direct" &&
-      eligibility.route === "direct" &&
-      !eligibility.methods.includes(choice.method));
-  if (changed)
-    return to(
-      withMenu(
-        model,
-        {
-          screen: "actions",
-          target,
-          mergeCheck: { status: "ready", snapshot },
-          notice: "PR eligibility or routing changed; choose the action again",
-        },
-        { pendingChoice: null },
-      ),
-      RefreshPrs.make({ kind: "action", repoPath: target.repoPath }),
-    );
-  return to(
-    withMenu(
-      model,
-      { screen: "confirm", target, ...choice, snapshot },
-      { pendingChoice: null },
-    ),
-  );
+export function confirmPrMerge(model: AppModel): Transition {
+  return model.prMenu?.state.screen === "confirm"
+    ? choosePrMenuOption(model, "confirm")
+    : to(model);
 }
 
 export const prMenuHandlers = {
@@ -393,7 +341,9 @@ export const prMenuHandlers = {
       !menu ||
       menu.token !== token ||
       menu.state.screen !== "actions" ||
-      menu.state.target.kind !== "pr"
+      menu.state.target.kind !== "pr" ||
+      !("mergeCheck" in menu.state) ||
+      menu.state.mergeCheck.status !== "refreshing"
     )
       return model;
     return withMenu(model, {
@@ -404,12 +354,42 @@ export const prMenuHandlers = {
         : { status: "error", reason: error ?? "unknown error" },
     });
   },
-  CheckedMergeConfirmation: (model, { token, snapshot, error }) =>
-    model.prMenu?.token === token
-      ? checkedConfirmation(model, snapshot, error)
-      : model,
-  CompletedMerge: (model, { token, repoPath, outcome, error }) => {
+  VerifiedMerge: (model, { token }) => {
+    const menu = model.prMenu;
+    if (menu?.token !== token || menu.state.screen !== "submitting")
+      return model;
+    return withMenu(model, {
+      ...menu.state,
+      phase: menu.state.route === "queue" ? "queueing" : "merging",
+    });
+  },
+  CompletedMerge: (model, { token, repoPath, outcome, error, changed }) => {
     let next = endWork(model);
+    const menu = next.prMenu;
+    if (
+      !next.quitting &&
+      changed &&
+      menu?.token === token &&
+      menu.state.screen === "submitting"
+    ) {
+      const previous = menu.state.target.pr;
+      const pr = retainReviewDetails(changed.pr, previous);
+      const old = previous.headOid;
+      const head = pr.headOid;
+      const notice =
+        old && head && old !== head
+          ? `Head changed: ${old.slice(0, 7)} → ${head.slice(0, 7)}. Nothing submitted.`
+          : "PR status or merge settings changed. Nothing submitted. Review again.";
+      return to(
+        withMenu(next, {
+          screen: "actions",
+          target: { ...menu.state.target, pr },
+          mergeCheck: { status: "ready", snapshot: { ...changed, pr } },
+          notice,
+        }),
+        RefreshPrs.make({ kind: "action", repoPath }),
+      );
+    }
     const current = next.prMenu?.token === token;
     if (next.quitting) next = withReport(next, outcome ?? error ?? "");
     else if (error && current) next = withError(next, error);
@@ -427,13 +407,25 @@ export const prMenuHandlers = {
     if (next.quitting) return withReport(next, error ?? outcome);
     return error ? withError(next, error) : next;
   },
-  ClickedPrMenuOption: (model, { index }) => {
+  ClickedPrMenuOption: (model, { index, at }) => {
     const menu = model.prMenu;
     const option = menu ? prMenuOptions(menu.state)[index] : undefined;
     if (!menu || !option || option.disabled) return model;
-    return chooseSelectedPrMenuOption({
-      ...model,
-      prMenu: { ...menu, selected: index },
-    });
+    // Keep a burst of clicks from activating a control on the new screen.
+    const targetId = `pr-review:${menu.token}`;
+    if (
+      menu.state.screen === "confirm" &&
+      (option.id === "confirm" || option.id === "cancel") &&
+      detectDoubleClick(model.lastClick, targetId, at).isDoubleClick
+    )
+      return { ...model, lastClick: { targetId, timestamp: at } };
+    const lastClick =
+      option.id === "merge" || option.id === "queue"
+        ? { targetId, timestamp: at }
+        : null;
+    return choosePrMenuOption(
+      { ...model, lastClick, prMenu: { ...menu, selected: index } },
+      option.id,
+    );
   },
 } satisfies Partial<Handlers>;

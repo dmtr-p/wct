@@ -6,7 +6,10 @@ import type { PrFacts } from "../../../src/services/pr-model";
 import { workspaceSessionTarget } from "../../../src/services/session-identity";
 import type { TmuxPaneInfo } from "../../../src/services/tmux";
 import { App } from "../../../src/tui/app/App";
-import { CommandsLayer } from "../../../src/tui/app/commands";
+import {
+  CommandsLayer,
+  FetchMergeSnapshot,
+} from "../../../src/tui/app/commands";
 import { derive } from "../../../src/tui/app/derive";
 import { AppMessage } from "../../../src/tui/app/messages";
 import type { AppModel } from "../../../src/tui/app/model";
@@ -70,6 +73,24 @@ function testLayer(repos: RepoInfo[], refreshes: unknown[][] = []) {
     }),
   );
   return CommandsLayer.pipe(
+    Layer.merge(
+      FetchMergeSnapshot.toLayer(({ token, pr }) =>
+        Effect.succeed(
+          AppMessage.LoadedMergeSnapshot({
+            token,
+            snapshot: {
+              pr,
+              queueRequired: pr.isMergeQueueEnabled,
+              methods: pr.isMergeQueueEnabled
+                ? null
+                : ["SQUASH", "REBASE", "MERGE"],
+              configurationError: null,
+            },
+            error: null,
+          }),
+        ),
+      ),
+    ),
     Layer.provideMerge(
       Layer.mergeAll(observation, prHub, agents, WaitCancellationsLayer),
     ),
@@ -286,7 +307,7 @@ describe("tree rows on screen", () => {
     expect(result.collapsed).not.toContain("~3");
     expect(result.expanded).toContain("↑1 ~3");
     expect(result.expanded).toContain("#42");
-    expect(result.expanded).toContain("checks ✓");
+    expect(result.expanded).toContain("✓1");
     // The compact PR row omits the title.
     expect(result.expanded).not.toContain("Fix login");
     expect(result.expanded).toContain("Panes (3)");
@@ -299,6 +320,42 @@ describe("tree rows on screen", () => {
     expect(result.narrow).not.toContain("bun run dev --watch");
   });
 
+  test("requested changes, failing jobs and review context appear together", async () => {
+    const long = { ...repo(), project: "a-very-long-project-name" };
+    const frame = await run({ repos: [long], width: 80, height: 24 }, (app) =>
+      Effect.gen(function* () {
+        yield* send(
+          app,
+          AppMessage.ChangedPrState({
+            state: prState(
+              "feature",
+              prFacts({
+                reviewDecision: "CHANGES_REQUESTED",
+                reviews: {
+                  requests: [
+                    { login: "amy", excerpt: "Handle empty branches", url: "" },
+                  ],
+                  more: false,
+                  approvals: 0,
+                },
+                checks: [
+                  { name: "linux", required: true, outcome: "failed" },
+                  { name: "mac", required: true, outcome: "pending" },
+                ],
+              }),
+            ),
+          }),
+        );
+        yield* presses(app, "down", "down", "right", "down", "right");
+        return app.captureFrame();
+      }),
+    );
+    expect(frame).toMatch(/a-very-long-… +Merge +Review +Checks/);
+    expect(frame).toMatch(/#42 +blocked +changes requested \(1\) +✗1 ◌1/);
+    expect(frame.match(/changes requested/g)).toHaveLength(1);
+    expect(frame).toContain("@amy · Handle empty branches");
+    expect(frame).toContain("failed · required · linux");
+  });
   test("stale PR facts without checks say so in the compact row", async () => {
     const frame = await run({ repos: [repo()] }, (app) =>
       Effect.gen(function* () {
@@ -321,7 +378,7 @@ describe("tree rows on screen", () => {
     );
     const prLine = frame.split("\n").find((line) => line.includes("#42"));
     expect(prLine).toContain("stale");
-    expect(prLine).not.toContain("checks ✓");
+    expect(prLine).not.toContain("✓1");
   });
 
   test("a long project name truncates within a narrow terminal", async () => {
@@ -504,6 +561,79 @@ describe("inline confirmations on screen", () => {
 });
 
 describe("PR menu on screen", () => {
+  test("a short terminal gives the merge confirmation priority over a full tree", async () => {
+    const result = await run(
+      { repos: [features(16)], width: 30, height: 15 },
+      (app) =>
+        Effect.gen(function* () {
+          const pr = prFacts({ headRefName: "feature/" + "x".repeat(60) });
+          yield* send(
+            app,
+            AppMessage.ChangedPrState({ state: prState("feature/0", pr) }),
+          );
+          yield* presses(app, "down", "down", "right", "down", "p");
+          yield* app.settle;
+          const opening = lines(app).findIndex((line) =>
+            line.includes("Review merge"),
+          );
+          if (opening < 0) throw new Error("Missing merge action");
+          yield* app.click(6, opening);
+          return { opening, rows: lines(app) };
+        }),
+    );
+    const frame = result.rows.join("\n");
+    expect(frame).toContain("→ main");
+    expect(frame).toContain("Commit abc123");
+    expect(frame).toContain("Merge commit");
+    expect(
+      result.rows.findIndex((line) => line.includes("y: Squash and merge")),
+    ).toBeGreaterThan(result.opening);
+  });
+
+  test.each([false, true])(
+    "a narrow queue confirmation stays visible below the opening click (long branches %s)",
+    async (long) => {
+      const result = await run(
+        { repos: [repo()], width: 24, height: 24 },
+        (app) =>
+          Effect.gen(function* () {
+            yield* send(
+              app,
+              AppMessage.ChangedPrState({
+                state: prState(
+                  "feature",
+                  prFacts({
+                    isMergeQueueEnabled: true,
+                    headRefName: long
+                      ? "feature/" + "x".repeat(200)
+                      : "feature",
+                    baseRefName: long ? "release/" + "y".repeat(200) : "main",
+                  }),
+                ),
+              }),
+            );
+            yield* presses(app, "down", "down", "right", "down", "p");
+            yield* app.settle;
+            const opening = lines(app).findIndex((line) =>
+              line.includes("Review queue"),
+            );
+            if (opening < 0) throw new Error("Missing queue action");
+            yield* app.click(6, opening);
+            const confirm = lines(app).findIndex((line) =>
+              line.includes("y: Queue"),
+            );
+            return { opening, confirm, frame: app.captureFrame() };
+          }),
+      );
+      if (long) {
+        expect(result.frame).toContain("feature/xxxxxxxxx…");
+        expect(result.frame).toContain("→ release/yyyyyyy…");
+      } else expect(result.frame).toContain("feature → main");
+      expect(result.frame).toContain("Commit abc123");
+      expect(result.confirm).toBeGreaterThan(result.opening);
+    },
+  );
+
   test("p on a PR row opens the menu and clicking an option runs it", async () => {
     const refreshes: unknown[][] = [];
     const result = await run(
@@ -526,7 +656,7 @@ describe("PR menu on screen", () => {
     const menu = result.menu.join("\n");
     expect(menu).toContain("Open in GitHub");
     expect(menu).toContain("esc:close");
-    expect(refreshes).toEqual([["manual", REPO]]);
+    expect(refreshes).toEqual([["action", REPO]]);
     expect(result.mode).toBe("Expanded");
     expect(result.after.join("\n")).not.toContain("Open in GitHub");
   });

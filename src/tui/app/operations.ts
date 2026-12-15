@@ -83,7 +83,7 @@ const failureMessage = (cause: Cause.Cause<unknown>) =>
   toWctError(Cause.squash(cause)).message;
 
 /** Run `f` with a queue whose messages become the Stream's elements. */
-const emitting = <R>(
+export const emitting = <R>(
   f: (emit: Emit) => Effect.Effect<void, never, R>,
 ): Stream.Stream<AppMessage, never, R> =>
   Stream.callback<AppMessage, never, R>((queue) =>

@@ -256,7 +256,7 @@ Click **Agents** before **+Add**, or press `g`, to see agents across projects wi
 Repository and tmux state refresh every five seconds and on database changes.
 See [TUI refresh](docs/tui-refresh.md) for publication and failure behavior.
 
-GitHub PR Associations and the Open modal's PR list use cached discovery with incremental background updates. Pressing `r` in the tree rebuilds history. See [PR discovery and refresh](docs/pr-refresh.md) for polling, cache reuse, and failure behavior.
+The TUI looks up PRs by Workspace branch or linked PR number. Only **From PR** in the Open dialog loads repository-wide pages of open PRs. See [PR discovery and refresh](docs/pr-refresh.md) for polling, cache reuse, and failure behavior.
 
 Claude Code and Codex foreground agents are detected automatically in Workspace
 panes, including agents started manually. See [agent detection](docs/agent-detection.md)

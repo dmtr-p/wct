@@ -54,6 +54,8 @@ export const OpenModalProps = Schema.Struct({
   defaultBase: Schema.String,
   profileNames: Schema.Array(Schema.String),
   repoPath: Schema.String,
+  hasMore: Schema.optional(Schema.Boolean),
+  pickerError: Schema.optional(Schema.String),
   prList: Schema.Array(OpenPrChoice),
   isRefreshing: Schema.Boolean,
 });
@@ -118,7 +120,10 @@ export type OpenModalMessage = typeof OpenModalMessage.Type;
 export const OpenModalEvents = UiSchema.TaggedEnum({
   Submitted: { result: OpenModalResult },
   Cancelled: {},
-  RequestedPrRefresh: { full: Schema.Boolean },
+  RequestedPrRefresh: {
+    full: Schema.Boolean,
+    more: Schema.optional(Schema.Boolean),
+  },
 });
 export type OpenModalEvents = typeof OpenModalEvents.Type;
 
@@ -205,26 +210,21 @@ function prItems(props: OpenModalProps, model: OpenModalModel) {
   );
 }
 
-/**
- * The PR list ends with a refresh row, which can't be selected while a
- * refresh runs.
- */
 function prSelection(props: OpenModalProps, model: OpenModalModel) {
   const prs = prItems(props, model);
-  const refreshRow = prs.length;
-  const index = clampIndex(model.prs.index, prs.length + 1);
-  const selected =
-    props.isRefreshing && index === refreshRow
-      ? Math.max(0, refreshRow - 1)
-      : index;
+  const moreRow = props.hasMore && !props.isRefreshing ? prs.length : -1;
+  const refreshRow = prs.length + (moreRow >= 0 ? 1 : 0);
+  const selectableCount = props.isRefreshing
+    ? Math.max(1, prs.length)
+    : refreshRow + 1;
+  const selected = clampIndex(model.prs.index, selectableCount);
   return {
     prs,
+    moreRow,
     refreshRow,
     selected,
+    selectableCount,
     onRefreshRow: selected === refreshRow,
-    selectableCount: props.isRefreshing
-      ? Math.max(1, prs.length)
-      : prs.length + 1,
   };
 }
 
@@ -314,6 +314,10 @@ const enterStep = (step: OpenModalStep) =>
       step,
       field: stepFields(step, $.props.profileNames)[0] ?? "branch",
     };
+    if (step === "fromPR")
+      return $.set(fresh).emit(
+        OpenModalEvents.RequestedPrRefresh({ full: false }),
+      );
     return step === "existingBranch"
       ? $.set(fresh).run(ListBranches.make({ repoPath: $.props.repoPath }))
       : $.set(fresh);
@@ -326,11 +330,17 @@ const submit = OpenModalDef.update(($) => {
     : $.emit(OpenModalEvents.Submitted({ result }));
 });
 
-const requestFullRefresh = OpenModalDef.update(($) =>
-  $.props.isRefreshing
-    ? $.model
-    : $.emit(OpenModalEvents.RequestedPrRefresh({ full: true })),
-);
+const requestPage = OpenModalDef.update(($) => {
+  if ($.props.isRefreshing) return $.model;
+  const { selected, moreRow, refreshRow } = prSelection($.props, $.model);
+  if (selected === moreRow)
+    return $.emit(
+      OpenModalEvents.RequestedPrRefresh({ full: false, more: true }),
+    );
+  return selected === refreshRow
+    ? $.emit(OpenModalEvents.RequestedPrRefresh({ full: true }))
+    : $.model;
+});
 
 const toggleAutoSwitch = OpenModalDef.update(($) =>
   $.evolve({
@@ -385,9 +395,7 @@ const pressedEnter = OpenModalDef.update("PressedEnter", ($) => {
   }
   switch (currentField($.props, $.model)) {
     case "prList":
-      return prSelection($.props, $.model).onRefreshRow
-        ? $.combine(requestFullRefresh)
-        : $.model;
+      return $.combine(requestPage);
     case "submit":
       return $.combine(submit);
     case "branch":
@@ -402,15 +410,12 @@ const pressedEnter = OpenModalDef.update("PressedEnter", ($) => {
 const clickedRow = OpenModalDef.update("ClickedRow", ($, { list, index }) => {
   switch (list) {
     case "pr": {
-      const { refreshRow, selected, selectableCount } = prSelection(
+      const { refreshRow, moreRow, selected, selectableCount } = prSelection(
         $.props,
         $.model,
       );
-      if (index === refreshRow && selected === refreshRow) {
-        return $.combine(
-          ($) => $.evolve({ field: "prList" }),
-          requestFullRefresh,
-        );
+      if ((index === refreshRow || index === moreRow) && selected === index) {
+        return $.combine(($) => $.evolve({ field: "prList" }), requestPage);
       }
       return $.evolve({
         field: "prList",
@@ -597,6 +602,9 @@ const fromPrView = OpenModalDef.fragment(
     const { prs, selected } = prSelection(h.props, model);
     const items: readonly ListItem[] = [
       ...prs,
+      ...(h.props.hasMore && !h.props.isRefreshing
+        ? [{ label: "↓ Load more PRs", value: "__more__" }]
+        : []),
       {
         label: h.props.isRefreshing ? "↻ Loading..." : "↻ Refresh PRs",
         value: REFRESH_VALUE,
@@ -651,10 +659,7 @@ const existingBranchView = OpenModalDef.fragment(
 );
 
 const OpenModalNoDeps = OpenModalDef.make({
-  init: ($) =>
-    $.set(initialModel($.props)).emit(
-      OpenModalEvents.RequestedPrRefresh({ full: false }),
-    ),
+  init: ($) => $.set(initialModel($.props)),
   update: {
     PressedTab: ($, { direction }) =>
       $.evolve({
@@ -719,7 +724,12 @@ const OpenModalNoDeps = OpenModalDef.make({
       step === "selector"
         ? selectorView(h, model)
         : [
-            Subtitle(h, STEP_SUBTITLES[step]),
+            Subtitle(
+              h,
+              step === "fromPR" && h.props.pickerError
+                ? h.props.pickerError
+                : STEP_SUBTITLES[step],
+            ),
             ...(step === "newBranch" ? newBranchView(h, model, field) : []),
             step === "fromPR" ? fromPrView(h, model, field) : null,
             step === "existingBranch"

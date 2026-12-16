@@ -99,13 +99,15 @@ function fixture(
             resolutions++;
             return options.resolveBaseRepo?.() ?? Effect.succeed("owner/repo");
           }),
-        listRawPrs: (_cwd, mode) =>
+        listOpenPrs: () => Effect.succeed({ nodes: [] }),
+        listBranchPrs: (_cwd, base, branches) =>
           Effect.gen(function* () {
             scans++;
-            scanModes.push(mode);
+            scanModes.push(base);
             if (scans === 1) {
-              yield* Deferred.succeed(started, undefined);
-              yield* Deferred.await(release).pipe(
+              // A waiter may cancel the read as soon as it observes started.
+              yield* Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
                 Effect.ensuring(
                   Effect.gen(function* () {
                     if (options.stopping)
@@ -118,7 +120,17 @@ function fixture(
             }
             if (fail)
               return yield* commandError("pr_error", "discovery failed");
-            return options.discoveryPrs ?? [];
+            return new Map(
+              branches.map((branch) => [
+                branch,
+                {
+                  nodes: (options.discoveryPrs ?? []).filter(
+                    (value) =>
+                      (value as { headRefName: string }).headRefName === branch,
+                  ),
+                },
+              ]),
+            );
           }),
         getRawPrs: options.getRawPrs ?? (() => Effect.succeed([])),
         findRemoteForRepo: () => Effect.succeed(null),
@@ -293,7 +305,7 @@ it.effect("worktree metadata changes reuse repository discovery", () =>
   }),
 );
 
-it.effect.each(["discovery", "open list", "workspace pruning"] as const)(
+it.effect.each(["discovery", "workspace pruning"] as const)(
   "a failed %s write retains discovery and retries storage without discovery backoff",
   (stage) =>
     Effect.gen(function* () {
@@ -306,9 +318,7 @@ it.effect.each(["discovery", "open list", "workspace pruning"] as const)(
       const prCache: Partial<PrCacheServiceApi> =
         stage === "discovery"
           ? { setDiscovery: () => write.pipe(Effect.as(true)) }
-          : stage === "open list"
-            ? { setOpenPrs: () => write }
-            : { pruneWorkspaces: () => write };
+          : { pruneWorkspaces: () => write };
       const f = yield* fixture(false, { prCache });
       yield* Deferred.succeed(f.release, undefined);
       yield* Fiber.join(f.initial);
@@ -321,7 +331,7 @@ it.effect.each(["discovery", "open list", "workspace pruning"] as const)(
       expect(f.scans()).toBe(1);
       yield* TestClock.adjust(30_000);
       yield* f.session.refresh("poll");
-      expect(f.scanModes).toEqual(["all", "updated"]);
+      expect(f.scanModes).toEqual(["owner/repo", "owner/repo"]);
       expect(f.errors.size).toBe(0);
     }),
 );
@@ -620,7 +630,11 @@ it.effect(
       base = "owner/replacement";
       yield* TestClock.adjust("10 minutes");
       yield* f.session.refresh("action");
-      expect(f.scanModes).toEqual(["all", "updated", "all"]);
+      expect(f.scanModes).toEqual([
+        "owner/repo",
+        "owner/repo",
+        "owner/replacement",
+      ]);
     }),
 );
 
@@ -657,6 +671,7 @@ it.effect(
         isMainWorktree: false,
       });
       const f = yield* fixture(false, {
+        waitForStart: false,
         repository: { ...repo, worktrees: ["a", "b", "c", "d"].map(worktree) },
         prCache: { setWorkspace: () => Effect.void },
       });
@@ -732,6 +747,7 @@ it.effect(
         sqlGetWorkspace(db, repo.repoPath, branch);
       const previous = saved("feature");
       const f = yield* fixture(false, {
+        waitForStart: false,
         repository: {
           ...repo,
           worktrees: branches.map((branch) => ({
@@ -827,6 +843,7 @@ it.effect(
         );
       yield* Effect.addFinalizer(() => Effect.sync(() => exec.mockRestore()));
       const f = yield* fixture(false, {
+        waitForStart: false,
         repository: {
           ...repo,
           worktrees: [
@@ -865,12 +882,16 @@ it.effect(
         f.association("feature"),
       );
 
-      discoveryPrs.push({ ...raw, state: "MERGED" });
+      getRawPrs.mockReturnValueOnce(
+        Effect.succeed([
+          { number: pr.number, raw: { ...raw, state: "MERGED" }, error: null },
+        ]),
+      );
       yield* TestClock.adjust("2 minutes");
       const poll = yield* Effect.forkChild(f.session.refresh("poll"));
       yield* TestClock.adjust("10 seconds");
       yield* Fiber.join(poll);
-      expect(getRawPrs).toHaveBeenCalledTimes(1);
+      expect(getRawPrs).toHaveBeenCalledTimes(2);
       expect(f.association("feature")).toMatchObject({
         ...expected,
         pr: { ...expected.pr, state: "MERGED" },
@@ -1121,7 +1142,7 @@ it.effect(
       });
       yield* Deferred.succeed(f.release, undefined);
       yield* Fiber.join(f.initial);
-      expect(f.openPublications).toEqual([[1], [1]]);
+      expect(f.openPublications).toEqual([]);
       expect(f.workspacePublications()).toBe(1);
       expect(f.errors.get(repo.repoPath)).toContain("batch acquisition failed");
       failing = false;

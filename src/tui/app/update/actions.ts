@@ -797,12 +797,12 @@ export const actionHandlers = {
   SubmittedOpenModal: (model, { result }) => submitOpenModal(model, result),
   CancelledOpenModal: (model) =>
     withMode({ ...model, openModal: null }, model.returnModes.modal),
-  RequestedOpenModalPrRefresh: (model, { full }) =>
+  RequestedOpenModalPrRefresh: (model, { full, more }) =>
     model.openModal?.repoPath
       ? to(
           model,
           RefreshPrs.make({
-            kind: full ? "manual" : "poll",
+            kind: more ? "pickerMore" : full ? "pickerRefresh" : "picker",
             repoPath: model.openModal.repoPath,
           }),
         )

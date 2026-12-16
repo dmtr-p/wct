@@ -6,6 +6,7 @@ import type { PrIdentity, RegistrationId } from "./identities";
 import { hydratePrFacts, OpenPrChoice, PrFacts, prIdentity } from "./pr-model";
 
 export interface CachedPrEntry {
+  baseRepository: string;
   payload: OpenPrChoice[];
   fetchedAt: number;
   lastError: string | null;
@@ -15,9 +16,8 @@ export interface PrDiscoverySnapshot {
   baseRepository: string;
   prs: PrFacts[];
   explicitPrs: PrFacts[];
-  openNumbers: number[];
+  queriedBranches: string[];
   fetchedAt: number;
-  discoveredThrough: number;
 }
 
 export const WorkspacePrEntry = Schema.Struct({
@@ -98,6 +98,7 @@ export interface PrCacheServiceApi {
   setOpenPrs: (
     repoPath: string,
     prs: OpenPrChoice[],
+    baseRepository: string,
     registrationId?: RegistrationId,
   ) => Effect.Effect<void, WctError>;
 }
@@ -170,15 +171,16 @@ function* readDiscovery(
   try {
     const metadata = JSON.parse(row.payload) as {
       format?: number;
+      queriedBranches?: string[];
       baseRepository?: string;
       fetchedAt?: number;
-      discoveredThrough?: number;
     } | null;
     if (
-      metadata?.format !== 2 ||
+      metadata?.format !== 4 ||
+      !Array.isArray(metadata.queriedBranches) ||
+      !metadata.queriedBranches.every((branch) => typeof branch === "string") ||
       typeof metadata.baseRepository !== "string" ||
-      typeof metadata.fetchedAt !== "number" ||
-      typeof metadata.discoveredThrough !== "number"
+      typeof metadata.fetchedAt !== "number"
     )
       return null;
     const rows = db
@@ -205,11 +207,8 @@ function* readDiscovery(
       baseRepository,
       prs,
       explicitPrs,
-      openNumbers: prs
-        .filter((pr) => pr.state === "OPEN")
-        .map((pr) => pr.number),
       fetchedAt: metadata.fetchedAt,
-      discoveredThrough: metadata.discoveredThrough,
+      queriedBranches: metadata.queriedBranches,
     };
     discoveryVersions.set(snapshot, row.payload);
     return snapshot;
@@ -292,10 +291,10 @@ export function sqlSetDiscovery(
             [repoPath, identity],
           ).changes > 0 || factsChanged;
     const metadata = {
-      format: 2,
+      format: 4,
+      queriedBranches: snapshot.queriedBranches.toSorted(),
       baseRepository: snapshot.baseRepository.toLowerCase(),
       fetchedAt: snapshot.fetchedAt,
-      discoveredThrough: snapshot.discoveredThrough,
     };
     let revision: string | undefined;
     try {
@@ -303,7 +302,8 @@ export function sqlSetDiscovery(
       if (
         !factsChanged &&
         current &&
-        Object.entries(metadata).every(([key, value]) => current[key] === value)
+        JSON.stringify({ ...metadata, revision: current.revision }) ===
+          stored?.payload
       )
         revision = current.revision;
     } catch {
@@ -490,22 +490,34 @@ export function sqlGetOpenPrs(
     last_error: string | null;
   } | null;
   if (!row) return null;
-  let payload: OpenPrChoice[] = [];
   try {
-    const parsed: unknown = JSON.parse(row.payload);
-    if (Array.isArray(parsed))
-      payload = parsed
-        .filter(isOpenPrChoice)
-        .filter((pr) => pr.state === "OPEN");
+    const parsed = JSON.parse(row.payload) as {
+      baseRepository?: unknown;
+      choices?: unknown;
+    } | null;
+    if (
+      typeof parsed?.baseRepository !== "string" ||
+      !Array.isArray(parsed.choices)
+    )
+      return null;
+    const payload = parsed.choices
+      .filter(isOpenPrChoice)
+      .filter((pr) => pr.state === "OPEN");
+    return {
+      baseRepository: parsed.baseRepository.toLowerCase(),
+      payload,
+      fetchedAt: row.fetched_at,
+      lastError: row.last_error,
+    };
   } catch {
-    /* malformed cache is empty */
+    return null;
   }
-  return { payload, fetchedAt: row.fetched_at, lastError: row.last_error };
 }
 
 export function sqlSetOpenPrs(
   db: Database,
   repoPath: string,
+  baseRepository: string,
   prs: OpenPrChoice[],
 ): void {
   db.run(
@@ -513,7 +525,10 @@ export function sqlSetOpenPrs(
     ON CONFLICT(repo_path) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at, last_error = NULL`,
     [
       repoPath,
-      JSON.stringify(prs.filter((pr) => pr.state === "OPEN")),
+      JSON.stringify({
+        baseRepository: baseRepository.toLowerCase(),
+        choices: prs.filter((pr) => pr.state === "OPEN"),
+      }),
       Date.now(),
     ],
   );
@@ -599,10 +614,10 @@ export const livePrCacheService: PrCacheServiceApi = PrCacheService.of({
     ),
   clearExplicit: (repoPath, branch) =>
     prCacheDb("clearExplicit", (db) => sqlClearExplicit(db, repoPath, branch)),
-  setOpenPrs: (repoPath, prs, registrationId) =>
+  setOpenPrs: (repoPath, prs, baseRepository, registrationId) =>
     prCacheDb("setOpenPrs", (db) => {
       sqlOwnedWrite(db, repoPath, registrationId, () =>
-        sqlSetOpenPrs(db, repoPath, prs),
+        sqlSetOpenPrs(db, repoPath, baseRepository, prs),
       );
     }),
 });

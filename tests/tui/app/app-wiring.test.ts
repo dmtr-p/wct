@@ -186,13 +186,13 @@ describe("periodic and secondary messages", () => {
         send(opened, AppMessage.RequestedOpenModalPrRefresh({ full: true })),
         "wct/tui/RefreshPrs",
       ),
-    ).toEqual({ kind: "manual", repoPath: REPO });
+    ).toEqual({ kind: "pickerRefresh", repoPath: REPO });
     expect(
       commandArgs(
         send(opened, AppMessage.RequestedOpenModalPrRefresh({ full: false })),
         "wct/tui/RefreshPrs",
       ),
-    ).toEqual({ kind: "poll", repoPath: REPO });
+    ).toEqual({ kind: "picker", repoPath: REPO });
     // Outside the modal there is nothing to refresh.
     expect(
       send(loaded(), AppMessage.RequestedOpenModalPrRefresh({ full: true }))

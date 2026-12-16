@@ -184,6 +184,16 @@ export const PrState = Schema.Struct({
     WorkspaceIdentityKeySchema,
     WorkspacePrEntry,
   ),
+  picker: Schema.optional(
+    Schema.ReadonlyMap(
+      Schema.String,
+      Schema.Struct({
+        loading: Schema.Boolean,
+        hasMore: Schema.Boolean,
+        error: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
   openPrs: Schema.ReadonlyMap(Schema.String, Schema.Array(OpenPrChoice)),
   errors: Schema.ReadonlyMap(Schema.String, Schema.String),
   refreshing: Schema.ReadonlySet(Schema.String),
@@ -192,6 +202,7 @@ export type PrState = typeof PrState.Type;
 
 export const emptyPrState = (): PrState => ({
   associations: new Map(),
+  picker: new Map(),
   openPrs: new Map(),
   errors: new Map(),
   refreshing: new Set(),
@@ -223,6 +234,8 @@ interface HydratedRegistration {
   id: RegistrationId;
   branches: Set<string>;
   openPrs: boolean;
+  base?: string;
+  cachedChoices?: { baseRepository: string; payload: OpenPrChoice[] };
 }
 
 /**
@@ -246,13 +259,35 @@ export const PrHubLayer = Layer.effect(
       <K extends keyof PrState>(field: K) =>
       (update: (previous: PrState[K]) => PrState[K]) =>
         publish({ ...current, [field]: update(current[field]) });
+    const processed = new Map<string, HydratedRegistration>();
     const session = yield* refreshService.openSession({
+      baseResolved: (path, id, base) => {
+        const registration = processed.get(path);
+        if (
+          !registration ||
+          registration.id !== id ||
+          registration.base === base
+        )
+          return;
+        registration.base = base;
+        const choices = registration.cachedChoices;
+        registration.cachedChoices = undefined;
+        const openPrs = new Map(current.openPrs);
+        if (choices?.baseRepository === base)
+          openPrs.set(path, choices.payload);
+        else if (!openPrs.delete(path)) return;
+        publish({ ...current, openPrs });
+      },
       associations: observe("associations"),
+      picker: (update) =>
+        publish({
+          ...current,
+          picker: update(current.picker ?? new Map()),
+        }),
       openPrs: observe("openPrs"),
       errors: observe("errors"),
       refreshing: observe("refreshing"),
     });
-    const processed = new Map<string, HydratedRegistration>();
 
     const hydrate = (repos: readonly RepoInfo[]) =>
       Effect.gen(function* () {
@@ -267,7 +302,7 @@ export const PrHubLayer = Layer.effect(
         }
         for (const repo of repos) {
           const previous = processed.get(repo.repoPath);
-          const registration =
+          const registration: HydratedRegistration =
             previous?.id === repo.id
               ? previous
               : { id: repo.id, branches: new Set<string>(), openPrs: false };
@@ -290,11 +325,12 @@ export const PrHubLayer = Layer.effect(
             .pipe(Effect.option);
           // Cache errors leave unknown data; the next update retries.
           if (cached._tag === "None") continue;
-          if (includeOpenPrs && cached.value.openPrs)
-            openPrs.set(
-              repo.repoPath,
-              cached.value.openPrs.payload.filter((pr) => pr.state === "OPEN"),
-            );
+          if (includeOpenPrs && cached.value.openPrs) {
+            const choices = cached.value.openPrs;
+            if (!registration.base) registration.cachedChoices = choices;
+            else if (registration.base === choices.baseRepository)
+              openPrs.set(repo.repoPath, choices.payload);
+          }
           for (const workspace of cached.value.workspaces)
             if (workspace.cached)
               associations.set(

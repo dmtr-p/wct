@@ -1,10 +1,15 @@
 import type { BunServices } from "@effect/platform-bun";
-import { Clock, Context, Effect, Option } from "effect";
+import { Clock, Context, Effect, Option, Result } from "effect";
 import {
   captureBunService,
   type ServiceImplementation,
 } from "../effect/service-context";
-import { commandError, toWctError, type WctError } from "../errors";
+import {
+  commandError,
+  toWctError,
+  WctCommandError,
+  type WctError,
+} from "../errors";
 import { graphQlAliasError, queryGitHub } from "./github-graphql";
 import { execProcess, getProcessErrorMessage, runProcess } from "./process";
 import { withRepositoryMutation } from "./repository-mutation";
@@ -26,6 +31,12 @@ export interface RawPrResult {
   error: string | null;
 }
 
+export interface BranchPrResult {
+  nodes: unknown[];
+  error?: string;
+  truncated?: boolean;
+}
+
 export interface GitHubService {
   isGhInstalled: Effect.Effect<boolean, WctError>;
   resolvePr: (
@@ -44,12 +55,17 @@ export interface GitHubService {
     cwd?: string,
   ) => Effect.Effect<void, WctError>;
   resolveBaseRepo: (cwd: string) => Effect.Effect<string, WctError>;
-  listRawPrs: (
+  listOpenPrs: (
     cwd: string,
-    state: "all" | "updated",
     baseRepository: string,
-    updatedSince?: number,
-  ) => Effect.Effect<unknown[], WctError>;
+    cursor?: string,
+  ) => Effect.Effect<{ nodes: unknown[]; cursor?: string }, WctError>;
+  listBranchPrs: (
+    cwd: string,
+    baseRepository: string,
+    branches: readonly string[],
+    openOnly?: ReadonlySet<string>,
+  ) => Effect.Effect<Map<string, BranchPrResult>, WctError>;
   getRawPrs: (
     cwd: string,
     baseRepository: string,
@@ -156,116 +172,153 @@ export const GITHUB_PR_JSON_FIELDS =
 const DISCOVERY_GRAPHQL_FIELDS =
   "id number title state url isDraft reviewDecision mergeable mergeStateStatus headRefName headRefOid headRepository { nameWithOwner name } headRepositoryOwner { login } baseRefName updatedAt";
 
-export function parseAllPrPages(stdout: string): unknown[] {
-  const pages: unknown = JSON.parse(stdout);
-  if (!Array.isArray(pages) || pages.length === 0)
-    throw new Error("Missing PR pages");
-  const prs: unknown[] = [];
-  for (const page of pages) {
-    const response = page as {
-      errors?: { message?: string }[];
-      data?: {
-        repository?: {
-          pullRequests?: {
-            nodes?: unknown[];
-            pageInfo?: { hasNextPage?: boolean };
-          };
-        };
-      };
+function readPage(cwd: string, baseRepository: string, cursor?: string) {
+  return Effect.gen(function* () {
+    const [owner, repo] = baseRepository.split("/");
+    if (!owner || !repo)
+      return yield* commandError("pr_error", "Invalid base repository");
+    const response = yield* queryDiscovery(
+      cwd,
+      (retries) =>
+        `query($endCursor: String) { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { pullRequests(first: ${100 / 2 ** retries}, after: $endCursor, states: [OPEN], orderBy: { field: CREATED_AT, direction: DESC }) { nodes { number title state headRefName } pageInfo { hasNextPage endCursor } } } }`,
+      cursor ? { endCursor: cursor } : {},
+    );
+    const failure =
+      response.transportError ?? graphQlAliasError(response, "pullRequests");
+    if (failure) return yield* commandError("pr_error", failure);
+    const connection = response.repository.pullRequests as
+      PrConnection | undefined;
+    if (
+      !Array.isArray(connection?.nodes) ||
+      typeof connection.pageInfo?.hasNextPage !== "boolean"
+    )
+      return yield* commandError("pr_error", "Incomplete PR page");
+    const next = connection.pageInfo.endCursor;
+    if (
+      connection.pageInfo.hasNextPage &&
+      (typeof next !== "string" || !next.trim() || next === cursor)
+    )
+      return yield* commandError("pr_error", "Incomplete PR pagination");
+    return {
+      nodes: connection.nodes,
+      cursor: connection.pageInfo.hasNextPage ? next : undefined,
     };
-    if (response?.errors?.length)
-      throw new Error(response.errors.map((error) => error.message).join("; "));
-    const connection = response?.data?.repository?.pullRequests;
-    if (!Array.isArray(connection?.nodes) || !connection.pageInfo)
-      throw new Error("Incomplete PR page");
-    prs.push(...connection.nodes);
-  }
-  const last = pages.at(-1) as {
-    data?: {
-      repository?: { pullRequests?: { pageInfo?: { hasNextPage?: boolean } } };
-    };
-  };
-  if (last.data?.repository?.pullRequests?.pageInfo?.hasNextPage !== false)
-    throw new Error("PR pagination did not finish");
-  return prs;
+  });
 }
 
-function listRawPrsImpl(
+interface PrConnection {
+  nodes?: unknown[];
+  pageInfo?: { hasNextPage?: boolean; endCursor?: string };
+}
+
+function queryDiscovery(
   cwd: string,
-  state: "all" | "updated",
-  baseRepository: string,
-  updatedSince?: number,
+  build: (attempt: number) => string,
+  fields: Record<string, string> = {},
 ) {
-  const [owner, repo] = baseRepository.split("/");
-  if (!owner || !repo)
-    return Effect.fail(commandError("pr_error", "Invalid base repository"));
-  const query = `query($endCursor: String) { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { pullRequests(first: 100, after: $endCursor, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${DISCOVERY_GRAPHQL_FIELDS} } pageInfo { hasNextPage endCursor } } } }`;
-  if (state === "all")
-    return Effect.flatMap(
-      execProcess(
-        "gh",
-        ["api", "graphql", "--paginate", "--slurp", "-f", `query=${query}`],
-        { cwd },
-      ).pipe(Effect.timeout("10 minutes")),
-      (result) =>
-        Effect.try({
-          try: () => parseAllPrPages(result.stdout),
-          catch: (error) => commandError("pr_error", String(error), error),
-        }),
-    );
-  if (updatedSince === undefined || !Number.isFinite(updatedSince))
-    return Effect.fail(
-      commandError("pr_error", "Missing PR discovery checkpoint"),
-    );
   return Effect.gen(function* () {
-    const result: unknown[] = [];
-    const cursors = new Set<string>();
-    let cursor: string | undefined;
-    while (true) {
-      const response = yield* queryGitHub(
-        cwd,
-        query,
-        cursor ? { endCursor: cursor } : {},
+    for (let retries = 0; ; retries++) {
+      const attempt = yield* Effect.result(
+        queryGitHub(cwd, build(retries), fields),
       );
-      const failed = graphQlAliasError(response, "pullRequests");
-      if (failed) return yield* commandError("pr_error", failed);
-      const connection = response.repository.pullRequests as
-        | {
-            nodes?: unknown[];
-            pageInfo?: { hasNextPage?: boolean; endCursor?: string };
-          }
-        | undefined;
-      if (
-        !Array.isArray(connection?.nodes) ||
-        typeof connection.pageInfo?.hasNextPage !== "boolean"
-      )
-        return yield* commandError(
-          "pr_error",
-          response.transportError ?? "Incomplete updated PR page",
-        );
-      let reachedCheckpoint = false;
-      for (const value of connection.nodes) {
-        const updatedAt =
-          value && typeof value === "object"
-            ? (value as { updatedAt?: string }).updatedAt
-            : undefined;
-        const updated =
-          typeof updatedAt === "string" ? Date.parse(updatedAt) : NaN;
-        if (!Number.isFinite(updated))
-          return yield* commandError("pr_error", "Missing PR update timestamp");
-        if (updated < updatedSince) reachedCheckpoint = true;
-        else result.push(value);
+      const message = Result.isFailure(attempt)
+        ? attempt.failure.message
+        : attempt.success.transportError;
+      if (retries < 2 && message && /\bHTTP (502|503|504)\b/i.test(message)) {
+        yield* Effect.sleep((retries + 1) * 1000);
+        continue;
       }
-      if (reachedCheckpoint || !connection.pageInfo.hasNextPage) return result;
-      cursor = connection.pageInfo.endCursor;
-      if (!cursor || cursors.has(cursor))
-        return yield* commandError(
-          "pr_error",
-          "Incomplete updated PR pagination",
-        );
-      cursors.add(cursor);
+      if (Result.isFailure(attempt)) return yield* attempt.failure;
+      return attempt.success;
     }
-  }).pipe(Effect.timeout("10 minutes"));
+  });
+}
+
+function listBranchPrsImpl(
+  cwd: string,
+  baseRepository: string,
+  branches: readonly string[],
+  openOnly: ReadonlySet<string> = new Set(),
+) {
+  return Effect.gen(function* () {
+    const [owner, repo] = baseRepository.split("/");
+    if (!owner || !repo || branches.some((branch) => !branch.trim()))
+      return yield* commandError("pr_error", "Invalid PR branch lookup");
+    const results = new Map<string, BranchPrResult>();
+    const partial = new Map<string, unknown[]>();
+    const read = (heads: readonly string[], open: boolean) =>
+      Effect.gen(function* () {
+        const aliases = heads.map(
+          (head, i) =>
+            `b${i}: pullRequests(first: 20, headRefName: ${JSON.stringify(head)}, ${open || openOnly.has(head) ? "states: [OPEN]," : ""} orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${DISCOVERY_GRAPHQL_FIELDS} } pageInfo { hasNextPage } }`,
+        );
+        const query = `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { ${aliases.join(" ")} } }`;
+        const attempt = yield* Effect.result(queryDiscovery(cwd, () => query));
+        if (Result.isFailure(attempt)) {
+          const error = attempt.failure;
+          if (
+            error instanceof WctCommandError &&
+            error.code === "workspace_coordination_error"
+          )
+            return yield* error;
+          for (const head of heads)
+            results.set(head, { nodes: [], error: extractShellError(error) });
+          return [];
+        }
+        const response = attempt.success;
+        const full: string[] = [];
+        for (const [i, head] of heads.entries()) {
+          const alias = `b${i}`;
+          const connection = response.repository[alias] as
+            PrConnection | undefined;
+          const failure = graphQlAliasError(response, alias);
+          if (
+            failure ||
+            !Array.isArray(connection?.nodes) ||
+            typeof connection.pageInfo?.hasNextPage !== "boolean"
+          ) {
+            results.set(head, {
+              nodes: [],
+              error:
+                failure ??
+                response.transportError ??
+                "Incomplete branch PR data",
+            });
+            continue;
+          }
+          if (!open && !openOnly.has(head) && connection.pageInfo.hasNextPage) {
+            partial.set(head, connection.nodes);
+            full.push(head);
+            continue;
+          }
+          const nodes = open
+            ? [...(partial.get(head) ?? []), ...connection.nodes]
+            : connection.nodes;
+          results.set(head, {
+            nodes,
+            truncated:
+              (open || openOnly.has(head)) && connection.pageInfo.hasNextPage,
+          });
+        }
+        return full;
+      });
+    const completed = yield* Effect.gen(function* () {
+      for (let start = 0; start < branches.length; start += 5) {
+        const batch = branches.slice(start, start + 5);
+        const full = yield* read(batch, false);
+        if (full.length) yield* read(full, true);
+      }
+    }).pipe(Effect.timeoutOption("10 minutes"));
+    if (Option.isNone(completed)) {
+      for (const branch of branches)
+        if (!results.has(branch))
+          results.set(branch, {
+            nodes: [],
+            error: "Branch PR lookup timed out",
+          });
+    }
+    return results;
+  });
 }
 
 function getRawPrsImpl(
@@ -545,15 +598,25 @@ export const liveGitHubService: GitHubServiceImplementation = {
           error,
         ),
     ),
-  listRawPrs: (cwd, state, baseRepository, updatedSince) =>
-    Effect.mapError(
-      listRawPrsImpl(cwd, state, baseRepository, updatedSince),
-      (error) =>
+  listOpenPrs: (cwd, baseRepository, cursor) =>
+    readPage(cwd, baseRepository, cursor).pipe(
+      Effect.mapError((error) =>
         commandError(
           "pr_error",
-          `Failed to list ${state} PRs: ${extractShellError(error)}`,
+          `Failed to list open PRs: ${extractShellError(error)}`,
           error,
         ),
+      ),
+    ),
+  listBranchPrs: (cwd, baseRepository, branches, openOnly) =>
+    listBranchPrsImpl(cwd, baseRepository, branches, openOnly).pipe(
+      Effect.mapError((error) =>
+        commandError(
+          "pr_error",
+          `Failed to list branch PRs: ${extractShellError(error)}`,
+          error,
+        ),
+      ),
     ),
   getRawPrs: (cwd, baseRepository, numbers) =>
     getRawPrsImpl(cwd, baseRepository, numbers).pipe(

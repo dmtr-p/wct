@@ -43,18 +43,24 @@ const tab = OpenModalMessage.PressedTab({ direction: 1 });
 const shiftTab = OpenModalMessage.PressedTab({ direction: -1 });
 const submit = OpenModalMessage.RequestedSubmit();
 
-/** Opens the modal and acknowledges the initial refresh request. */
 const open = (overrides: Partial<OpenModalProps> = {}) =>
-  Effect.map(Story.make(OpenModal, { ...props, ...overrides }), (s) =>
-    s.emitted(refresh),
-  );
+  Story.make(OpenModal, { ...props, ...overrides });
 
 describe("OpenModal update", () => {
-  it.effect("requests a PR refresh when it mounts", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(OpenModal, props);
-      s.emitted(OpenModalEvents.RequestedPrRefresh({ full: false }));
-    }),
+  it.effect(
+    "requests PRs only when entering From PR and loads more on demand",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open({ hasMore: true });
+        assert.lengthOf(s.current.emitted, 0);
+        s.send(down).send(enter).emitted(refresh);
+        s.send(down)
+          .send(down)
+          .send(enter)
+          .emitted(
+            OpenModalEvents.RequestedPrRefresh({ full: false, more: true }),
+          );
+      }),
   );
 
   it.effect("Esc closes from the selector and goes back from a form", () =>
@@ -146,7 +152,7 @@ describe("OpenModal update", () => {
   it.effect("submits the filtered PR", () =>
     Effect.gen(function* () {
       const s = yield* open();
-      s.send(down).send(enter);
+      s.send(down).send(enter).emitted(refresh);
       assert.strictEqual(s.model.step, "fromPR");
       s.send(OpenModalMessage.UpdatedFilter({ list: "pr", query: "2" }))
         .send(submit)
@@ -167,7 +173,12 @@ describe("OpenModal update", () => {
   it.effect("Enter on the refresh row requests a full refresh", () =>
     Effect.gen(function* () {
       const s = yield* open();
-      s.send(down).send(enter).send(down).send(down).send(down);
+      s.send(down)
+        .send(enter)
+        .emitted(refresh)
+        .send(down)
+        .send(down)
+        .send(down);
       assert.strictEqual(s.model.prs.index, 2);
       s.send(submit);
       assert.lengthOf(s.current.emitted, 0);
@@ -180,7 +191,7 @@ describe("OpenModal update", () => {
   it.effect("a second click on the selected refresh row refreshes", () =>
     Effect.gen(function* () {
       const s = yield* open();
-      s.send(down).send(enter);
+      s.send(down).send(enter).emitted(refresh);
       const click = OpenModalMessage.ClickedRow({ list: "pr", index: 2 });
       s.send(click);
       assert.strictEqual(s.model.prs.index, 2);
@@ -192,7 +203,7 @@ describe("OpenModal update", () => {
   it.effect("the refresh row can't be selected while refreshing", () =>
     Effect.gen(function* () {
       const s = yield* open({ isRefreshing: true });
-      s.send(down).send(enter).send(down).send(down);
+      s.send(down).send(enter).emitted(refresh).send(down).send(down);
       assert.strictEqual(s.model.prs.index, 1);
       s.send(enter);
       assert.lengthOf(s.current.emitted, 0);
@@ -265,7 +276,7 @@ describe("OpenModal update", () => {
   it.effect("an empty PR list submits nothing", () =>
     Effect.gen(function* () {
       const s = yield* open({ prList: [] });
-      s.send(down).send(enter).send(submit);
+      s.send(down).send(enter).emitted(refresh).send(submit);
       assert.lengthOf(s.current.emitted, 0);
       s.send(enter).emitted(OpenModalEvents.RequestedPrRefresh({ full: true }));
     }),
@@ -274,7 +285,7 @@ describe("OpenModal update", () => {
   it.effect("a changed filter scrolls back to its first match", () =>
     Effect.gen(function* () {
       const s = yield* open({ prList: manyPrs });
-      s.send(down).send(enter);
+      s.send(down).send(enter).emitted(refresh);
       s.send(OpenModalMessage.ScrolledList({ list: "pr", delta: 3 }));
       assert.deepStrictEqual(s.model.prs, { query: "", index: 0, scroll: 3 });
       s.send(OpenModalMessage.UpdatedFilter({ list: "pr", query: "feat-1" }));
@@ -397,7 +408,6 @@ describe("OpenModal terminal", () => {
 
       yield* app.pressKey(CTRL_ENTER);
       assert.deepStrictEqual(app.root.model()?.events, [
-        OpenModalEvents.RequestedPrRefresh({ full: false }),
         OpenModalEvents.Submitted({
           result: {
             branch: "feature-x",
@@ -480,12 +490,12 @@ describe("OpenModal terminal input", () => {
       yield* app.pressEnter;
       yield* app.typeText("abc");
       yield* app.pressEnter;
-      assert.lengthOf(app.root.model()?.events ?? [], 1);
+      assert.lengthOf(app.root.model()?.events ?? [], 0);
       // Base, Auto-switch, Submit.
       for (let i = 0; i < 3; i++) yield* app.pressKey("\t");
       assert.include(app.captureFrame(), "▸ Submit");
       yield* app.pressKey(CTRL_ENTER);
-      assert.deepStrictEqual(app.root.model()?.events.slice(1), [
+      assert.deepStrictEqual(app.root.model()?.events, [
         OpenModalEvents.Submitted({
           result: {
             branch: "abc",
@@ -515,7 +525,7 @@ describe("OpenModal terminal input", () => {
         assert.include(app.captureFrame(), "main-xy");
         yield* app.click(4, rowOf(frame, "Submit"));
         assert.include(app.captureFrame(), "▸ Submit");
-        assert.lengthOf(app.root.model()?.events ?? [], 1);
+        assert.lengthOf(app.root.model()?.events ?? [], 0);
       }).pipe(Effect.scoped),
   );
 

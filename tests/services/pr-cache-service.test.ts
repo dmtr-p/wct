@@ -124,15 +124,18 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
     try {
       db.run("INSERT INTO open_pr_cache VALUES (?, ?, ?, NULL)", [
         "/a",
-        JSON.stringify([
-          null,
-          { state: "OPEN" },
-          { ...PR_A, number: "1" },
-          PR_A,
-          { ...PR_B, state: "CLOSED" },
-          { ...PR_B, headRefName: null },
-          PR_B,
-        ]),
+        JSON.stringify({
+          baseRepository: "base/repo",
+          choices: [
+            null,
+            { state: "OPEN" },
+            { ...PR_A, number: "1" },
+            PR_A,
+            { ...PR_B, state: "CLOSED" },
+            { ...PR_B, headRefName: null },
+            PR_B,
+          ],
+        }),
         123,
       ]);
       expect(sqlGetOpenPrs(db, "/a")?.payload).toEqual([PR_A, PR_B]);
@@ -166,7 +169,7 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
           ...entry,
           fetchedAt: 456,
         });
-        sqlSetOpenPrs(db, "/a", [PR_A, PR_B]);
+        sqlSetOpenPrs(db, "/a", "base/repo", [PR_A, PR_B]);
         db.run("INSERT INTO workspace_pr_cache VALUES (?, ?, ?, ?, ?)", [
           "/a",
           "broken",
@@ -195,6 +198,7 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
           })),
           { branch: "missing", cached: null },
         ]);
+        expect(loaded.openPrs?.baseRepository).toBe("base/repo");
         expect(loaded.openPrs?.payload).toEqual([PR_A, PR_B]);
         expect(
           query.mock.calls.filter(([sql]) =>
@@ -272,9 +276,8 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
         baseRepository: "base/repo",
         prs,
         explicitPrs: [],
-        openNumbers: [],
+        queriedBranches: [],
         fetchedAt: 1,
-        discoveredThrough: 1,
       };
       sqlSetDiscovery(first, "/a", snapshot);
       let yielded = false;
@@ -324,9 +327,8 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
         baseRepository: "base/repo",
         prs: [pr],
         explicitPrs: [],
-        openNumbers: [],
+        queriedBranches: [],
         fetchedAt: 1,
-        discoveredThrough: 1,
       };
       sqlSetDiscovery(first, "/a", snapshot);
       sqlSetDiscovery(first, "/b", snapshot);
@@ -357,9 +359,8 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
         baseRepository: "base/repo",
         prs: [pr],
         explicitPrs: [],
-        openNumbers: [],
+        queriedBranches: [],
         fetchedAt: 1,
-        discoveredThrough: 1,
       };
       sqlSetDiscovery(db, "/a", first);
       const changes = () =>
@@ -368,12 +369,18 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
       const before = changes();
       sqlSetDiscovery(db, "/a", first, first);
       expect(changes()).toBe(before);
-      const checkpoint = { ...first, fetchedAt: 2 };
-      sqlSetDiscovery(db, "/a", checkpoint, first);
+      const covered = { ...first, queriedBranches: ["feature", "main"] };
+      sqlSetDiscovery(db, "/a", covered, first);
       expect(changes() - before).toBe(1);
-      const next = { ...checkpoint, prs: [{ ...pr, title: "changed" }] };
-      sqlSetDiscovery(db, "/a", next, checkpoint);
-      expect(changes() - before).toBe(3);
+      const reordered = { ...covered, queriedBranches: ["main", "feature"] };
+      sqlSetDiscovery(db, "/a", reordered, covered);
+      expect(changes() - before).toBe(1);
+      const refreshed = { ...reordered, fetchedAt: 2 };
+      sqlSetDiscovery(db, "/a", refreshed, reordered);
+      expect(changes() - before).toBe(2);
+      const next = { ...refreshed, prs: [{ ...pr, title: "changed" }] };
+      sqlSetDiscovery(db, "/a", next, refreshed);
+      expect(changes() - before).toBe(4);
       expect(sqlGetDiscovery(db, "/a")?.prs[0]?.title).toBe("changed");
     } finally {
       db.close();
@@ -396,9 +403,8 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
         baseRepository: "base/repo",
         prs: [pr],
         explicitPrs: [],
-        openNumbers: [],
+        queriedBranches: [],
         fetchedAt: 1,
-        discoveredThrough: 1,
       };
       sqlSetDiscovery(first, "/a", original);
       const previous = sqlGetDiscovery(first, "/a");
@@ -434,9 +440,8 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
         baseRepository: "base/repo",
         prs: [],
         explicitPrs: [],
-        openNumbers: [],
+        queriedBranches: [],
         fetchedAt: 1,
-        discoveredThrough: 1,
       };
       db.run("INSERT INTO registry VALUES (?, ?, ?, ?)", [
         "original",
@@ -454,7 +459,7 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
       ).toBe(false);
       expect(
         sqlOwnedWrite(db, "/a", RegistrationId("original"), () =>
-          sqlSetOpenPrs(db, "/a", [PR_A]),
+          sqlSetOpenPrs(db, "/a", "base/repo", [PR_A]),
         ),
       ).toBe(false);
       expect(sqlGetOpenPrs(db, "/a")).toBeNull();
@@ -485,7 +490,7 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
           baseRepository: "base/repo",
           prs: [null],
           explicitPrs: [],
-          openNumbers: [],
+          queriedBranches: [],
           fetchedAt: 1,
         }),
       ]) {
@@ -502,7 +507,7 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
 
   it("invalidate removes the repository's Open-modal cache", () => {
     const db = makeDb();
-    sqlSetOpenPrs(db, "/to-remove", [PR_A]);
+    sqlSetOpenPrs(db, "/to-remove", "base/repo", [PR_A]);
     sqlInvalidate(db, "/to-remove");
     expect(sqlGetOpenPrs(db, "/to-remove")).toBeNull();
     db.close();
@@ -523,9 +528,9 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
       db2.run("PRAGMA journal_mode=WAL");
       runMigrations(db2);
 
-      sqlSetOpenPrs(db1, "/repos/alpha", [PR_A]);
-      sqlSetOpenPrs(db2, "/repos/beta", [PR_B]);
-      sqlSetOpenPrs(db1, "/repos/alpha", [PR_A, PR_B]);
+      sqlSetOpenPrs(db1, "/repos/alpha", "base/repo", [PR_A]);
+      sqlSetOpenPrs(db2, "/repos/beta", "base/repo", [PR_B]);
+      sqlSetOpenPrs(db1, "/repos/alpha", "base/repo", [PR_A, PR_B]);
 
       const alpha = sqlGetOpenPrs(db2, "/repos/alpha");
       expect(alpha).not.toBeNull();
@@ -599,6 +604,7 @@ describe("scoped PR cache write batches", { concurrent: false }, () => {
                 yield* livePrCacheService.setOpenPrs(
                   "/repo",
                   [PR_A],
+                  "base/repo",
                   RegistrationId("one"),
                 );
                 const failures: string[] = [];

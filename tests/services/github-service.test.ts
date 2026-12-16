@@ -140,146 +140,186 @@ describe("GitHub raw PR fetching", () => {
   });
 
   test.each(["[]", '[{"number":34,"title":"TUI","headRefName":"feat/tui"}]'])(
-    "parses the complete-PR list %s",
+    "parses the open-PR list %s",
     async (stdout) => {
       exec.mockReturnValueOnce(
         Effect.succeed({
-          stdout: JSON.stringify([page(JSON.parse(stdout))]),
+          stdout: JSON.stringify(page(JSON.parse(stdout))),
           stderr: "",
           exitCode: 0,
         }),
       );
       expect(
         await runBunPromise(
-          liveGitHubService.listRawPrs("/repo", "all", "base/repo"),
+          liveGitHubService.listOpenPrs("/repo", "base/repo"),
         ),
-      ).toEqual(JSON.parse(stdout));
+      ).toMatchObject({ nodes: JSON.parse(stdout) });
     },
   );
 
-  test.each(["all", "updated"] as const)(
-    "paginates %s PR discovery against the resolved base without check payloads",
-    async (state) => {
-      const first = { number: 1, updatedAt: "2026-10-15T00:01:00Z" };
-      const second = { number: 200, updatedAt: "2026-10-15T00:00:00Z" };
-      exec.mockReturnValueOnce(
-        Effect.succeed({
-          stdout: JSON.stringify(
-            state === "all"
-              ? [page([first], true), page([second])]
-              : page([first, second]),
-          ),
-          stderr: "",
-          exitCode: 0,
-        }),
-      );
-      expect(
-        await runBunPromise(
-          liveGitHubService.listRawPrs("/repo", state, "base/repo", 0),
-        ),
-      ).toEqual([first, second]);
-      expect(exec).toHaveBeenCalledTimes(1);
-      const args = exec.mock.calls[0]?.[1] ?? [];
-      expect(args).toEqual(
-        expect.arrayContaining(
-          state === "all"
-            ? ["api", "graphql", "--paginate", "--slurp"]
-            : ["api", "graphql"],
-        ),
-      );
-      const query = args.find((arg) => arg.startsWith("query=")) ?? "";
-      expect(query).toContain('repository(owner: "base", name: "repo")');
-      expect(query).not.toContain("states: [OPEN]");
-      expect(query).toContain(
-        "orderBy: { field: UPDATED_AT, direction: DESC }",
-      );
-      expect(query).not.toContain("statusCheckRollup");
-      expect(query).not.toContain("commits(");
-      for (const field of ["mergeable", "mergeStateStatus", "reviewDecision"])
-        expect(query).toContain(field);
-    },
-  );
-
-  it.effect(
-    "allows complete paginated history to take longer than a poll interval",
-    () =>
-      Effect.gen(function* () {
-        exec.mockReturnValueOnce(
-          Effect.sleep("3 minutes").pipe(
-            Effect.as({
-              stdout: JSON.stringify([page([])]),
-              stderr: "",
-              exitCode: 0,
-            }),
-          ),
-        );
-        const fiber = yield* Effect.forkChild(
-          provideBunServices(
-            liveGitHubService.listRawPrs("/repo", "all", "base/repo"),
-          ),
-        );
-        yield* TestClock.adjust("3 minutes");
-        expect(yield* Fiber.join(fiber)).toEqual([]);
-        expect(exec).toHaveBeenCalledTimes(1);
-      }),
-  );
-
-  test("incremental discovery includes every state and stops after the inclusive checkpoint", async () => {
-    const recent = {
-      number: 3,
-      state: "MERGED",
-      updatedAt: "2026-10-15T00:03:00Z",
-    };
-    const boundary = {
-      number: 2,
-      state: "CLOSED",
-      updatedAt: "2026-10-15T00:02:00Z",
-    };
-    const old = { number: 1, state: "OPEN", updatedAt: "2026-10-15T00:01:00Z" };
-    for (const response of [
-      page([recent], true, "next"),
-      page([boundary, old], true, "unused"),
+  test("batches bounded head queries and probes open PRs only for crowded branches", async () => {
+    const connection = (nodes: unknown[], hasNextPage: boolean) => ({
+      nodes,
+      pageInfo: { hasNextPage },
+    });
+    for (const repository of [
+      { b0: connection([{ number: 1 }], true), b1: connection([], false) },
+      { b0: connection([{ number: 2 }], true) },
     ])
       exec.mockReturnValueOnce(
         Effect.succeed({
-          stdout: JSON.stringify(response),
+          stdout: JSON.stringify({ data: { repository } }),
           stderr: "",
           exitCode: 0,
         }),
       );
-    expect(
-      await runBunPromise(
-        liveGitHubService.listRawPrs(
-          "/repo",
-          "updated",
-          "base/repo",
-          Date.parse(boundary.updatedAt),
-        ),
-      ),
-    ).toEqual([recent, boundary]);
+    const result = await runBunPromise(
+      liveGitHubService.listBranchPrs("/repo", "base/repo", [
+        "main",
+        "feature",
+      ]),
+    );
+    expect(result.get("main")).toEqual({
+      nodes: [{ number: 1 }, { number: 2 }],
+      truncated: true,
+    });
     expect(exec).toHaveBeenCalledTimes(2);
-    expect(exec.mock.calls[1]?.[1]).toContain("endCursor=next");
-    expect(exec.mock.calls[0]?.[1]).not.toContain("--paginate");
+    const queries = exec.mock.calls.map((call) =>
+      call[1]?.find((arg) => arg.startsWith("query=")),
+    );
+    expect(queries[0]).toContain('pullRequests(first: 20, headRefName: "main"');
+    expect(queries[0]).toContain('headRefName: "feature"');
+    expect(queries[1]).toContain('headRefName: "main", states: [OPEN]');
+    expect(queries[1]).not.toContain('headRefName: "feature"');
   });
 
-  test.each([
-    page([{ updatedAt: "invalid" }]),
-    page([{ updatedAt: "2026-10-15T00:00:00Z" }], true),
-    { ...page([]), errors: [{ message: "rate limited" }] },
-  ])("rejects incomplete incremental discovery %j", async (response) => {
-    exec.mockReturnValueOnce(
-      Effect.succeed({
-        stdout: JSON.stringify(response),
-        stderr: "",
-        exitCode: 0,
-      }),
-    );
+  test("empty branch batches never list repository PRs", async () => {
+    expect(
+      await runBunPromise(
+        liveGitHubService.listBranchPrs("/repo", "base/repo", []),
+      ),
+    ).toEqual(new Map());
     await expect(
       runBunPromise(
-        liveGitHubService.listRawPrs("/repo", "updated", "base/repo", 0),
+        liveGitHubService.listBranchPrs("/repo", "base/repo", [""]),
       ),
     ).rejects.toMatchObject({ code: "pr_error" });
+    expect(exec).not.toHaveBeenCalled();
   });
+
+  const gatewayFailure = new ProcessExitError({
+    command: "gh",
+    args: ["api", "graphql"],
+    stdout: "",
+    stderr: "gh: HTTP 502",
+    exitCode: 1,
+  });
+
+  it.effect(
+    "an exhausted gateway retry leaves later branch batches readable",
+    () =>
+      Effect.gen(function* () {
+        exec
+          .mockReturnValueOnce(Effect.fail(gatewayFailure))
+          .mockReturnValueOnce(Effect.fail(gatewayFailure))
+          .mockReturnValueOnce(Effect.fail(gatewayFailure))
+          .mockReturnValueOnce(
+            Effect.succeed({
+              stdout: JSON.stringify({
+                data: {
+                  repository: {
+                    b0: {
+                      nodes: [{ number: 42 }],
+                      pageInfo: { hasNextPage: false },
+                    },
+                  },
+                },
+              }),
+              stderr: "",
+              exitCode: 0,
+            }),
+          );
+        const fiber = yield* Effect.forkChild(
+          provideBunServices(
+            liveGitHubService.listBranchPrs("/repo", "base/repo", [
+              "a",
+              "b",
+              "c",
+              "d",
+              "e",
+              "f",
+            ]),
+          ),
+        );
+        yield* TestClock.adjust("3 seconds");
+        const results = yield* Fiber.join(fiber);
+        expect(results.get("a")?.error).toContain("HTTP 502");
+        expect(results.get("e")?.error).toContain("HTTP 502");
+        expect(results.get("f")?.nodes).toEqual([{ number: 42 }]);
+      }),
+  );
+
+  it.effect("retries only the failed page with a smaller request", () =>
+    Effect.gen(function* () {
+      const first = page([{ number: 1 }], true, "next");
+      const second = page([{ number: 2 }]);
+      exec
+        .mockReturnValueOnce(
+          Effect.succeed({
+            stdout: JSON.stringify(first),
+            stderr: "",
+            exitCode: 0,
+          }),
+        )
+        .mockReturnValueOnce(Effect.fail(gatewayFailure))
+        .mockReturnValueOnce(
+          Effect.succeed({
+            stdout: JSON.stringify(second),
+            stderr: "",
+            exitCode: 0,
+          }),
+        );
+      const pageOne = yield* provideBunServices(
+        liveGitHubService.listOpenPrs("/repo", "base/repo"),
+      );
+      expect(pageOne).toEqual({ nodes: [{ number: 1 }], cursor: "next" });
+      expect(exec).toHaveBeenCalledTimes(1);
+      expect(exec.mock.calls[0]?.[1]).toContainEqual(
+        expect.stringContaining(
+          "states: [OPEN], orderBy: { field: CREATED_AT, direction: DESC }",
+        ),
+      );
+      const fiber = yield* Effect.forkChild(
+        provideBunServices(
+          liveGitHubService.listOpenPrs("/repo", "base/repo", pageOne.cursor),
+        ),
+      );
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(fiber)).toMatchObject({
+        nodes: [{ number: 2 }],
+      });
+      expect(exec).toHaveBeenCalledTimes(3);
+      for (const call of exec.mock.calls.slice(1))
+        expect(call[1]).toContain("endCursor=next");
+      expect(exec.mock.calls[2]?.[1]).toContainEqual(
+        expect.stringContaining("pullRequests(first: 50,"),
+      );
+    }),
+  );
+
+  it.effect("reports persistent gateway errors after two retries", () =>
+    Effect.gen(function* () {
+      exec.mockReturnValue(Effect.fail(gatewayFailure));
+      const fiber = yield* Effect.forkChild(
+        provideBunServices(
+          Effect.flip(liveGitHubService.listOpenPrs("/repo", "base/repo")),
+        ),
+      );
+      yield* TestClock.adjust("3 seconds");
+      expect(yield* Fiber.join(fiber)).toMatchObject({ cause: gatewayFailure });
+      expect(exec).toHaveBeenCalledTimes(3);
+    }),
+  );
 
   test.each(["{}", "null", "not JSON"])(
     "preserves gh authentication errors for both summary and detail queries with stdout %s",
@@ -313,54 +353,91 @@ describe("GitHub raw PR fetching", () => {
     },
   );
 
-  it.effect.each([
-    ["all", "10 minutes"],
-    ["updated", "2 minutes"],
-  ] as const)("bounds %s pagination at %s", ([state, duration]) =>
+  it.effect(
+    "the branch deadline keeps completed reads and rejects partial and unstarted branches",
+    () =>
+      Effect.gen(function* () {
+        let calls = 0;
+        exec.mockImplementation(() => {
+          const followUpNeeded = ++calls === 5;
+          const complete = { nodes: [], pageInfo: { hasNextPage: false } };
+          return Effect.sleep("110 seconds").pipe(
+            Effect.andThen(
+              respond({
+                b0: {
+                  nodes: [{ number: 42 }],
+                  pageInfo: { hasNextPage: followUpNeeded },
+                },
+                b1: complete,
+                b2: complete,
+                b3: complete,
+                b4: complete,
+              }),
+            ),
+          );
+        });
+        const branches = Array.from({ length: 26 }, (_, i) => `branch-${i}`);
+        const fiber = yield* Effect.forkChild(
+          provideBunServices(
+            liveGitHubService.listBranchPrs("/repo", "base/repo", branches),
+          ),
+        );
+        yield* TestClock.adjust("10 minutes");
+        const results = yield* Fiber.join(fiber);
+        expect(results.get("branch-0")?.nodes).toEqual([{ number: 42 }]);
+        expect(results.get("branch-21")).toEqual({
+          nodes: [],
+          truncated: false,
+        });
+        for (const branch of ["branch-20", "branch-25"])
+          expect(results.get(branch)).toEqual({
+            nodes: [],
+            error: "Branch PR lookup timed out",
+          });
+        expect(exec).toHaveBeenCalledTimes(6);
+      }),
+  );
+
+  it.effect("bounds each picker page at two minutes", () =>
     Effect.gen(function* () {
       exec.mockReturnValueOnce(Effect.never);
       const fiber = yield* Effect.forkChild(
         provideBunServices(
-          Effect.flip(
-            liveGitHubService.listRawPrs("/repo", state, "base/repo", 0),
-          ),
+          Effect.flip(liveGitHubService.listOpenPrs("/repo", "base/repo")),
         ),
       );
-      yield* TestClock.adjust(duration);
+      yield* TestClock.adjust("2 minutes");
       expect(yield* Fiber.join(fiber)).toMatchObject({
         code: "pr_error",
         cause: { _tag: "TimeoutError" },
       });
-      expect(exec).toHaveBeenCalledTimes(1);
     }),
   );
 
   test.each([
-    JSON.stringify([page([], true)]),
-    JSON.stringify([{ errors: [{ message: "rate limited" }], ...page([]) }]),
-    JSON.stringify([{ data: { repository: null } }]),
+    JSON.stringify(page([], true)),
+    JSON.stringify({ errors: [{ message: "rate limited" }], ...page([]) }),
+    JSON.stringify({ data: { repository: null } }),
   ])("rejects incomplete/error pagination %s", async (stdout) => {
     exec.mockReturnValueOnce(
       Effect.succeed({ stdout, stderr: "", exitCode: 0 }),
     );
     await expect(
-      runBunPromise(liveGitHubService.listRawPrs("/repo", "all", "base/repo")),
+      runBunPromise(liveGitHubService.listOpenPrs("/repo", "base/repo")),
     ).rejects.toMatchObject({ code: "pr_error" });
   });
 
   test.each(["not json", "{}", "null"])(
-    "rejects malformed complete-PR output %s",
+    "rejects malformed open-PR output %s",
     async (stdout) => {
       exec.mockReturnValueOnce(
         Effect.succeed({ stdout, stderr: "", exitCode: 0 }),
       );
       await expect(
-        runBunPromise(
-          liveGitHubService.listRawPrs("/repo", "all", "base/repo"),
-        ),
+        runBunPromise(liveGitHubService.listOpenPrs("/repo", "base/repo")),
       ).rejects.toMatchObject({
         code: "pr_error",
-        message: expect.stringContaining("Failed to list all PRs:"),
+        message: expect.stringContaining("Failed to list open PRs:"),
       });
     },
   );
@@ -375,12 +452,12 @@ describe("GitHub raw PR fetching", () => {
     });
     exec.mockReturnValueOnce(Effect.fail(failure));
     const error = await runBunPromise(
-      Effect.flip(liveGitHubService.listRawPrs("/repo", "all", "base/repo")),
+      Effect.flip(liveGitHubService.listOpenPrs("/repo", "base/repo")),
     );
     expect(error).toBeInstanceOf(WctCommandError);
     expect(error).toMatchObject({
       code: "pr_error",
-      message: "Failed to list all PRs: authentication required",
+      message: "Failed to list open PRs: authentication required",
       cause: failure,
     });
   });
@@ -577,7 +654,7 @@ describe("GitHub raw PR fetching", () => {
       ),
     );
     await expect(
-      runBunPromise(liveGitHubService.listRawPrs("/repo", "all", "base/repo")),
+      runBunPromise(liveGitHubService.listOpenPrs("/repo", "base/repo")),
     ).rejects.toMatchObject({ code: "pr_error" });
   });
 });

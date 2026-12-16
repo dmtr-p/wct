@@ -277,6 +277,7 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
         prs,
         explicitPrs: [],
         queriedBranches: [],
+        openOnlyBranches: [],
         fetchedAt: 1,
       };
       sqlSetDiscovery(first, "/a", snapshot);
@@ -328,6 +329,7 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
         prs: [pr],
         explicitPrs: [],
         queriedBranches: [],
+        openOnlyBranches: [],
         fetchedAt: 1,
       };
       sqlSetDiscovery(first, "/a", snapshot);
@@ -360,6 +362,7 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
         prs: [pr],
         explicitPrs: [],
         queriedBranches: [],
+        openOnlyBranches: [],
         fetchedAt: 1,
       };
       sqlSetDiscovery(db, "/a", first);
@@ -369,8 +372,13 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
       const before = changes();
       sqlSetDiscovery(db, "/a", first, first);
       expect(changes()).toBe(before);
-      const covered = { ...first, queriedBranches: ["feature", "main"] };
+      const covered = {
+        ...first,
+        queriedBranches: ["feature", "main"],
+        openOnlyBranches: ["review"],
+      };
       sqlSetDiscovery(db, "/a", covered, first);
+      expect(sqlGetDiscovery(db, "/a")?.openOnlyBranches).toEqual(["review"]);
       expect(changes() - before).toBe(1);
       const reordered = { ...covered, queriedBranches: ["main", "feature"] };
       sqlSetDiscovery(db, "/a", reordered, covered);
@@ -404,6 +412,7 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
         prs: [pr],
         explicitPrs: [],
         queriedBranches: [],
+        openOnlyBranches: [],
         fetchedAt: 1,
       };
       sqlSetDiscovery(first, "/a", original);
@@ -441,6 +450,7 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
         prs: [],
         explicitPrs: [],
         queriedBranches: [],
+        openOnlyBranches: [],
         fetchedAt: 1,
       };
       db.run("INSERT INTO registry VALUES (?, ?, ?, ?)", [
@@ -491,6 +501,7 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
           prs: [null],
           explicitPrs: [],
           queriedBranches: [],
+          openOnlyBranches: [],
           fetchedAt: 1,
         }),
       ]) {

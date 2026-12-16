@@ -1,5 +1,5 @@
 import type { BunServices } from "@effect/platform-bun";
-import { Clock, Context, Effect, Option, Result } from "effect";
+import { Clock, Context, Effect, Option, Predicate, Result } from "effect";
 import {
   captureBunService,
   type ServiceImplementation,
@@ -291,8 +291,17 @@ function listBranchPrsImpl(
             full.push(head);
             continue;
           }
+          // A complete follow-up supersedes every earlier OPEN observation.
+          const earlier = partial.get(head) ?? [];
+          const retained = connection.pageInfo.hasNextPage
+            ? earlier
+            : earlier.filter(
+                (node) =>
+                  !Predicate.hasProperty(node, "state") ||
+                  node.state !== "OPEN",
+              );
           const nodes = open
-            ? [...(partial.get(head) ?? []), ...connection.nodes]
+            ? [...retained, ...connection.nodes]
             : connection.nodes;
           results.set(head, {
             nodes,

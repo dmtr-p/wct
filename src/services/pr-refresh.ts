@@ -82,7 +82,9 @@ export function refreshWorkspacePrs(
     Effect.gen(function* () {
       const pool = new Map(snapshot.prs.map((pr) => [prIdentity(pr), pr]));
       const queriedBranches = new Set(snapshot.queriedBranches);
+      const openOnlyBranches = new Set(snapshot.openOnlyBranches);
       const branchErrors = new Map<string, string>();
+      const truncated = new Set<string>();
       const branches = new Set<string>();
       const openOnly = new Set<string>();
       for (const workspace of workspaces) {
@@ -97,14 +99,12 @@ export function refreshWorkspacePrs(
             ? workspace.cached.pr
             : null;
         if (!force && linked?.state === "OPEN") continue;
+        // A shared head needs history if any Workspace still lacks a match.
         if (
           !force &&
-          previous?.state === "OPEN" &&
-          !workspace.cached?.lastError
-        )
-          continue;
-        // A shared head needs history if any Workspace still lacks a match.
-        if (!force && (linked || previous?.state === "MERGED")) {
+          (linked || previous?.state === "MERGED" || previous?.state === "OPEN")
+        ) {
+          if (openOnlyBranches.has(branch)) continue;
           if (!branches.has(branch)) openOnly.add(branch);
         } else openOnly.delete(branch);
         branches.add(branch);
@@ -135,12 +135,22 @@ export function refreshWorkspacePrs(
             );
             continue;
           }
-          if (result?.truncated)
+          if (result?.truncated) {
+            truncated.add(branch);
             branchErrors.set(
               branch,
               "More than 20 open PRs share this branch. Select a PR explicitly.",
             );
-          else queriedBranches.add(branch);
+          } else if (openOnly.has(branch)) openOnlyBranches.add(branch);
+          else {
+            queriedBranches.add(branch);
+            openOnlyBranches.delete(branch);
+          }
+          // A fresh all-state lookup can supersede a cached open-only page.
+          if (reuseFresh && !result?.truncated)
+            for (const [identity, old] of pool)
+              if (old.headRefName === branch && old.state === "OPEN")
+                pool.delete(identity);
           for (const pr of prs) if (pr) pool.set(prIdentity(pr), pr);
         }
       }
@@ -268,6 +278,25 @@ export function refreshWorkspacePrs(
       const missingSummaries = new Map<string, WorkspacePrEntry>();
       for (const workspace of workspaces) {
         const identity = retained.get(workspace.branch);
+        const branch = headBranch(workspace);
+        const branchError = branchErrors.get(branch);
+        const previous = previousAutomatic(workspace, snapshot.baseRepository);
+        const cached = workspace.cached;
+        if (
+          workspace.explicit &&
+          cached?.explicit &&
+          cached.pr &&
+          prIdentity(cached.pr) === prIdentity(workspace.explicit)
+        ) {
+          const error = failed.get(prIdentity(workspace.explicit));
+          if (error) {
+            missingSummaries.set(workspace.branch, {
+              ...cached,
+              lastError: error,
+            });
+            continue;
+          }
+        }
         let resolved: WorkspacePrEntry;
         if (identity && workspace.cached) {
           const pr = pool.get(identity);
@@ -295,16 +324,22 @@ export function refreshWorkspacePrs(
           resolved = resolveWorkspacePr(
             matching(currentIndex, workspace),
             workspace.branch,
-            branchErrors.has(headBranch(workspace))
-              ? null
-              : workspace.destination,
+            workspace.destination,
             workspace.explicit,
             yield* Clock.currentTimeMillis,
             explicitPr,
           );
+          if (branchError && !workspace.explicit) {
+            // Only a known identity can survive an unsuccessful branch read.
+            resolved = {
+              ...resolved,
+              pr:
+                previous && !truncated.has(branch)
+                  ? (pool.get(prIdentity(previous)) ?? null)
+                  : null,
+            };
+          }
         }
-        const previous = previousAutomatic(workspace, snapshot.baseRepository);
-        const branchError = branchErrors.get(headBranch(workspace));
         if (branchError) staleCandidates.add(workspace.branch);
         const lookupError = previous
           ? failed.get(prIdentity(previous))
@@ -312,6 +347,7 @@ export function refreshWorkspacePrs(
         if (
           workspace.cached &&
           previous &&
+          !truncated.has(branch) &&
           !resolved.pr &&
           (lookupError || branchError)
         ) {
@@ -330,7 +366,6 @@ export function refreshWorkspacePrs(
           lastError = failed.get(prIdentity(workspace.explicit)) ?? null;
         if (resolved.pr && failed.has(prIdentity(resolved.pr)))
           lastError = failed.get(prIdentity(resolved.pr)) ?? null;
-        const branch = headBranch(workspace);
         const choices = new Map(
           resolved.candidates.map((pr) => [prIdentity(pr), pr]),
         );
@@ -485,6 +520,7 @@ export function refreshWorkspacePrs(
             ? {
                 ...snapshot,
                 queriedBranches: [...queriedBranches],
+                openOnlyBranches: [...openOnlyBranches],
                 prs: [...pool.values()],
                 explicitPrs: [...external.values()],
               }

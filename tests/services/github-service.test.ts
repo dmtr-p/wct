@@ -193,6 +193,34 @@ describe("GitHub raw PR fetching", () => {
     expect(queries[1]).not.toContain('headRefName: "feature"');
   });
 
+  test("a complete open follow-up supersedes earlier open records and retains terminal facts", async () => {
+    const merged = { number: 1, state: "MERGED" };
+    exec
+      .mockReturnValueOnce(
+        respond({
+          b0: {
+            nodes: [merged, { number: 7, state: "OPEN" }],
+            pageInfo: { hasNextPage: true },
+          },
+        }),
+      )
+      .mockReturnValueOnce(
+        respond({
+          b0: {
+            nodes: [],
+            pageInfo: { hasNextPage: false },
+          },
+        }),
+      );
+    const result = await runBunPromise(
+      liveGitHubService.listBranchPrs("/repo", "base/repo", ["feature"]),
+    );
+    expect(result.get("feature")).toEqual({
+      nodes: [merged],
+      truncated: false,
+    });
+  });
+
   test("empty branch batches never list repository PRs", async () => {
     expect(
       await runBunPromise(

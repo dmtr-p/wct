@@ -23,19 +23,24 @@ Destination. A branch name alone supplies candidates when the destination is
 unknown. Multiple matching open PRs require an explicit choice. Otherwise an
 open PR takes precedence over the most recently updated closed or merged PR.
 
-Ordinary polls refresh linked open PRs by number in batches of up to 20.
+Ordinary polls refresh explicitly linked open PRs by number in batches of up
+to 20. Automatic open matches recheck the head for competing PRs when discovery
+expires. If the previous PR disappears, a lookup by number checks its state.
 After an automatic match merges, polls reuse its facts and check for new
 open PRs on the same branch. A shared branch still receives an all-state
 lookup if another Workspace needs one.
 Workspaces without a live link can find PRs that opened and closed between
 polls. Discovery snapshots in SQLite can be reused for thirty seconds.
-A new Workspace can trigger a lookup for a missing branch within that window.
+A new Workspace can trigger a lookup for a missing branch within that window,
+or request all states when only open PRs were checked.
 Pressing `r` in the tree refreshes base resolution, branch matches and terminal
 facts. Concurrent manual requests can share discovery.
 
 ## Open modal
 
-Entering **From PR** requests one page of up to 100 open PRs for the repository.
+Entering **From PR** reuses loaded choices for the same base repository for
+30 seconds after a page loads. Otherwise it requests the first page of up to
+100 open PRs. **Refresh PRs** bypasses this window.
 Pages are ordered newest first by creation time so edits do not reorder them.
 The picker shows saved choices only after verifying that their base repository
 matches the current one. Its filter searches loaded pages.

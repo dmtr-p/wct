@@ -17,6 +17,7 @@ export interface PrDiscoverySnapshot {
   prs: PrFacts[];
   explicitPrs: PrFacts[];
   queriedBranches: string[];
+  openOnlyBranches: string[];
   fetchedAt: number;
 }
 
@@ -172,11 +173,16 @@ function* readDiscovery(
     const metadata = JSON.parse(row.payload) as {
       format?: number;
       queriedBranches?: string[];
+      openOnlyBranches?: string[];
       baseRepository?: string;
       fetchedAt?: number;
     } | null;
     if (
-      metadata?.format !== 4 ||
+      metadata?.format !== 5 ||
+      !Array.isArray(metadata.openOnlyBranches) ||
+      !metadata.openOnlyBranches.every(
+        (branch) => typeof branch === "string",
+      ) ||
       !Array.isArray(metadata.queriedBranches) ||
       !metadata.queriedBranches.every((branch) => typeof branch === "string") ||
       typeof metadata.baseRepository !== "string" ||
@@ -209,6 +215,7 @@ function* readDiscovery(
       explicitPrs,
       fetchedAt: metadata.fetchedAt,
       queriedBranches: metadata.queriedBranches,
+      openOnlyBranches: metadata.openOnlyBranches,
     };
     discoveryVersions.set(snapshot, row.payload);
     return snapshot;
@@ -291,8 +298,9 @@ export function sqlSetDiscovery(
             [repoPath, identity],
           ).changes > 0 || factsChanged;
     const metadata = {
-      format: 4,
+      format: 5,
       queriedBranches: snapshot.queriedBranches.toSorted(),
+      openOnlyBranches: snapshot.openOnlyBranches.toSorted(),
       baseRepository: snapshot.baseRepository.toLowerCase(),
       fetchedAt: snapshot.fetchedAt,
     };

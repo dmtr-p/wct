@@ -226,6 +226,7 @@ function prepareDiscovery(
         baseRepository: base.toLowerCase(),
         prs: [],
         queriedBranches: [],
+        openOnlyBranches: [],
         explicitPrs: flight.rebuilding ? [] : (previous?.explicitPrs ?? []),
         fetchedAt: yield* Clock.currentTimeMillis,
       };

@@ -54,7 +54,12 @@ vi.mock("../../../src/services/pr-discovery", async () => ({
         failWorkspaceReads
           ? Effect.fail(commandError("pr_error", "workspace unavailable"))
           : Effect.succeed(
-              branch === "unknown" ? null : { repository: "fork/repo", branch },
+              branch === "unknown"
+                ? null
+                : (destinations.get(branch) ?? {
+                    repository: "fork/repo",
+                    branch,
+                  }),
             ),
       ),
     ),
@@ -113,6 +118,7 @@ let failWorkspaceReads: boolean;
 let discoveryWrites: number;
 let baseError: string | null;
 let destinationGate: Promise<void> | null;
+const destinations = new Map<string, { repository: string; branch: string }>();
 let activeDestinations: number;
 let peakDestinations: number;
 const detailErrors = new Map<number, string>();
@@ -433,6 +439,7 @@ beforeEach(() => {
   history = [];
   listError = detailError = getError = baseError = null;
   destinationGate = null;
+  destinations.clear();
   activeDestinations = peakDestinations = 0;
   base = "base/repo";
   holdList = null;
@@ -1233,7 +1240,8 @@ describe("PrHub discovery", () => {
     await poll(hub);
     expect(list).toHaveBeenCalledTimes(2);
     expect(get).toHaveBeenCalledExactlyOnceWith("/tmp/repo", "base/repo", 1);
-    expect(branchHistory).toHaveBeenCalledTimes(1);
+    expect(branchHistory).toHaveBeenCalledTimes(2);
+    expect(list.mock.calls[1]?.[3]).toEqual(new Set(["feature"]));
     const state = await hub.state();
     expect(prData(state).get(key("/tmp/repo", "feature"))?.state).toBe(
       "MERGED",
@@ -1241,21 +1249,119 @@ describe("PrHub discovery", () => {
     expect(state.openPrs.has("/tmp/repo")).toBe(false);
   });
 
-  test("truncated open results leave automatic association unresolved", async () => {
-    list.mockReturnValueOnce(
-      Effect.succeed(
-        new Map([["feature", { nodes: [rawPr(1)], truncated: true }]]),
-      ),
-    );
+  test("a poll detects competing open PRs for an automatic match", async () => {
+    history = [rawPr(1)];
     const hub = mount([repo("/tmp/repo", ["feature"])]);
     await hub.waitForIdle();
+    history.push(rawPr(2));
+    await poll(hub);
     expect(
       (await hub.state()).associations.get(key("/tmp/repo", "feature")),
     ).toMatchObject({
       pr: null,
-      lastError: expect.stringContaining("explicitly"),
+      candidates: [{ number: 2 }, { number: 1 }],
     });
+    expect(batchGet).not.toHaveBeenCalled();
   });
+
+  test("a new fork sharing an open-only head gets all states within the fresh window", async () => {
+    const path = "/tmp/repo";
+    destinations.set("second", { repository: "other/repo", branch: "feature" });
+    history = [rawPr(1, "MERGED"), rawPr(2, "CLOSED", "feature", "other/repo")];
+    const hub = mount([repo(path, ["feature"])]);
+    await hub.waitForIdle();
+    await poll(hub);
+    expect(discoveryCache.get(path)?.openOnlyBranches).toEqual(["feature"]);
+    await hub.update([repo(path, ["feature", "second"])]);
+    await hub.waitForIdle();
+    expect(list).toHaveBeenLastCalledWith(
+      path,
+      "base/repo",
+      ["feature"],
+      new Set(),
+    );
+    expect((await hub.prData()).get(key(path, "second"))?.number).toBe(2);
+    expect(discoveryCache.get(path)?.openOnlyBranches).toEqual([]);
+  });
+
+  test("a failed head read still publishes and persists the by-number lifecycle", async () => {
+    const path = "/tmp/repo";
+    history = [rawPr(7)];
+    const hub = mount([repo(path, ["feature"])]);
+    await hub.waitForIdle();
+    history = [rawPr(7, "CLOSED")];
+    branchHistory.mockReturnValueOnce(
+      Effect.fail(commandError("pr_error", "head unavailable")),
+    );
+    await poll(hub);
+    for (const entries of [(await hub.state()).associations, workspaceCache])
+      expect(entries.get(key(path, "feature"))).toMatchObject({
+        pr: { number: 7, state: "CLOSED" },
+        lastError: "head unavailable",
+      });
+  });
+
+  test.each(["OPEN", "CLOSED"])(
+    "a failed explicit %s lookup retains only the same identity until retry",
+    async (state) => {
+      const path = "/tmp/repo";
+      const identity = key(path, "feature");
+      history = [rawPr(7, state)];
+      explicitCache.set(identity, { baseRepository: "base/repo", number: 7 });
+      const hub = mount([repo(path, ["feature"])]);
+      await hub.waitForIdle();
+      getError = "lookup failed";
+      await poll(hub);
+      for (const entries of [(await hub.state()).associations, workspaceCache])
+        expect(entries.get(identity)).toMatchObject({
+          pr: { number: 7, state },
+          lastError: getError,
+        });
+      getError = null;
+      history = [rawPr(7, "MERGED")];
+      await poll(hub);
+      expect(workspaceCache.get(identity)).toMatchObject({
+        pr: { number: 7, state: "MERGED" },
+        lastError: null,
+      });
+      explicitCache.set(identity, { baseRepository: "base/repo", number: 8 });
+      getError = "lookup failed";
+      await poll(hub);
+      expect(workspaceCache.get(identity)?.pr).toBeNull();
+    },
+  );
+
+  test.each(["feature", "review/feature"])(
+    "truncated open results keep candidates for %s without automatic selection",
+    async (head) => {
+      destinations.set("feature", { repository: "fork/repo", branch: head });
+      list.mockReturnValueOnce(
+        Effect.succeed(
+          new Map([
+            [
+              head,
+              {
+                nodes: [
+                  rawPr(1, "OPEN", head),
+                  rawPr(2, "OPEN", head, "other/repo"),
+                ],
+                truncated: true,
+              },
+            ],
+          ]),
+        ),
+      );
+      const hub = mount([repo("/tmp/repo", ["feature"])]);
+      await hub.waitForIdle();
+      expect(
+        (await hub.state()).associations.get(key("/tmp/repo", "feature")),
+      ).toMatchObject({
+        pr: null,
+        candidates: [{ number: 1 }],
+        lastError: expect.stringContaining("explicitly"),
+      });
+    },
+  );
 
   test("polling preserves a closed explicit link and its newer open PR hint", async () => {
     history = [rawPr(1, "CLOSED"), rawPr(2)];

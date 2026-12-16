@@ -42,6 +42,7 @@ export interface GitHubService {
   resolvePr: (
     prNumber: number,
     cwd?: string,
+    baseRepository?: string,
   ) => Effect.Effect<PrInfo, WctError>;
   addForkRemote: (
     remoteName: string,
@@ -464,7 +465,7 @@ export const liveGitHubService: GitHubServiceImplementation = {
     ),
     Effect.map((r) => r.success),
   ),
-  resolvePr: (prNumber, cwd) =>
+  resolvePr: (prNumber, cwd, baseRepository) =>
     Effect.mapError(
       Effect.gen(function* () {
         const result = yield* execProcess(
@@ -473,6 +474,7 @@ export const liveGitHubService: GitHubServiceImplementation = {
             "pr",
             "view",
             String(prNumber),
+            ...(baseRepository ? ["--repo", baseRepository] : []),
             "--json",
             "headRefName,isCrossRepository,headRepositoryOwner,headRepository",
           ],

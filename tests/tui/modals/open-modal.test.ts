@@ -22,7 +22,13 @@ import { BACKSPACE, CTRL_ENTER } from "./keys";
 
 const prList: readonly OpenPrChoice[] = [
   { number: 1, title: "First PR", state: "OPEN", headRefName: "feat-1" },
-  { number: 2, title: "Second PR", state: "OPEN", headRefName: "feat-2" },
+  {
+    number: 2,
+    title: "Second PR",
+    state: "OPEN",
+    headRefName: "feat-2",
+    baseRepository: "owner/repo",
+  },
 ];
 
 const props: OpenModalProps = {
@@ -161,6 +167,7 @@ describe("OpenModal update", () => {
             result: {
               branch: "feat-2",
               pr: "2",
+              prBaseRepository: "owner/repo",
               profile: undefined,
               existing: false,
               noAttach: false,
@@ -212,6 +219,7 @@ describe("OpenModal update", () => {
           result: {
             branch: "feat-2",
             pr: "2",
+            prBaseRepository: "owner/repo",
             profile: undefined,
             existing: false,
             noAttach: false,

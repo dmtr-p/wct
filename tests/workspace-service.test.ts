@@ -786,6 +786,48 @@ describe("WorkspaceService open", () => {
     expect(calls).toEqual([]);
   });
 
+  test("picker checkout uses the displayed base for both lookups and the saved association", async () => {
+    const bases: (string | undefined)[] = [];
+    const saved: { baseRepository: string; number: number }[] = [];
+    await runBunPromise(
+      withTestServices(
+        WorkspaceService.use((service) =>
+          service.open({
+            pr: "7",
+            prBaseRepository: "displayed/repo",
+            cwd: repoDir,
+          }),
+        ),
+        {
+          github: {
+            ...liveGitHubService,
+            isGhInstalled: Effect.succeed(true),
+            resolveBaseRepo: () => Effect.succeed("changed/repo"),
+            resolvePr: (prNumber, _cwd, base) => {
+              bases.push(base);
+              return Effect.succeed({
+                branch: "chosen",
+                prNumber,
+                isCrossRepository: false,
+              });
+            },
+            fetchBranch: () => Effect.void,
+          },
+          prCache: {
+            ...livePrCacheService,
+            setExplicit: (_path, _branch, association) => {
+              saved.push(association);
+              return Effect.void;
+            },
+          },
+          worktree: makeWorktreeService(),
+        },
+      ),
+    );
+    expect(bases).toEqual(["displayed/repo", "displayed/repo"]);
+    expect(saved).toEqual([{ baseRepository: "displayed/repo", number: 7 }]);
+  });
+
   test("handles same-repo PRs without adding fork remotes", async () => {
     const calls: string[] = [];
     const github: GitHubService = {

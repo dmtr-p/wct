@@ -419,6 +419,7 @@ function cachedWorkspace(number: number, branch = "feature"): WorkspacePrEntry {
 
 function cachedChoice(number: number): OpenPrChoice {
   return {
+    baseRepository: "base/repo",
     number,
     title: `Cached PR ${number}`,
     state: "OPEN",
@@ -697,7 +698,13 @@ describe("PrHub hydration", () => {
     runMigrations(database);
     const repoPath = "/tmp/repo";
     const choices: OpenPrChoice[] = [
-      { number: 7, title: "Cached PR", state: "OPEN", headRefName: "feature" },
+      {
+        number: 7,
+        title: "Cached PR",
+        state: "OPEN",
+        headRefName: "feature",
+        baseRepository: "base/repo",
+      },
     ];
     sqlSetOpenPrs(database, repoPath, "base/repo", choices);
     const held = gate();
@@ -930,7 +937,13 @@ describe("PrHub discovery", () => {
     expect(baseRead).toHaveBeenCalledTimes(1);
     const { openPrs } = await hub.state();
     expect(openPrs.get("/tmp/repo")).toEqual([
-      { number: 1, title: "PR 1", state: "OPEN", headRefName: "feature" },
+      {
+        number: 1,
+        title: "PR 1",
+        state: "OPEN",
+        headRefName: "feature",
+        baseRepository: "base/repo",
+      },
     ]);
     expect(openCache.get("/tmp/repo")).toEqual(openPrs.get("/tmp/repo"));
     await poll(hub);
@@ -989,7 +1002,9 @@ describe("PrHub discovery", () => {
     await hub.refresh("manual", path);
     await pending;
     await vi.waitFor(async () =>
-      expect((await hub.state()).openPrs.get(path)).toEqual([cachedChoice(2)]),
+      expect((await hub.state()).openPrs.get(path)).toEqual([
+        { ...cachedChoice(2), baseRepository: base },
+      ]),
     );
     const state = await hub.state();
     expect(state.picker?.get(path)).toMatchObject({
@@ -1050,6 +1065,23 @@ describe("PrHub discovery", () => {
     expect((await hub.state()).picker?.get("/tmp/repo")?.hasMore).toBe(false);
     await hub.refresh("pickerRefresh", "/tmp/repo");
     expect(openCache.get("/tmp/repo")).toEqual([]);
+  });
+
+  test("explicit picker refresh revalidates the base and scopes identical PR numbers", async () => {
+    const path = "/tmp/repo";
+    history = [rawPr(7)];
+    const hub = mount([repo(path)]);
+    await hub.waitForIdle();
+    await hub.refresh("picker", path);
+    const selected = (await hub.state()).openPrs.get(path)?.[0];
+    base = "different/repo";
+    await hub.refresh("pickerRefresh", path);
+    expect(picker).toHaveBeenLastCalledWith(path, base, undefined);
+    expect(selected).toMatchObject({ number: 7, baseRepository: "base/repo" });
+    expect((await hub.state()).openPrs.get(path)?.[0]).toMatchObject({
+      number: 7,
+      baseRepository: base,
+    });
   });
 
   test("picker errors preserve the page and leave Workspace state healthy", async () => {
@@ -1362,6 +1394,76 @@ describe("PrHub discovery", () => {
       });
     },
   );
+
+  test("reconciliation replaces an earlier open page when a new Workspace needs all states", async () => {
+    const path = "/tmp/repo";
+    destinations.set("second", { repository: "other/repo", branch: "feature" });
+    history = [rawPr(1, "MERGED")];
+    const hub = mount([repo(path, ["feature"])]);
+    await hub.waitForIdle();
+    const held = gate();
+    list.mockReturnValueOnce(
+      Effect.promise(async () => {
+        await held.promise;
+        return new Map([["feature", { nodes: [rawPr(7)] }]]);
+      }),
+    );
+    vi.advanceTimersByTime(120_000);
+    const pending = hub.refresh("poll");
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    const changed = hub.update([repo(path, ["feature", "second"])]);
+    try {
+      await vi.waitFor(() => expect(hydrationRead).toHaveBeenCalledTimes(2));
+    } finally {
+      held.release();
+    }
+    await Promise.all([pending, changed]);
+    await hub.waitForIdle();
+    expect(list).toHaveBeenLastCalledWith(
+      path,
+      "base/repo",
+      ["feature"],
+      new Set(),
+    );
+    expect(discoveryCache.get(path)?.prs.map((pr) => pr.number)).toEqual([1]);
+    expect(workspaceCache.get(key(path, "feature"))?.pr?.number).toBe(1);
+  });
+
+  test("fresh branch candidates survive a failed explicit lookup", async () => {
+    const identity = key("/tmp/repo", "feature");
+    history = [rawPr(7, "CLOSED")];
+    explicitCache.set(identity, { baseRepository: "base/repo", number: 7 });
+    const hub = mount([repo("/tmp/repo", ["feature"])]);
+    await hub.waitForIdle();
+    history.push(rawPr(8));
+    getError = "lookup failed";
+    await poll(hub);
+    for (const entries of [(await hub.state()).associations, workspaceCache])
+      expect(entries.get(identity)).toMatchObject({
+        pr: { number: 7, state: "CLOSED" },
+        lastError: getError,
+        candidates: [{ number: 8 }, { number: 7 }],
+        newerOpenPr: 8,
+      });
+  });
+
+  test("polls keep an explicit open choice and recheck known alternatives", async () => {
+    const identity = key("/tmp/repo", "feature");
+    history = [rawPr(7), rawPr(8)];
+    explicitCache.set(identity, { baseRepository: "base/repo", number: 7 });
+    const hub = mount([repo("/tmp/repo", ["feature"])]);
+    await hub.waitForIdle();
+    await poll(hub);
+    expect(workspaceCache.get(identity)).toMatchObject({
+      pr: { number: 7 },
+      candidates: [{ number: 8 }, { number: 7 }],
+    });
+    history = [rawPr(7), rawPr(8, "CLOSED")];
+    await poll(hub);
+    expect(
+      workspaceCache.get(identity)?.candidates.map((pr) => pr.number),
+    ).toEqual([7]);
+  });
 
   test("polling preserves a closed explicit link and its newer open PR hint", async () => {
     history = [rawPr(1, "CLOSED"), rawPr(2)];

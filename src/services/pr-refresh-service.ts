@@ -558,9 +558,12 @@ export const makePrRefreshService = Effect.gen(function* () {
         Effect.gen(function* () {
           const { repoPath, flight, active } = task;
           pickerStatus(repoPath, true);
+          const key = baseRepositoryKey(repoPath, flight.registrationId);
+          if (flight.kind === "pickerRefresh")
+            yield* Cache.invalidate(baseRepositories, key);
           const resolved = (yield* Cache.get(
             baseRepositories,
-            baseRepositoryKey(repoPath, flight.registrationId),
+            key,
           )).toLowerCase();
           if (!active()) return;
           // A manual tree refresh can supersede an in-progress base lookup.
@@ -593,7 +596,7 @@ export const makePrRefreshService = Effect.gen(function* () {
           for (const node of page.nodes) {
             if (!Schema.is(OpenPrChoice)(node) || node.state !== "OPEN")
               return yield* commandError("pr_error", "Incomplete open PR data");
-            items.set(node.number, node);
+            items.set(node.number, { ...node, baseRepository: base });
           }
           const choices = [...items.values()];
           pages.set(repoPath, {

@@ -43,6 +43,7 @@ export const OpenModalResult = Schema.Struct({
   branch: Schema.String,
   base: Schema.optional(Schema.String),
   pr: Schema.optional(Schema.String),
+  prBaseRepository: Schema.optional(Schema.String),
   profile: Schema.optional(Schema.String),
   existing: Schema.Boolean,
   noAttach: Schema.Boolean,
@@ -266,6 +267,7 @@ function submission(
       return {
         branch: pr.headRefName,
         pr: String(pr.number),
+        prBaseRepository: pr.baseRepository,
         profile: session.profile,
         existing: false,
         noAttach,

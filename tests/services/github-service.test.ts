@@ -1416,7 +1416,7 @@ describe("PR checkout support", () => {
       ),
     );
     await expect(
-      runBunPromise(liveGitHubService.resolvePr(7, "/repo")),
+      runBunPromise(liveGitHubService.resolvePr(7, "/repo", "base/repo")),
     ).resolves.toEqual({
       branch: "fix",
       prNumber: 7,
@@ -1425,7 +1425,7 @@ describe("PR checkout support", () => {
       headRepo: "repo",
     });
     expect(exec.mock.calls[0]?.[1]).toEqual(
-      expect.arrayContaining(["pr", "view", "7"]),
+      expect.arrayContaining(["pr", "view", "7", "--repo", "base/repo"]),
     );
   });
 

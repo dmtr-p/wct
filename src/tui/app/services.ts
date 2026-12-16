@@ -326,7 +326,11 @@ export const PrHubLayer = Layer.effect(
           // Cache errors leave unknown data; the next update retries.
           if (cached._tag === "None") continue;
           if (includeOpenPrs && cached.value.openPrs) {
-            const choices = cached.value.openPrs;
+            const { baseRepository, payload } = cached.value.openPrs;
+            const choices = {
+              baseRepository,
+              payload: payload.map((pr) => ({ ...pr, baseRepository })),
+            };
             if (!registration.base) registration.cachedChoices = choices;
             else if (registration.base === choices.baseRepository)
               openPrs.set(repo.repoPath, choices.payload);

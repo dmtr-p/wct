@@ -249,6 +249,7 @@ export interface WorkspaceOpenOptions {
   base?: string;
   cwd?: string;
   pr?: string;
+  prBaseRepository?: string;
   profile?: string;
   reporter?: WorkspaceReporter;
 }
@@ -673,7 +674,7 @@ function resolveOpenIntent(
     if (pr) {
       const prNumber = pr.number;
       const resolvedPr = yield* GitHubService.use((service) =>
-        service.resolvePr(prNumber, cwd),
+        service.resolvePr(prNumber, cwd, options.prBaseRepository),
       );
       const resolvedBranch = resolvedPr.branch;
       if (resolvedBranch !== pr.branch)
@@ -868,9 +869,11 @@ function openImpl(
       // timeout outside command supervision while retaining the operation lease.
       yield* Effect.ignore(
         Effect.gen(function* () {
-          const baseRepository = yield* GitHubService.use((service) =>
-            service.resolveBaseRepo(mainRepoPath),
-          );
+          const baseRepository =
+            options.prBaseRepository ??
+            (yield* GitHubService.use((service) =>
+              service.resolveBaseRepo(mainRepoPath),
+            ));
           yield* PrCacheService.use((service) =>
             service.setExplicit(mainRepoPath, branch, {
               baseRepository,
@@ -1625,7 +1628,7 @@ function coordinatedOpen(options: WorkspaceOpenOptions) {
             "GitHub CLI (gh) is not installed.\n\nInstall it from https://cli.github.com/ and run 'gh auth login'",
           );
         branch = (yield* GitHubService.use((service) =>
-          service.resolvePr(number, options.cwd),
+          service.resolvePr(number, options.cwd, options.prBaseRepository),
         )).branch;
         pr = { number, branch };
       }

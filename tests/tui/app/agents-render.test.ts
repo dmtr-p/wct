@@ -124,11 +124,11 @@ describe("agents view rendering", () => {
     // Worktree rows summarize their agents.
     expect(
       lines(frames.worktrees)[rowOf(frames.worktrees, "alpha-branch")],
-    ).toContain("[1 blocked · 1 working]");
+    ).toContain("[1 blocked · 1 idle]");
     expect(lines(frames.agents)[0]).toContain("[Worktrees]");
     expect(
       lines(frames.agents)
-        .slice(2, 11)
+        .slice(2, 12)
         .map((line) => line.trim()),
     ).toEqual([
       "alpha \uf418 alpha-branch",
@@ -136,10 +136,11 @@ describe("agents view rendering", () => {
       "◉ Blocked · Claude",
       "alpha \uf418 alpha-branch",
       "Fix navigation",
-      "⠋ Working · Codex",
+      "○ Idle · Codex",
+      expect.stringMatching(/^─ Working \(1\) ─+$/),
       "beta \uf418 beta-branch",
       "Review changes",
-      "○ Idle · Claude",
+      "⠋ Working · Claude",
     ]);
     expect(frames.agents).not.toContain("%1");
     expect(frames.agents).not.toContain("empty");
@@ -185,7 +186,7 @@ describe("agents view rendering", () => {
     expect(result.frame).toContain("✳ Claude");
     expect(
       lines(result.hover)
-        .slice(8, 11)
+        .slice(9, 12)
         .map((line) => line[0]),
     ).toEqual(["▎", "▎", "▎"]);
     expect(result.hover.replaceAll("▎", " ")).toBe(result.frame);
@@ -222,7 +223,7 @@ describe("agents view rendering", () => {
         };
       }),
     );
-    expect(result.line).toMatch(/Idle · Claude +\uf419 #42$/);
+    expect(result.line).toMatch(/Working · Claude +\uf419 #42$/);
     expect(result.line?.length).toBe(32);
     expect(result.issued).toEqual([
       "wct/tui/OpenPrInBrowser",
@@ -248,7 +249,7 @@ describe("agents view rendering", () => {
     );
     const pr = frame.lines[7]?.spans.find((span) => span.text.includes("#42"));
     expect((pr?.attributes ?? 0) & TextAttributes.UNDERLINE).toBeTruthy();
-    expect(frame.lines[10]?.spans.some((span) => span.text.includes("▎"))).toBe(
+    expect(frame.lines[11]?.spans.some((span) => span.text.includes("▎"))).toBe(
       false,
     );
   });
@@ -286,8 +287,8 @@ describe("agents view rendering", () => {
     const frame = await run(send(model, key("g")).model, (app) =>
       Effect.succeed(app.captureFrame()),
     );
-    expect(lines(frame)[9]?.trim()).toBe("Untitled");
-    expect(lines(frame)[10]).toMatch(/○.* ↗ #123456$/);
+    expect(lines(frame)[10]?.trim()).toBe("Untitled");
+    expect(lines(frame)[11]).toMatch(/⠋.* ↗ #123456$/);
   });
 
   test("shows an empty state when no agents run", async () => {
@@ -300,7 +301,7 @@ describe("agents view rendering", () => {
 
   test("the kill confirmation renders below its agent and mouse actions work", async () => {
     const model = send(
-      agentModel(defaultFixture(), { width: 32, height: 15 }),
+      agentModel(defaultFixture(), { width: 32, height: 16 }),
       key("g"),
       key("down"),
     ).model;
@@ -323,12 +324,12 @@ describe("agents view rendering", () => {
       }),
     );
     expect(rowOf(result.confirm, "Kill Pane")).toBe(
-      rowOf(result.confirm, "Working · Codex") + 1,
+      rowOf(result.confirm, "Idle · Codex") + 1,
     );
     expect(rowOf(result.confirm, " beta")).toBeGreaterThan(
       rowOf(result.confirm, "Kill Pane"),
     );
-    expect(blank(result.confirm, 15)).toBe(true);
+    expect(blank(result.confirm, 16)).toBe(true);
     expect(result.cancelled).not.toContain("Kill Pane");
     expect(result.afterCancel).toEqual([]);
     expect(result.issued).toEqual(["wct/tui/KillPane"]);

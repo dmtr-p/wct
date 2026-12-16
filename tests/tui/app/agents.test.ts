@@ -128,6 +128,31 @@ function manyAgents(): AgentFixture {
 }
 
 describe("agents view navigation", () => {
+  test("orders agents by attention with working panes last", () => {
+    const fixture = manyAgents();
+    fixture.observations.set("%1", observation("%1", "unknown"));
+    fixture.observations.set("%2", observation("%2", "idle"));
+    fixture.observations.set("%3", observation("%3", "blocked"));
+
+    const { items, rows } = derive(agents(agentModel(fixture))).agentView;
+    expect(rows[9]).toEqual({ kind: "workingHeader", count: 9 });
+    expect(items.slice(0, 4).map((item) => item.state)).toEqual([
+      "blocked",
+      "idle",
+      "unknown",
+      "working",
+    ]);
+  });
+
+  test("omits the divider when all agents are working or none are", () => {
+    const fixture = manyAgents();
+    const working = agents(agentModel(fixture));
+    expect(derive(working).agentView.rows).toHaveLength(36);
+    const idle = defaultFixture();
+    idle.observations.set("%3", observation("%3", "idle"));
+    expect(derive(agents(agentModel(idle))).agentView.rows).toHaveLength(9);
+  });
+
   test("lists three rows per agent, jumps to the selected pane, and ignores Worktree actions", () => {
     const view = agents();
     expect(view.agentsView).toBe(true);
@@ -142,7 +167,7 @@ describe("agents view navigation", () => {
       "alpha",
       "beta",
     ]);
-    expect(derived.rows).toHaveLength(9);
+    expect(derived.rows).toHaveLength(10);
     expect(selectedPane(view)).toBe("%1");
 
     expect(jumpTarget(send(view, key("enter")))).toBe("%1");
@@ -439,9 +464,7 @@ describe("agent pane kill", () => {
       expect(failed.actionError?.message).toBe("Failed to kill pane");
       expect(failed.mode.type).toBe("Navigate");
       expect(send(failed, key("enter")).commands).toEqual([]);
-      expect(jumpTarget(send(failed, key("down"), key("enter")))).toBe(
-        change === "exits" ? "%2" : "%1",
-      );
+      expect(jumpTarget(send(failed, key("down"), key("enter")))).toBe("%2");
     },
   );
 
@@ -757,7 +780,7 @@ describe("agents viewport", () => {
     ).model;
     expect(updated.agentNav.scrollOffset).toBe(15);
     expect(selectedPane(updated)).toBe("%0");
-    expect(send(updated, key("down")).model.agentNav.scrollOffset).toBe(6);
+    expect(send(updated, key("down")).model.agentNav.scrollOffset).toBe(7);
   });
 
   test.each(["x", "c"])(

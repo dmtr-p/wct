@@ -88,8 +88,8 @@ export function defaultFixture(): AgentFixture {
     },
     observations: new Map([
       ["%1", observation("%1", "blocked")],
-      ["%2", observation("%2")],
-      ["%3", observation("%3", "idle")],
+      ["%2", observation("%2", "idle")],
+      ["%3", observation("%3", "working")],
     ]),
     memberships: { "alpha-branch": ["%1", "%2"], "beta-branch": ["%3"] },
   };

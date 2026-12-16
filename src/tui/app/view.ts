@@ -819,6 +819,21 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
   const elements = [];
   let confirmationShown = false;
   for (const row of rows) {
+    if (row.kind === "workingHeader") {
+      const label = `─ Working (${row.count}) `;
+      elements.push(
+        line(
+          h,
+          span(h, label.padEnd(maxWidth, "─").slice(0, maxWidth), {
+            fg: colors.muted,
+            bold: true,
+          }),
+        )
+          .style({ selectable: false })
+          .key("working-header"),
+      );
+      continue;
+    }
     if (row.kind === "confirmation") {
       if (confirmationShown || !derived.agentConfirmationMode) continue;
       confirmationShown = true;

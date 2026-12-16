@@ -23,7 +23,7 @@ export interface AgentListItem {
   pr?: PrFacts;
 }
 
-const priority = { blocked: 0, working: 1, idle: 2, unknown: 3 };
+const priority = { blocked: 0, idle: 1, unknown: 2, working: 3 };
 const agentParts = ["workspace", "title", "status"] as const;
 export const AGENT_ROWS = agentParts.length;
 export const AGENT_SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
@@ -54,6 +54,7 @@ export function agentPrLabel(
 }
 
 export type AgentListRow =
+  | { kind: "workingHeader"; count: number }
   | { kind: "agent"; itemIndex: number; part: (typeof agentParts)[number] }
   | { kind: "confirmation"; partIndex: number };
 
@@ -121,8 +122,12 @@ export function buildAgentList(
     }
   }
   items.sort((a, b) => priority[a.state] - priority[b.state]);
-  for (const itemIndex of items.keys())
+  const workingStart = items.findIndex((item) => item.state === "working");
+  for (const itemIndex of items.keys()) {
+    if (itemIndex > 0 && itemIndex === workingStart)
+      rows.push({ kind: "workingHeader", count: items.length - itemIndex });
     for (const part of agentParts)
       rows.push({ kind: "agent", itemIndex, part });
+  }
   return { items, rows };
 }

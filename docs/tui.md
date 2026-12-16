@@ -78,8 +78,10 @@ Queue submission reports a queued result until GitHub reports the merge.
 ## Agents view
 
 Agents appear in one list across Registered Projects, ordered by state
-(blocked, working, idle, unknown). Linked panes appear once per project.
-Each agent uses three lines.
+(blocked, idle, unknown, working). When working agents appear alongside
+other states, a **Working** divider shows their count and separates them
+at the bottom of the list. Linked panes appear once per project. Each agent
+uses three lines.
 
 1. Project name and branch or detached checkout.
 2. Tmux pane title (`pane_title`, also `#T`), or **Untitled** if unavailable.

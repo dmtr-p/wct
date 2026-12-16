@@ -102,12 +102,12 @@ describe("subscriptions", () => {
     expect(spinning(worktrees)).toBe(false);
     const clipped = send(worktrees, key("g")).model;
     expect(spinning(clipped)).toBe(false);
-    const visible = send(clipped, key("down")).model;
+    const visible = send(clipped, key("end")).model;
     expect(spinning(visible)).toBe(true);
     expect(spinning(send(visible, key("g")).model)).toBe(false);
     expect(spinning({ ...visible, quitting: true })).toBe(false);
     const stale = defaultFixture();
-    stale.observations.set("%2", { ...observation("%2"), freshness: "stale" });
+    stale.observations.set("%3", { ...observation("%3"), freshness: "stale" });
     expect(spinning(send(visible, observed(stale)).model)).toBe(false);
   });
 });

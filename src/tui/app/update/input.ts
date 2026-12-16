@@ -13,7 +13,7 @@ import { Mode } from "../../types";
 import { clampListScrollOffset } from "../../utils/list-scroll";
 import { toSingleLine } from "../../utils/truncate";
 import { CancelAllWaits, CancelWait } from "../commands";
-import { derive } from "../derive";
+import { derive, type Derived } from "../derive";
 import type { AppMessage } from "../messages";
 import {
   type AppModel,
@@ -82,13 +82,19 @@ function toggleView(model: AppModel): AppModel {
   );
 }
 
-function revealAgent(index: number, offset: number, viewportRows: number) {
-  if (index < 0) return offset;
-  const start = index * AGENT_ROWS;
+function revealAgent(
+  view: Derived["agentView"],
+  index: number,
+  offset = view.offset,
+) {
+  const start = view.rows.findIndex(
+    (row) => row.kind === "agent" && row.itemIndex === index,
+  );
+  if (start < 0) return offset;
   return scrollRangeToKeepVisible(
     { start, end: start + AGENT_ROWS - 1 },
     offset,
-    viewportRows,
+    view.viewportRows,
   );
 }
 
@@ -96,7 +102,7 @@ function selectAgent(model: AppModel, index: number): AppModel {
   const view = derive(model).agentView;
   const item = view.items[index];
   if (!item) return model;
-  const offset = revealAgent(index, view.offset, view.viewportRows);
+  const offset = revealAgent(view, index);
   return {
     ...model,
     agentNav: { ...model.agentNav, selection: item.id, scrollOffset: offset },
@@ -349,7 +355,7 @@ export function reconcileAgentNavigation(model: AppModel): AppModel {
       const above = view.rows[start - 1];
       const base =
         above?.kind === "agent" && above.itemIndex === view.selectedIndex
-          ? revealAgent(view.selectedIndex, view.offset, view.viewportRows)
+          ? revealAgent(view, view.selectedIndex)
           : view.offset;
       scrollOffset = scrollRangeToKeepVisible(
         { start, end },
@@ -364,11 +370,7 @@ export function reconcileAgentNavigation(model: AppModel): AppModel {
       view.viewportRows,
     );
     confirmationReturnOffset = null;
-    scrollOffset = revealAgent(
-      view.selectedIndex,
-      scrollOffset,
-      view.viewportRows,
-    );
+    scrollOffset = revealAgent(view, view.selectedIndex, scrollOffset);
   }
   if (
     selection === agentNav.selection &&

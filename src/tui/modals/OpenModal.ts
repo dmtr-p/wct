@@ -450,7 +450,7 @@ const scrolledList = OpenModalDef.update(
           prs: scrollList(
             $.model.prs,
             delta,
-            prItems($.props, $.model).length + 1,
+            prSelection($.props, $.model).refreshRow + 1,
           ),
         });
       case "branch":

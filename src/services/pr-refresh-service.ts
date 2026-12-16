@@ -175,6 +175,24 @@ function writeRefreshCache<A, E, R>(
   );
 }
 
+// Invalidating a cache entry leaves existing waiters on the old lookup. Join
+// the replacement before using a result that no longer belongs to the cache.
+function currentBase(
+  cache: Cache.Cache<string, string, WctError>,
+  key: string,
+  active: () => boolean,
+) {
+  return Effect.gen(function* () {
+    while (active()) {
+      const base = yield* Cache.get(cache, key);
+      const current = yield* Cache.getSuccess(cache, key);
+      if (Option.isSome(current) && current.value === base)
+        return base.toLowerCase();
+    }
+    return undefined;
+  });
+}
+
 function prepareDiscovery(
   task: RefreshTask,
   state: RefreshCacheState,
@@ -214,16 +232,15 @@ function prepareDiscovery(
       if (requested === "manual")
         yield* Cache.invalidate(baseRepositories, baseKey);
       task.resolvingBase = true;
-      const base = yield* Cache.get(baseRepositories, baseKey);
+      const base = yield* currentBase(baseRepositories, baseKey, active);
       task.resolvingBase = false;
-      if (!active()) return;
+      if (!base || !active()) return;
       const previous = requested === "manual" ? null : snapshot;
-      flight.rebuilding =
-        previous?.baseRepository.toLowerCase() !== base.toLowerCase();
+      flight.rebuilding = previous?.baseRepository.toLowerCase() !== base;
       task.discoveryPending = flight.rebuilding;
       task.discoveryBase = base;
       snapshot = {
-        baseRepository: base.toLowerCase(),
+        baseRepository: base,
         prs: [],
         queriedBranches: [],
         openOnlyBranches: [],
@@ -561,13 +578,8 @@ export const makePrRefreshService = Effect.gen(function* () {
           const key = baseRepositoryKey(repoPath, flight.registrationId);
           if (flight.kind === "pickerRefresh")
             yield* Cache.invalidate(baseRepositories, key);
-          const resolved = (yield* Cache.get(
-            baseRepositories,
-            key,
-          )).toLowerCase();
-          if (!active()) return;
-          // A manual tree refresh can supersede an in-progress base lookup.
-          const base = flight.pickerBase ?? resolved;
+          const base = yield* currentBase(baseRepositories, key, active);
+          if (!base || !active()) return;
           flight.pickerBase = base;
           observer.baseResolved?.(repoPath, flight.registrationId, base);
           if (pages.get(repoPath)?.base !== base) pages.delete(repoPath);
@@ -709,9 +721,9 @@ export const makePrRefreshService = Effect.gen(function* () {
               if (prepared.scan) {
                 const base = prepared.snapshot.baseRepository;
                 const pending = pickerFlights.get(repoPath);
-                if (pending) pending.pickerBase ??= base;
                 const changed =
-                  pending !== undefined && pending.pickerBase !== base;
+                  pending?.pickerBase !== undefined &&
+                  pending.pickerBase !== base;
                 if (changed) pending.cancelled = true;
                 const page = pages.get(repoPath);
                 const stale = page !== undefined && page.base !== base;

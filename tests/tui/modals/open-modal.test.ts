@@ -290,6 +290,17 @@ describe("OpenModal update", () => {
     }),
   );
 
+  it.effect(
+    "wheel scrolling reveals Refresh below Load more with four PRs",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open({ prList: manyPrs.slice(0, 4), hasMore: true });
+        s.send(down).send(enter).emitted(refresh);
+        s.send(OpenModalMessage.ScrolledList({ list: "pr", delta: 1 }));
+        assert.strictEqual(s.model.prs.scroll, 1);
+      }),
+  );
+
   it.effect("a changed filter scrolls back to its first match", () =>
     Effect.gen(function* () {
       const s = yield* open({ prList: manyPrs });

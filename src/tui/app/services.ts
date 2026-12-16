@@ -293,7 +293,14 @@ export const PrHubLayer = Layer.effect(
       Effect.gen(function* () {
         const reset = new Set<string>();
         const associations = new Map<WorkspaceIdentityKey, WorkspacePrEntry>();
-        const openPrs = new Map<string, OpenPrChoice[]>();
+        const openPrs = new Map<
+          string,
+          {
+            registration: HydratedRegistration;
+            baseRepository: string;
+            payload: OpenPrChoice[];
+          }
+        >();
         const present = new Set(repos.map((repo) => repo.repoPath));
         for (const path of processed.keys()) {
           if (present.has(path)) continue;
@@ -333,7 +340,7 @@ export const PrHubLayer = Layer.effect(
             };
             if (!registration.base) registration.cachedChoices = choices;
             else if (registration.base === choices.baseRepository)
-              openPrs.set(repo.repoPath, choices.payload);
+              openPrs.set(repo.repoPath, { registration, ...choices });
           }
           for (const workspace of cached.value.workspaces)
             if (workspace.cached)
@@ -355,8 +362,14 @@ export const PrHubLayer = Layer.effect(
           if (!nextAssociations.has(key)) nextAssociations.set(key, entry);
         const nextOpenPrs = new Map(current.openPrs);
         for (const path of reset) nextOpenPrs.delete(path);
-        for (const [key, prs] of openPrs)
-          if (!nextOpenPrs.has(key)) nextOpenPrs.set(key, prs);
+        // Later hydration reads can yield while the picker changes repositories.
+        for (const [key, { registration, baseRepository, payload }] of openPrs)
+          if (
+            processed.get(key) === registration &&
+            registration.base === baseRepository &&
+            !nextOpenPrs.has(key)
+          )
+            nextOpenPrs.set(key, payload);
         publish({
           ...current,
           associations: nextAssociations,

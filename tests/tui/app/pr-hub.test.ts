@@ -670,6 +670,44 @@ describe("PrHub hydration", () => {
     expect(hydrationRead).toHaveBeenCalledTimes(3);
   });
 
+  test("a hydration retry cannot restore choices after a base change during another cache read", async () => {
+    const path = "/tmp/repo";
+    const held = gate();
+    hydrationRead.mockReturnValueOnce(
+      Effect.fail(commandError("pr_cache_error", "unavailable")),
+    );
+    const hub = mount([repo(path)]);
+    await hub.waitForIdle();
+    hydrationRead
+      .mockReturnValueOnce(
+        Effect.succeed({
+          workspaces: [],
+          openPrs: {
+            baseRepository: "base/repo",
+            payload: [cachedChoice(1)],
+            fetchedAt: 1,
+            lastError: null,
+          },
+        }),
+      )
+      .mockReturnValueOnce(
+        Effect.promise(async () => {
+          await held.promise;
+          return { workspaces: [], openPrs: null };
+        }),
+      );
+    const pending = hub.update([repo(path), repo("/tmp/other")]);
+    try {
+      await vi.waitFor(() => expect(hydrationRead).toHaveBeenCalledTimes(3));
+      base = "different/repo";
+      await hub.refresh("manual", path);
+    } finally {
+      held.release();
+    }
+    await pending;
+    expect((await hub.state()).openPrs.has(path)).toBe(false);
+  });
+
   test("a hydration retry cannot overwrite newer GitHub facts already in memory", async () => {
     hydrationRead.mockReturnValueOnce(
       Effect.fail(commandError("pr_cache_error", "unavailable")),
@@ -984,6 +1022,58 @@ describe("PrHub discovery", () => {
       await hub.waitForIdle();
     }
   });
+
+  test.each(["tree", "picker"])(
+    "an older tree lookup cannot override picker revalidation when %s finishes first",
+    async (first) => {
+      const path = "/tmp/repo";
+      const tree = gate();
+      const page = gate();
+      history = [rawPr(1)];
+      baseRead
+        .mockReturnValueOnce(
+          Effect.promise(async () => {
+            await tree.promise;
+            return "old/repo";
+          }),
+        )
+        .mockReturnValueOnce(
+          Effect.promise(async () => {
+            await page.promise;
+            return "new/repo";
+          }),
+        );
+      const hub = mount([repo(path, ["feature"])]);
+      try {
+        await vi.waitFor(() => expect(baseRead).toHaveBeenCalledTimes(1));
+        const refresh = hub.refresh("pickerRefresh", path);
+        await vi.waitFor(() => expect(baseRead).toHaveBeenCalledTimes(2));
+        if (first === "tree") {
+          tree.release();
+          await Bun.sleep(0);
+          expect(list).not.toHaveBeenCalled();
+          page.release();
+        } else {
+          page.release();
+          await refresh;
+          tree.release();
+        }
+        await hub.waitForIdle();
+        expect(picker).toHaveBeenCalledExactlyOnceWith(
+          path,
+          "new/repo",
+          undefined,
+        );
+        expect(list.mock.calls[0]?.[1]).toBe("new/repo");
+        expect((await hub.state()).openPrs.get(path)?.[0]?.baseRepository).toBe(
+          "new/repo",
+        );
+      } finally {
+        tree.release();
+        page.release();
+      }
+    },
+  );
 
   test("a changed base restarts the pending picker on the new first page", async () => {
     const path = "/tmp/repo";
@@ -1429,23 +1519,32 @@ describe("PrHub discovery", () => {
     expect(workspaceCache.get(key(path, "feature"))?.pr?.number).toBe(1);
   });
 
-  test("fresh branch candidates survive a failed explicit lookup", async () => {
-    const identity = key("/tmp/repo", "feature");
-    history = [rawPr(7, "CLOSED")];
-    explicitCache.set(identity, { baseRepository: "base/repo", number: 7 });
-    const hub = mount([repo("/tmp/repo", ["feature"])]);
-    await hub.waitForIdle();
-    history.push(rawPr(8));
-    getError = "lookup failed";
-    await poll(hub);
-    for (const entries of [(await hub.state()).associations, workspaceCache])
-      expect(entries.get(identity)).toMatchObject({
-        pr: { number: 7, state: "CLOSED" },
-        lastError: getError,
-        candidates: [{ number: 8 }, { number: 7 }],
-        newerOpenPr: 8,
-      });
-  });
+  test.each([false, true])(
+    "fresh branch candidates survive a failed explicit lookup (truncated: %s)",
+    async (truncated) => {
+      const identity = key("/tmp/repo", "feature");
+      history = [rawPr(7, "CLOSED")];
+      explicitCache.set(identity, { baseRepository: "base/repo", number: 7 });
+      const hub = mount([repo("/tmp/repo", ["feature"])]);
+      await hub.waitForIdle();
+      history.push(rawPr(8));
+      if (truncated)
+        list.mockReturnValueOnce(
+          Effect.succeed(
+            new Map([["feature", { nodes: [rawPr(8)], truncated: true }]]),
+          ),
+        );
+      getError = "lookup failed";
+      await poll(hub);
+      for (const entries of [(await hub.state()).associations, workspaceCache])
+        expect(entries.get(identity)).toMatchObject({
+          pr: { number: 7, state: "CLOSED" },
+          lastError: getError,
+          candidates: [{ number: 8 }, { number: 7 }],
+          newerOpenPr: 8,
+        });
+    },
+  );
 
   test("polls keep an explicit open choice and recheck known alternatives", async () => {
     const identity = key("/tmp/repo", "feature");

@@ -69,7 +69,10 @@ Each `PrRefreshService` instance owns an Effect keyed cache for base-repository
 resolution, shared by its sessions. Keys combine Main Repository path and
 registration identity. Successful results are cached for ten minutes after
 resolution completes; failures are not retained. Compatible concurrent lookups
-share one resolution. Removal or replacement of a registration invalidates its
+share one resolution. If a refresh invalidates an in-flight lookup, callers
+verify the result against the current cache entry and join the replacement
+lookup when needed. Saved picker choices are checked against the registration
+and base again before publication. Removal or replacement of a registration invalidates its
 entry. Resolution failure backoff remains owned by refresh coordination.
 
 ## Association facts and details

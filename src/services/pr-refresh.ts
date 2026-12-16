@@ -307,6 +307,7 @@ export function refreshWorkspacePrs(
           staleExplicit &&
           cached &&
           explicitError &&
+          !truncated.has(branch) &&
           !queriedBranches.has(branch) &&
           !openOnlyBranches.has(branch)
         ) {
@@ -417,6 +418,7 @@ export function refreshWorkspacePrs(
           ...resolved,
           newerOpenPr:
             branchError &&
+            resolved.newerOpenPr === null &&
             previousHint !== null &&
             resolved.explicit &&
             resolved.pr &&

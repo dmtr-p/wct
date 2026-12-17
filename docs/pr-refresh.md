@@ -50,6 +50,9 @@ against the PR head repository. When no direct match exists, Open checks
 matching SSH paths with `ssh -G` and accepts aliases for `github.com` or
 `ssh.github.com`. It can add a missing fork remote. For a
 same-repository PR, add a matching remote before retrying Open if none exists.
+Open reuses a local branch only when its explicit link and configured upstream
+agree with the selected PR, if present. A matching link or upstream permits
+local commits. With neither, the local tip must match the fetched PR head.
 Pages are ordered newest first by creation time so edits do not reorder them.
 The picker shows saved choices only after verifying that their base repository
 matches the current one. Its filter searches loaded pages.

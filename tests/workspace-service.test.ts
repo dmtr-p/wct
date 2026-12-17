@@ -679,64 +679,172 @@ describe("WorkspaceService open", () => {
     ]);
   });
 
-  test("resolves PR URLs, reuses existing remotes, and opens existing local branches", async () => {
-    const calls: string[] = [];
-    const github: GitHubService = {
-      ...liveGitHubService,
-      isGhInstalled: Effect.succeed(true),
-      resolveBaseRepo: () => Effect.succeed("acme/wct"),
-      resolvePr: (prNumber) =>
-        Effect.sync(() => {
-          calls.push(`resolve:${prNumber}`);
-          return {
-            branch: "existing-local",
-            prNumber,
-            isCrossRepository: true,
-            headOwner: "alice",
-            headRepo: "wct",
-          };
-        }),
-      findRemoteForRepo: () => Effect.succeed("alice-fork"),
-      addForkRemote: () => Effect.die("existing remote should be reused"),
-      fetchBranch: (branch, remote) =>
-        Effect.sync(() => {
-          calls.push(`fetch:${remote}/${branch}`);
-        }),
-    };
-    const worktree = makeWorktreeService({
-      branchExists: (branch) =>
-        Effect.sync(() => {
-          calls.push(`exists:${branch}`);
-          return branch === "existing-local";
-        }),
-      createWorktree: (_path, branch, existing, base) =>
-        Effect.sync(() => {
-          calls.push(`create:${branch}:${existing}:${base ?? "none"}`);
-          return { _tag: "Created" as const, path: "created" };
-        }),
-    });
+  async function preparePrBranch(upstream?: string, ahead = false) {
+    const git = (...args: string[]) =>
+      runBunPromise(execProcess("git", args, { cwd: repoDir }));
+    const commit = () =>
+      git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "test",
+      );
+    await git("switch", "-c", "existing-local");
+    await commit();
+    await git("update-ref", "refs/remotes/alice-fork/existing-local", "HEAD");
+    if (upstream) {
+      await git(
+        "remote",
+        "add",
+        upstream,
+        `https://github.com/${upstream}/wct.git`,
+      );
+      await git("config", "branch.existing-local.remote", upstream);
+      await git(
+        "config",
+        "branch.existing-local.merge",
+        "refs/heads/existing-local",
+      );
+    }
+    if (ahead) await commit();
+  }
 
-    const result = await runBunPromise(
-      withTestServices(
-        WorkspaceService.use((service) =>
-          service.open({
-            pr: "https://github.com/acme/wct/pull/42",
-            cwd: repoDir,
-          }),
+  test.each([
+    [
+      "a different linked repository",
+      "alice-fork",
+      { baseRepository: "other/wct", number: 42 },
+      false,
+    ],
+    [
+      "a different linked number",
+      "alice-fork",
+      { baseRepository: "acme/wct", number: 7 },
+      false,
+    ],
+    ["another fork's upstream", "other", null, false],
+    ["an untracked branch with unrelated changes", undefined, null, true],
+  ] as const)(
+    "rejects PR reuse with %s before opening or relinking",
+    async (_case, upstream, explicit, ahead) => {
+      await preparePrBranch(upstream, ahead);
+      const createWorktree = vi.fn(() => Effect.die("unexpected worktree"));
+      const setExplicit = vi.fn(() => Effect.void);
+      await expect(
+        runBunPromise(
+          withTestServices(
+            WorkspaceService.use((service) =>
+              service.open({
+                pr: "42",
+                prBaseRepository: "acme/wct",
+                cwd: repoDir,
+              }),
+            ),
+            {
+              github: {
+                ...liveGitHubService,
+                isGhInstalled: Effect.succeed(true),
+                resolvePr: () =>
+                  Effect.succeed({
+                    branch: "existing-local",
+                    prNumber: 42,
+                    isCrossRepository: true,
+                    headOwner: "alice",
+                    headRepo: "wct",
+                  }),
+                findRemoteForRepo: () => Effect.succeed("alice-fork"),
+                fetchBranch: () => Effect.void,
+              },
+              worktree: makeWorktreeService({ createWorktree }),
+              prCache: {
+                ...livePrCacheService,
+                getWorkspaceInputs: () =>
+                  Effect.succeed([
+                    { branch: "existing-local", explicit, cached: null },
+                  ]),
+                setExplicit,
+              },
+            },
+          ),
         ),
-        { github, worktree },
-      ),
-    );
+      ).rejects.toMatchObject({
+        code: "pr_error",
+        message: expect.stringContaining("existing-local"),
+      });
+      expect(createWorktree).not.toHaveBeenCalled();
+      expect(setExplicit).not.toHaveBeenCalled();
+    },
+  );
 
-    expect(result.branch).toBe("existing-local");
-    expect(calls).toEqual([
-      "resolve:42",
-      "resolve:42",
-      "fetch:alice-fork/existing-local",
-      "exists:existing-local",
-      "create:existing-local:true:none",
-    ]);
-  });
+  test.each([
+    ["matching upstream with local commits", "alice-fork", true],
+    ["matching untracked tip", undefined, false],
+  ] as const)(
+    "resolves PR URLs and reuses an existing local branch with %s",
+    async (_case, upstream, ahead) => {
+      await preparePrBranch(upstream, ahead);
+      const calls: string[] = [];
+      const github: GitHubService = {
+        ...liveGitHubService,
+        isGhInstalled: Effect.succeed(true),
+        resolveBaseRepo: () => Effect.succeed("acme/wct"),
+        resolvePr: (prNumber) =>
+          Effect.sync(() => {
+            calls.push(`resolve:${prNumber}`);
+            return {
+              branch: "existing-local",
+              prNumber,
+              isCrossRepository: true,
+              headOwner: "alice",
+              headRepo: "wct",
+            };
+          }),
+        findRemoteForRepo: () => Effect.succeed("alice-fork"),
+        addForkRemote: () => Effect.die("existing remote should be reused"),
+        fetchBranch: (branch, remote) =>
+          Effect.sync(() => {
+            calls.push(`fetch:${remote}/${branch}`);
+          }),
+      };
+      const worktree = makeWorktreeService({
+        branchExists: (branch) =>
+          Effect.sync(() => {
+            calls.push(`exists:${branch}`);
+            return branch === "existing-local";
+          }),
+        createWorktree: (_path, branch, existing, base) =>
+          Effect.sync(() => {
+            calls.push(`create:${branch}:${existing}:${base ?? "none"}`);
+            return { _tag: "Created" as const, path: "created" };
+          }),
+      });
+
+      const result = await runBunPromise(
+        withTestServices(
+          WorkspaceService.use((service) =>
+            service.open({
+              pr: "https://github.com/acme/wct/pull/42",
+              cwd: repoDir,
+            }),
+          ),
+          { github, worktree },
+        ),
+      );
+
+      expect(result.branch).toBe("existing-local");
+      expect(calls).toEqual([
+        "resolve:42",
+        "resolve:42",
+        "fetch:alice-fork/existing-local",
+        "exists:existing-local",
+        "create:existing-local:true:none",
+      ]);
+    },
+  );
 
   test("fails Open without creating a worktree when the PR branch changes while waiting", async () => {
     const calls: string[] = [];
@@ -827,7 +935,10 @@ describe("WorkspaceService open", () => {
               return Effect.void;
             },
           },
-          worktree: makeWorktreeService(),
+          worktree: makeWorktreeService({
+            branchExists: (branch) =>
+              Effect.succeed(branch === "upstream/chosen"),
+          }),
         },
       ),
     );
@@ -981,7 +1092,16 @@ setup:
           WorkspaceService.use((service) =>
             service.open({ pr: "42", cwd: repoDir }),
           ),
-          { github, prCache, setup, tmux, worktree: makeWorktreeService() },
+          {
+            github,
+            prCache,
+            setup,
+            tmux,
+            worktree: makeWorktreeService({
+              branchExists: (branch) =>
+                Effect.succeed(branch === "origin/metadata-failure"),
+            }),
+          },
         ),
       );
 

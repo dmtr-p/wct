@@ -238,6 +238,29 @@ interface HydratedRegistration {
   cachedChoices?: { baseRepository: string; payload: OpenPrChoice[] };
 }
 
+function associationForBase(entry: WorkspacePrEntry, base: string | undefined) {
+  if (!base) return entry;
+  if (
+    !entry.explicit &&
+    entry.pr &&
+    entry.pr.baseRepository.toLowerCase() !== base
+  )
+    return null;
+  const candidates = entry.candidates.filter(
+    (pr) => pr.baseRepository.toLowerCase() === base,
+  );
+  if (candidates.length === entry.candidates.length) return entry;
+  return {
+    ...entry,
+    candidates,
+    newerOpenPr: candidates.some(
+      (pr) => pr.number === entry.newerOpenPr && pr.state === "OPEN",
+    )
+      ? entry.newerOpenPr
+      : null,
+  };
+}
+
 /**
  * One PR refresh session for the life of the TUI. Cached associations and
  * open PR lists hydrate from the PR cache as repositories appear; session
@@ -275,8 +298,16 @@ export const PrHubLayer = Layer.effect(
         const openPrs = new Map(current.openPrs);
         if (choices?.baseRepository === base)
           openPrs.set(path, choices.payload);
-        else if (!openPrs.delete(path)) return;
-        publish({ ...current, openPrs });
+        else openPrs.delete(path);
+        const associations = new Map(current.associations);
+        const prefix = workspaceIdentityKey(path, "");
+        for (const [key, entry] of current.associations) {
+          if (!key.startsWith(prefix)) continue;
+          const scoped = associationForBase(entry, base);
+          if (scoped) associations.set(key, scoped);
+          else associations.delete(key);
+        }
+        publish({ ...current, openPrs, associations });
       },
       associations: observe("associations"),
       picker: (update) =>
@@ -358,8 +389,12 @@ export const PrHubLayer = Layer.effect(
             ([key]) => !reset.has(key.slice(0, key.indexOf("\0"))),
           ),
         );
-        for (const [key, entry] of associations)
-          if (!nextAssociations.has(key)) nextAssociations.set(key, entry);
+        for (const [key, entry] of associations) {
+          if (nextAssociations.has(key)) continue;
+          const path = key.slice(0, key.indexOf("\0"));
+          const scoped = associationForBase(entry, processed.get(path)?.base);
+          if (scoped) nextAssociations.set(key, scoped);
+        }
         const nextOpenPrs = new Map(current.openPrs);
         for (const path of reset) nextOpenPrs.delete(path);
         // Later hydration reads can yield while the picker changes repositories.

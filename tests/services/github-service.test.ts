@@ -39,6 +39,43 @@ function page(nodes: unknown[], hasNextPage = false, endCursor?: string) {
 describe("GitHub raw PR fetching", () => {
   beforeEach(() => exec.mockReset());
 
+  test.each([
+    ["gh:user/repo.git", "github.com", ["-G", "gh"], "origin"],
+    [
+      "ssh://git@work:443/user/repo",
+      "ssh.github.com",
+      ["-G", "-p", "443", "git@work"],
+      "origin",
+    ],
+    ["git@work:user/repo.git", "other.example", ["-G", "git@work"], null],
+  ] as const)(
+    "verifies the effective SSH host for %s",
+    async (url, host, args, expected) => {
+      exec
+        .mockReturnValueOnce(
+          Effect.succeed({
+            stdout: `other\tgh:other/repo.git (fetch)\nother\tgh:user/repo.git (push)\norigin\t${url} (fetch)`,
+            stderr: "",
+            exitCode: 0,
+          }),
+        )
+        .mockReturnValueOnce(
+          Effect.succeed({
+            stdout: `user git\nhostname ${host}\n`,
+            stderr: "",
+            exitCode: 0,
+          }),
+        );
+      expect(
+        await runBunPromise(
+          liveGitHubService.findRemoteForRepo("User", "repo", "/repo"),
+        ),
+      ).toBe(expected);
+      expect(exec).toHaveBeenCalledTimes(2);
+      expect(exec).toHaveBeenLastCalledWith("ssh", args, { cwd: "/repo" });
+    },
+  );
+
   test.each(prFactEnumCases)(
     "detail fetch normalizes enum fields %j without resetting other facts",
     async (fields, expected) => {

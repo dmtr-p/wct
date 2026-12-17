@@ -1075,6 +1075,36 @@ describe("PrHub discovery", () => {
     },
   );
 
+  test("picker base changes immediately remove automatic matches and keep explicit links while the tree is blocked", async () => {
+    const path = "/tmp/repo";
+    const automatic = key(path, "feature");
+    const linked = key(path, "second");
+    history = [
+      rawPr(7),
+      rawPr(8, "MERGED", "second"),
+      rawPr(9, "OPEN", "second"),
+    ];
+    explicitCache.set(linked, { baseRepository: base, number: 8 });
+    const hub = mount([repo(path, ["feature", "second"])]);
+    await hub.waitForIdle();
+    const before = (await hub.state()).associations;
+    expect(before.get(automatic)?.pr?.number).toBe(7);
+    expect(before.get(linked)?.newerOpenPr).toBe(9);
+    base = "different/repo";
+    list.mockReturnValueOnce(Effect.never);
+    await hub.refresh("pickerRefresh", path);
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    const state = await hub.state();
+    expect(state.openPrs.get(path)?.[0]?.baseRepository).toBe(base);
+    expect(state.associations.has(automatic)).toBe(false);
+    expect(state.associations.get(linked)).toMatchObject({
+      explicit: true,
+      pr: { number: 8, baseRepository: "base/repo" },
+      candidates: [],
+      newerOpenPr: null,
+    });
+  });
+
   test("picker revalidation replaces a tree scan already reading the old base", async () => {
     const path = "/tmp/repo";
     const identity = key(path, "feature");

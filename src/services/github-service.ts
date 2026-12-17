@@ -145,6 +145,44 @@ export function findMatchingRemote(
   return bestMatch;
 }
 
+// Only consult OpenSSH for fetch URLs whose repository path already matches.
+// -G evaluates Host rules without opening a connection.
+function findSshAliasRemote(
+  output: string,
+  owner: string,
+  repo: string,
+  cwd?: string,
+) {
+  return Effect.gen(function* () {
+    const expected = `${owner}/${repo}`.toLowerCase();
+    for (const line of output.split("\n")) {
+      const [name, url, tag] = line.split(/\s+/);
+      if (!name || !url || tag !== "(fetch)") continue;
+      const match = url.startsWith("ssh://")
+        ? /^ssh:\/\/(?<host>(?:git@)?\w[\w.-]*)(?::(?<port>\d+))?\/(?<path>[^/]+\/[^/]+)$/.exec(
+            url,
+          )
+        : /^(?<host>(?:git@)?\w[\w.-]*):\/?(?<path>[^/]+\/[^/]+)$/.exec(url);
+      if (!match?.groups) continue;
+      const { host, port, path } = match.groups;
+      if (!host || path?.toLowerCase().replace(/\.git$/, "") !== expected)
+        continue;
+      const args = ["-G", ...(port ? ["-p", port] : []), host];
+      const config = yield* execProcess(
+        "ssh",
+        args,
+        cwd ? { cwd } : undefined,
+      ).pipe(Effect.timeout("5 seconds"), Effect.option);
+      if (
+        Option.isSome(config) &&
+        /^hostname (?:ssh\.)?github\.com$/im.test(config.value.stdout)
+      )
+        return name;
+    }
+    return null;
+  });
+}
+
 function detectRemoteUrl(owner: string, repo: string, cwd?: string) {
   return Effect.gen(function* () {
     const originUrl = yield* Effect.orElseSucceed(
@@ -646,7 +684,9 @@ export const liveGitHubService: GitHubServiceImplementation = {
         () => null,
       );
       if (!result) return null;
-      return findMatchingRemote(result.stdout, owner, repo);
+      const direct = findMatchingRemote(result.stdout, owner, repo);
+      if (direct) return direct;
+      return yield* findSshAliasRemote(result.stdout, owner, repo, cwd);
     }),
 };
 

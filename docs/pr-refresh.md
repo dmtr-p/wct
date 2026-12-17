@@ -46,7 +46,9 @@ Entering **From PR** reuses loaded choices for the same base repository for
 100 open PRs. **Refresh PRs** bypasses this window and rechecks the GitHub
 default repository. Open uses the selected page's repository and PR number
 for both checkout and the saved association. Open verifies the fetch remote
-against the PR head repository. It can add a missing fork remote. For a
+against the PR head repository. When no direct match exists, Open checks
+matching SSH paths with `ssh -G` and accepts aliases for `github.com` or
+`ssh.github.com`. It can add a missing fork remote. For a
 same-repository PR, add a matching remote before retrying Open if none exists.
 Pages are ordered newest first by creation time so edits do not reorder them.
 The picker shows saved choices only after verifying that their base repository
@@ -59,6 +61,8 @@ tree refreshes run independently within the shared GitHub read limit. If the
 base changes during a picker request, the picker restarts on the first page
 of the new base. When the picker verifies a different base, it cancels any
 tree scan using the previous base and requests fresh Workspace associations.
+The tree immediately drops automatic matches and candidates from the previous
+base. Explicit links keep their own repository identity.
 A cache write failure leaves the loaded page usable.
 Picker failures preserve loaded
 choices and leave Workspace status unchanged. Tree refreshes never request

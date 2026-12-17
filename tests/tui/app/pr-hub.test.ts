@@ -1075,6 +1075,24 @@ describe("PrHub discovery", () => {
     },
   );
 
+  test("picker revalidation replaces a tree scan already reading the old base", async () => {
+    const path = "/tmp/repo";
+    const identity = key(path, "feature");
+    history = [rawPr(7)];
+    list.mockReturnValueOnce(Effect.never);
+    const hub = mount([repo(path, ["feature"])]);
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    expect(list.mock.calls[0]?.[1]).toBe("base/repo");
+    base = "different/repo";
+    await hub.refresh("pickerRefresh", path);
+    await vi.waitFor(async () => {
+      expect((await hub.prData()).get(identity)?.baseRepository).toBe(base);
+    });
+    expect(list.mock.calls.map((call) => call[1])).toEqual(["base/repo", base]);
+    expect(discoveryCache.get(path)?.baseRepository).toBe(base);
+    expect(workspaceCache.get(identity)?.pr?.baseRepository).toBe(base);
+  });
+
   test("a changed base restarts the pending picker on the new first page", async () => {
     const path = "/tmp/repo";
     const hub = mount([repo(path, ["feature"])]);
@@ -1167,6 +1185,9 @@ describe("PrHub discovery", () => {
     base = "different/repo";
     await hub.refresh("pickerRefresh", path);
     expect(picker).toHaveBeenLastCalledWith(path, base, undefined);
+    await vi.waitFor(() =>
+      expect(discoveryCache.get(path)?.baseRepository).toBe(base),
+    );
     expect(selected).toMatchObject({ number: 7, baseRepository: "base/repo" });
     expect((await hub.state()).openPrs.get(path)?.[0]).toMatchObject({
       number: 7,

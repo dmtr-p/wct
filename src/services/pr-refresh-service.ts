@@ -129,7 +129,7 @@ interface RefreshFlight {
   fiber?: Fiber.Fiber<void>;
   done: Deferred.Deferred<void>;
   cancelled: boolean;
-  pickerBase?: string;
+  base?: string;
   rebuilding: boolean;
   discovered: boolean;
   published?: PrRefreshRepository;
@@ -152,7 +152,6 @@ interface RefreshTask {
   showingRefresh: boolean;
   discoveryPending: boolean;
   resolvingBase: boolean;
-  discoveryBase?: string;
   cacheError: string | null;
 }
 type CurrentRepository = (path: string) => PrRefreshRepository | undefined;
@@ -219,7 +218,16 @@ function prepareDiscovery(
       (yield* Clock.currentTimeMillis) < (discoveryRetries.get(repoPath) ?? 0)
     )
       return;
+    const baseKey = baseRepositoryKey(repoPath, registrationId);
+    const verified = yield* Cache.getSuccess(baseRepositories, baseKey);
     let snapshot = discovery.get(repoPath) ?? null;
+    if (
+      Option.isSome(verified) &&
+      snapshot?.baseRepository.toLowerCase() !== verified.value.toLowerCase()
+    ) {
+      snapshot = null;
+      shareDiscovery = false;
+    }
     const reuseFresh =
       requested === "poll" &&
       snapshot !== null &&
@@ -228,7 +236,6 @@ function prepareDiscovery(
     if (!reuseFresh && !shareDiscovery) {
       task.showingRefresh = true;
       observer.refreshing((previous) => new Set(previous).add(repoPath));
-      const baseKey = baseRepositoryKey(repoPath, registrationId);
       if (requested === "manual")
         yield* Cache.invalidate(baseRepositories, baseKey);
       task.resolvingBase = true;
@@ -238,7 +245,7 @@ function prepareDiscovery(
       const previous = requested === "manual" ? null : snapshot;
       flight.rebuilding = previous?.baseRepository.toLowerCase() !== base;
       task.discoveryPending = flight.rebuilding;
-      task.discoveryBase = base;
+      flight.base = base;
       snapshot = {
         baseRepository: base,
         prs: [],
@@ -249,6 +256,7 @@ function prepareDiscovery(
       };
     }
     if (!snapshot || !active()) return;
+    flight.base = snapshot.baseRepository.toLowerCase();
     return {
       snapshot,
       reuseFresh,
@@ -376,6 +384,7 @@ function reconcileWorkspaces(
         task,
         cache.withWriteBatch(
           Effect.gen(function* () {
+            if (!isCurrent()) return false;
             if (persisted.get(repoPath) !== refreshed.snapshot) {
               const saved = yield* writeRefreshCache(
                 task,
@@ -402,20 +411,27 @@ function reconcileWorkspaces(
             yield* Effect.forEach(
               [...refreshed.entries],
               ([branch, entry]) =>
-                writeRefreshCache(
-                  task,
-                  PrCacheService.use((s) =>
-                    refreshed.missingSummaries.has(branch)
-                      ? s.setWorkspaceError(
-                          repoPath,
-                          branch,
-                          entry.lastError ?? DESTINATION_TIMEOUT,
-                          registrationId,
-                        )
-                      : s.setWorkspace(repoPath, branch, entry, registrationId),
-                  ),
-                  undefined,
-                ),
+                !active()
+                  ? Effect.void
+                  : writeRefreshCache(
+                      task,
+                      PrCacheService.use((s) =>
+                        refreshed.missingSummaries.has(branch)
+                          ? s.setWorkspaceError(
+                              repoPath,
+                              branch,
+                              entry.lastError ?? DESTINATION_TIMEOUT,
+                              registrationId,
+                            )
+                          : s.setWorkspace(
+                              repoPath,
+                              branch,
+                              entry,
+                              registrationId,
+                            ),
+                      ),
+                      undefined,
+                    ),
               { concurrency: 1, discard: true },
             );
             if (!isCurrent()) return false;
@@ -472,7 +488,7 @@ function recoverRefreshFailure<E>(
       task.resolvingBase ||
       (task.discoveryPending &&
         discovery.get(repoPath)?.baseRepository.toLowerCase() !==
-          task.discoveryBase?.toLowerCase())
+          flight.base?.toLowerCase())
     )
       discoveryRetries.set(
         repoPath,
@@ -580,7 +596,21 @@ export const makePrRefreshService = Effect.gen(function* () {
             yield* Cache.invalidate(baseRepositories, key);
           const base = yield* currentBase(baseRepositories, key, active);
           if (!base || !active()) return;
-          flight.pickerBase = base;
+          flight.base = base;
+          const tree = inFlight.get(repoPath);
+          const treeBase =
+            tree?.base ?? discovery.get(repoPath)?.baseRepository.toLowerCase();
+          if (treeBase !== undefined && treeBase !== base) {
+            // Fence the old scan before publishing the replacement base. The
+            // poll waits for its writes to finish and bypasses snapshot reuse.
+            if (tree) tree.cancelled = true;
+            discovery.delete(repoPath);
+            discoveryRetries.delete(repoPath);
+            if (tree?.fiber) yield* Fiber.interrupt(tree.fiber);
+            if (!active()) return;
+            yield* Effect.forkIn(refreshOne(repoPath, "poll"), scope);
+          }
+          if (!active()) return;
           observer.baseResolved?.(repoPath, flight.registrationId, base);
           if (pages.get(repoPath)?.base !== base) pages.delete(repoPath);
           const previous = pages.get(repoPath);
@@ -722,8 +752,7 @@ export const makePrRefreshService = Effect.gen(function* () {
                 const base = prepared.snapshot.baseRepository;
                 const pending = pickerFlights.get(repoPath);
                 const changed =
-                  pending?.pickerBase !== undefined &&
-                  pending.pickerBase !== base;
+                  pending?.base !== undefined && pending.base !== base;
                 if (changed) pending.cancelled = true;
                 const page = pages.get(repoPath);
                 const stale = page !== undefined && page.base !== base;

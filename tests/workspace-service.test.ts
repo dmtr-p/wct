@@ -809,9 +809,16 @@ describe("WorkspaceService open", () => {
                 branch: "chosen",
                 prNumber,
                 isCrossRepository: false,
+                headOwner: "displayed",
+                headRepo: "repo",
               });
             },
-            fetchBranch: () => Effect.void,
+            findRemoteForRepo: (owner, name) =>
+              Effect.succeed(
+                owner === "displayed" && name === "repo" ? "upstream" : null,
+              ),
+            fetchBranch: (_branch, remote) =>
+              remote === "upstream" ? Effect.void : Effect.die("wrong remote"),
           },
           prCache: {
             ...livePrCacheService,
@@ -828,6 +835,44 @@ describe("WorkspaceService open", () => {
     expect(saved).toEqual([{ baseRepository: "displayed/repo", number: 7 }]);
   });
 
+  test("a picker checkout refuses an unrelated origin when the selected remote is gone", async () => {
+    await expect(
+      runBunPromise(
+        withTestServices(
+          WorkspaceService.use((service) =>
+            service.open({
+              pr: "7",
+              prBaseRepository: "displayed/repo",
+              cwd: repoDir,
+            }),
+          ),
+          {
+            github: {
+              ...liveGitHubService,
+              isGhInstalled: Effect.succeed(true),
+              resolvePr: () =>
+                Effect.succeed({
+                  branch: "chosen",
+                  prNumber: 7,
+                  isCrossRepository: false,
+                  headOwner: "displayed",
+                  headRepo: "repo",
+                }),
+              findRemoteForRepo: () => Effect.succeed(null),
+              addForkRemote: () => Effect.die("must not add a remote"),
+              fetchBranch: () => Effect.die("must not fetch"),
+            },
+          },
+        ),
+      ),
+    ).rejects.toMatchObject({
+      code: "pr_error",
+      message: expect.stringContaining(
+        "No fetch remote matches displayed/repo",
+      ),
+    });
+  });
+
   test("handles same-repo PRs without adding fork remotes", async () => {
     const calls: string[] = [];
     const github: GitHubService = {
@@ -839,7 +884,10 @@ describe("WorkspaceService open", () => {
           branch: "same-repo",
           prNumber: 7,
           isCrossRepository: false,
+          headOwner: "acme",
+          headRepo: "wct",
         }),
+      findRemoteForRepo: () => Effect.succeed("origin"),
       addForkRemote: () => Effect.die("same-repo PR should not add a remote"),
       fetchBranch: (branch, remote) =>
         Effect.sync(() => {
@@ -893,7 +941,10 @@ setup:
             branch: "metadata-failure",
             prNumber: 42,
             isCrossRepository: false,
+            headOwner: "acme",
+            headRepo: "wct",
           }),
+        findRemoteForRepo: () => Effect.succeed("origin"),
         fetchBranch: () => Effect.void,
         resolveBaseRepo: () =>
           Effect.gen(function* () {
@@ -1008,7 +1059,10 @@ setup:
                   branch: "fetch-fails",
                   prNumber: 1,
                   isCrossRepository: false,
+                  headOwner: "acme",
+                  headRepo: "wct",
                 }),
+              findRemoteForRepo: () => Effect.succeed("origin"),
               fetchBranch: () =>
                 Effect.fail(commandError("pr_error", "fetch failed")),
             },

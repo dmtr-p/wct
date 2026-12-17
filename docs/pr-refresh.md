@@ -45,7 +45,9 @@ Entering **From PR** reuses loaded choices for the same base repository for
 30 seconds after a page loads. Otherwise it requests the first page of up to
 100 open PRs. **Refresh PRs** bypasses this window and rechecks the GitHub
 default repository. Open uses the selected page's repository and PR number
-for both checkout and the saved association.
+for both checkout and the saved association. Open verifies the fetch remote
+against the PR head repository. It can add a missing fork remote. For a
+same-repository PR, add a matching remote before retrying Open if none exists.
 Pages are ordered newest first by creation time so edits do not reorder them.
 The picker shows saved choices only after verifying that their base repository
 matches the current one. Its filter searches loaded pages.
@@ -55,7 +57,9 @@ moved between pages as the list changed. Page cursors live in the TUI
 session. Concurrent picker requests share one read per repository. Picker and
 tree refreshes run independently within the shared GitHub read limit. If the
 base changes during a picker request, the picker restarts on the first page
-of the new base. A cache write failure leaves the loaded page usable.
+of the new base. When the picker verifies a different base, it cancels any
+tree scan using the previous base and requests fresh Workspace associations.
+A cache write failure leaves the loaded page usable.
 Picker failures preserve loaded
 choices and leave Workspace status unchanged. Tree refreshes never request
 repository-wide PR lists.

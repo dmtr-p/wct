@@ -682,22 +682,25 @@ function resolveOpenIntent(
           "pr_error",
           "PR branch changed while waiting; retry Open",
         );
-      let remote = "origin";
-
-      if (resolvedPr.headOwner && resolvedPr.headRepo) {
-        const { headOwner, headRepo } = resolvedPr;
-        const existingRemote = yield* GitHubService.use((service) =>
-          service.findRemoteForRepo(headOwner, headRepo, cwd),
+      const { headOwner, headRepo } = resolvedPr;
+      if (!headOwner || !headRepo)
+        return yield* commandError(
+          "pr_error",
+          "Cannot verify the PR head repository. Check that the repository is accessible.",
         );
-
-        if (existingRemote) {
-          remote = existingRemote;
-        } else if (resolvedPr.isCrossRepository) {
-          remote = headOwner;
-          yield* GitHubService.use((service) =>
-            service.addForkRemote(remote, headOwner, headRepo, cwd),
+      const existingRemote = yield* GitHubService.use((service) =>
+        service.findRemoteForRepo(headOwner, headRepo, cwd),
+      );
+      const remote = existingRemote ?? headOwner;
+      if (!existingRemote) {
+        if (!resolvedPr.isCrossRepository)
+          return yield* commandError(
+            "pr_error",
+            `No fetch remote matches ${headOwner}/${headRepo}. Add a matching remote and retry Open.`,
           );
-        }
+        yield* GitHubService.use((service) =>
+          service.addForkRemote(remote, headOwner, headRepo, cwd),
+        );
       }
 
       yield* GitHubService.use((service) =>

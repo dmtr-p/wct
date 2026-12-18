@@ -8,6 +8,7 @@ import { runMigrations } from "../../src/services/db";
 import { RegistrationId } from "../../src/services/identities";
 import {
   livePrCacheService,
+  sqlClearExplicit,
   sqlGetDiscovery,
   sqlGetDiscoveryEffect,
   sqlGetExplicit,
@@ -47,6 +48,35 @@ const PR_B: OpenPrChoice = {
 };
 
 describe("PrCacheService SQL helpers", { concurrent: false }, () => {
+  it.each([true, false])(
+    "clearing a link removes only explicit cached facts (explicit=%s)",
+    (explicit) => {
+      const db = makeDb();
+      try {
+        const pr = prFacts();
+        sqlSetExplicit(db, "/a", "master", {
+          baseRepository: pr.baseRepository,
+          number: pr.number,
+        });
+        sqlSetWorkspace(db, "/a", "master", {
+          pr,
+          explicit,
+          candidates: [],
+          newerOpenPr: null,
+          fetchedAt: 123,
+          lastError: null,
+        });
+        sqlClearExplicit(db, "/a", "master");
+        expect(sqlGetExplicit(db, "/a", "master")).toBeNull();
+        const cached = sqlGetWorkspace(db, "/a", "master");
+        if (explicit) expect(cached).toBeNull();
+        else expect(cached?.pr?.number).toBe(pr.number);
+      } finally {
+        db.close();
+      }
+    },
+  );
+
   it.each(["null", "42", '"cached"', "true", "[]", "{invalid"])(
     "treats an invalid Workspace envelope as a miss: %s",
     (payload) => {
@@ -165,6 +195,11 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
       try {
         runMigrations(db);
         for (const branch of branches) sqlSetWorkspace(db, "/a", branch, entry);
+        sqlSetWorkspace(db, "/a", "unlinked", {
+          ...entry,
+          explicit: true,
+          pr: prFacts(),
+        });
         sqlSetWorkspace(db, "/b", branches[0] ?? "", {
           ...entry,
           fetchedAt: 456,
@@ -209,10 +244,10 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
         query.mockClear();
         expect(
           Effect.runSync(
-            livePrCacheService.getHydration("/a", ["missing"], false),
+            livePrCacheService.getHydration("/a", ["unlinked"], false),
           ),
         ).toEqual({
-          workspaces: [{ branch: "missing", cached: null }],
+          workspaces: [{ branch: "unlinked", cached: null }],
           openPrs: null,
         });
         expect(close).toHaveBeenCalledTimes(2);

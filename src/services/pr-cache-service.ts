@@ -476,10 +476,17 @@ export function sqlClearExplicit(
   repoPath: string,
   branch: string,
 ): void {
-  db.run(
-    "DELETE FROM workspace_pr_association WHERE repo_path = ? AND branch = ?",
-    [repoPath, branch],
-  );
+  db.transaction(() => {
+    db.run(
+      "DELETE FROM workspace_pr_association WHERE repo_path = ? AND branch = ?",
+      [repoPath, branch],
+    );
+    if (sqlGetWorkspace(db, repoPath, branch)?.explicit)
+      db.run(
+        "DELETE FROM workspace_pr_cache WHERE repo_path = ? AND branch = ?",
+        [repoPath, branch],
+      );
+  }).immediate();
 }
 
 const isOpenPrChoice = Schema.is(OpenPrChoice);
@@ -570,10 +577,13 @@ export const livePrCacheService: PrCacheServiceApi = PrCacheService.of({
     prCacheDb("getHydration", (db) =>
       db
         .transaction(() => ({
-          workspaces: branches.map((branch) => ({
-            branch,
-            cached: sqlGetWorkspace(db, repoPath, branch),
-          })),
+          workspaces: branches.map((branch) => {
+            const cached = sqlGetWorkspace(db, repoPath, branch);
+            // A refresh started before unlinking can write stale facts afterward.
+            if (cached?.explicit && !sqlGetExplicit(db, repoPath, branch))
+              return { branch, cached: null };
+            return { branch, cached };
+          }),
           openPrs: includeOpenPrs ? sqlGetOpenPrs(db, repoPath) : null,
         }))
         .deferred(),

@@ -22,6 +22,10 @@ Automatic matching skips the local Git default branch in any worktree, including
 when loading cached matches. Explicit links still apply. PRs targeting the
 default branch remain eligible on their source branches.
 
+The TUI reads the clone's `origin/HEAD` during local inspection. If the remote
+default changes, fetch the new branch and run `git remote set-head origin -a`
+to update the clone. The next local inspection picks up the change.
+
 Automatic matching verifies the head repository and branch against the Push
 Destination. A branch name alone supplies candidates when the destination is
 unknown. Multiple matching open PRs require an explicit choice. Otherwise an

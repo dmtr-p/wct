@@ -15,10 +15,53 @@ import type { PrState } from "./services";
 
 interface HydratedRegistration {
   id: RegistrationId;
-  branches: Map<string, "hydrated" | "suppressed">;
+  branches: Map<string, "hydrated" | "suppressed" | "unreadDefault">;
   openPrs: boolean;
   base?: string;
   cachedChoices?: { baseRepository: string; payload: OpenPrChoice[] };
+}
+
+// A PR update can already be queued when the tree adopts a new scan.
+export function prStateForRepositories(
+  state: PrState,
+  repos: readonly PrRefreshRepository[],
+): PrState {
+  let associations: Map<WorkspaceIdentityKey, WorkspacePrEntry> | undefined;
+  let openPrs: Map<string, readonly OpenPrChoice[]> | undefined;
+  const ids = state.registrationIds;
+  if (
+    ids &&
+    (ids.size !== repos.length ||
+      repos.some((repo) => ids.get(repo.repoPath) !== repo.id))
+  ) {
+    const current = new Map(repos.map((repo) => [repo.repoPath, repo.id]));
+    for (const [path, id] of ids) {
+      if (current.get(path) === id) continue;
+      associations ??= new Map(state.associations);
+      const prefix = workspaceIdentityKey(path, "");
+      for (const key of associations.keys())
+        if (key.startsWith(prefix)) associations.delete(key);
+      (openPrs ??= new Map(state.openPrs)).delete(path);
+    }
+  }
+  for (const { repoPath, defaultBranch } of repos) {
+    if (!defaultBranch) continue;
+    const key = workspaceIdentityKey(repoPath, defaultBranch);
+    const entry = (associations ?? state.associations).get(key);
+    if (!entry) continue;
+    const choices = defaultBranchCandidates(entry);
+    if (choices === entry) continue;
+    associations ??= new Map(state.associations);
+    if (choices.candidates.length) associations.set(key, choices);
+    else associations.delete(key);
+  }
+  return associations || openPrs
+    ? {
+        ...state,
+        associations: associations ?? state.associations,
+        openPrs: openPrs ?? state.openPrs,
+      }
+    : state;
 }
 
 function associationForBase(entry: WorkspacePrEntry, base: string | undefined) {
@@ -54,13 +97,14 @@ function readRepository(
     const requested = new Set<string>();
     for (const { branch } of repo.worktrees) {
       const status = registration.branches.get(branch);
-      if (status) {
-        // Suppression applies even if another branch's cache read fails.
-        branches.set(
-          branch,
-          branch === repo.defaultBranch ? "suppressed" : status,
-        );
-        if (branch === repo.defaultBranch || status === "hydrated") continue;
+      if (branch === repo.defaultBranch) {
+        // Remember the default even when its first cache read needs a retry.
+        const unread = !status || status === "unreadDefault";
+        branches.set(branch, unread ? "unreadDefault" : "suppressed");
+        if (!unread) continue;
+      } else if (status) {
+        branches.set(branch, status);
+        if (status === "hydrated") continue;
       }
       requested.add(branch);
     }
@@ -128,9 +172,8 @@ export function makePrHydration(
     publish({ ...state, openPrs, associations });
   }
 
-  const hydrate = (repos: readonly PrRefreshRepository[]) =>
+  const prepareHydration = (repos: readonly PrRefreshRepository[]) =>
     Effect.gen(function* () {
-      const restores = new Map<WorkspaceIdentityKey, WorkspacePrEntry>();
       const next = new Map<string, HydratedRegistration>();
       const reads = yield* Effect.forEach(
         repos,
@@ -146,82 +189,77 @@ export function makePrHydration(
         { concurrency: 1 },
       );
 
-      // A newer scan can interrupt any read. Commit hydration markers and
-      // visible results together, against the latest refresh and picker state.
-      const state = current();
-      let associations: Map<WorkspaceIdentityKey, WorkspacePrEntry> | undefined;
-      let openPrs: Map<string, readonly OpenPrChoice[]> | undefined;
-      for (const [path, previous] of registrations) {
-        if (previous === next.get(path)) continue;
-        associations ??= new Map(state.associations);
-        const prefix = workspaceIdentityKey(path, "");
-        for (const key of associations.keys())
-          if (key.startsWith(prefix)) associations.delete(key);
-        (openPrs ??= new Map(state.openPrs)).delete(path);
-      }
-      registrations = next;
+      return (linkWrites: ReadonlySet<WorkspaceIdentityKey>) => {
+        const restores = new Map<WorkspaceIdentityKey, WorkspacePrEntry>();
+        const previous = current();
+        const state = prStateForRepositories(previous, repos);
+        let associations:
+          Map<WorkspaceIdentityKey, WorkspacePrEntry> | undefined;
+        let openPrs: Map<string, readonly OpenPrChoice[]> | undefined;
+        const changed =
+          registrations.size !== next.size ||
+          repos.some(
+            (repo) => registrations.get(repo.repoPath)?.id !== repo.id,
+          );
+        registrations = next;
 
-      for (const read of reads) {
-        const {
-          repo: { repoPath, defaultBranch },
-          registration,
-          branches,
-          entries,
-        } = read;
-        if (defaultBranch) {
-          const key = workspaceIdentityKey(repoPath, defaultBranch);
-          const entry = (associations ?? state.associations).get(key);
-          if (entry) {
-            const choices = defaultBranchCandidates(entry);
-            if (choices !== entry) {
-              associations ??= new Map(state.associations);
-              if (choices.candidates.length) associations.set(key, choices);
-              else associations.delete(key);
-            }
+        for (const read of reads) {
+          const {
+            repo: { repoPath, defaultBranch },
+            registration,
+            branches,
+            entries,
+          } = read;
+          for (const [branch, entry] of entries) {
+            const key = workspaceIdentityKey(repoPath, branch);
+            if (linkWrites.has(key)) continue;
+            const existing = (associations ?? state.associations).get(key);
+            const status = registration.branches.get(branch);
+            const formerDefault =
+              branch !== defaultBranch &&
+              (status === "suppressed" || status === "unreadDefault");
+            if (
+              existing &&
+              (!formerDefault ||
+                existing.explicit ||
+                existing.pr ||
+                (!entry.pr && !entry.explicit) ||
+                entry.fetchedAt < existing.fetchedAt)
+            )
+              continue;
+            const scoped = associationForBase(entry, registration.base);
+            if (!scoped) continue;
+            if (formerDefault && !scoped.explicit && scoped.pr)
+              restores.set(key, scoped);
+            else
+              (associations ??= new Map(state.associations)).set(key, scoped);
           }
-        }
-        for (const [branch, entry] of entries) {
-          const key = workspaceIdentityKey(repoPath, branch);
-          const existing = (associations ?? state.associations).get(key);
-          const formerDefault =
-            registration.branches.get(branch) === "suppressed";
-          if (
-            existing &&
-            (!formerDefault ||
-              existing.explicit ||
-              existing.pr ||
-              (!entry.pr && !entry.explicit) ||
-              entry.fetchedAt < existing.fetchedAt)
+          registration.branches = branches;
+          if (read.choices === undefined) continue;
+          registration.openPrs = true;
+          if (!read.choices) continue;
+          const { baseRepository, payload } = read.choices;
+          const choices = payload.map((pr) => ({ ...pr, baseRepository }));
+          if (!registration.base)
+            registration.cachedChoices = { baseRepository, payload: choices };
+          else if (
+            registration.base === baseRepository &&
+            !(openPrs ?? state.openPrs).has(repoPath)
           )
-            continue;
-          const scoped = associationForBase(entry, registration.base);
-          if (!scoped) continue;
-          if (formerDefault && !scoped.explicit && scoped.pr)
-            restores.set(key, scoped);
-          else (associations ??= new Map(state.associations)).set(key, scoped);
+            (openPrs ??= new Map(state.openPrs)).set(repoPath, choices);
         }
-        registration.branches = branches;
-        if (read.choices === undefined) continue;
-        registration.openPrs = true;
-        if (!read.choices) continue;
-        const { baseRepository, payload } = read.choices;
-        const choices = payload.map((pr) => ({ ...pr, baseRepository }));
-        if (!registration.base)
-          registration.cachedChoices = { baseRepository, payload: choices };
-        else if (
-          registration.base === baseRepository &&
-          !(openPrs ?? state.openPrs).has(repoPath)
-        )
-          (openPrs ??= new Map(state.openPrs)).set(repoPath, choices);
-      }
-      if (associations || openPrs)
-        publish({
-          ...state,
-          associations: associations ?? state.associations,
-          openPrs: openPrs ?? state.openPrs,
-        });
-      return restores;
+        if (changed || state !== previous || associations || openPrs)
+          publish({
+            ...state,
+            registrationIds: changed
+              ? new Map(repos.map((repo) => [repo.repoPath, repo.id]))
+              : state.registrationIds,
+            associations: associations ?? state.associations,
+            openPrs: openPrs ?? state.openPrs,
+          });
+        return restores;
+      };
     });
 
-  return { baseResolved, hydrate };
+  return { baseResolved, prepareHydration };
 }

@@ -15,6 +15,7 @@ import {
   emptyAgentSnapshot,
 } from "../../services/agent-service";
 import {
+  RegistrationIdSchema,
   type WorkspaceIdentityKey,
   WorkspaceIdentityKeySchema,
 } from "../../services/identities";
@@ -178,6 +179,9 @@ export const WaitCancellationsLayer = Layer.sync(WaitCancellations, () => {
 });
 
 export const PrState = Schema.Struct({
+  registrationIds: Schema.optional(
+    Schema.ReadonlyMap(Schema.String, RegistrationIdSchema),
+  ),
   associations: Schema.ReadonlyMap(
     WorkspaceIdentityKeySchema,
     WorkspacePrEntry,
@@ -233,7 +237,7 @@ export const PrHubLayer = Layer.effect(
       <K extends keyof PrState>(field: K) =>
       (update: (previous: PrState[K]) => PrState[K]) =>
         publish({ ...current, [field]: update(current[field]) });
-    const { baseResolved, hydrate } = makePrHydration(
+    const { baseResolved, prepareHydration } = makePrHydration(
       cache,
       () => current,
       publish,
@@ -258,9 +262,7 @@ export const PrHubLayer = Layer.effect(
           ...repo,
           worktrees: repo.worktrees.filter((wt) => !wt.isDetached),
         }));
-        return Effect.flatMap(hydrate(branches), (restores) =>
-          session.updateRepositories(branches, restores),
-        );
+        return session.updateRepositories(branches, prepareHydration(branches));
       },
       refresh: session.refresh,
       setExplicit: session.setExplicit,

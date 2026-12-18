@@ -226,11 +226,15 @@ Hydration reads picker choices and Workspace caches in one transaction per
 repository. Refresh also batches Workspace inputs by repository. Successful
 reads, including misses, are remembered per registration and Workspace
 Identity. Unchanged registry polls skip hydration. Failed reads retry on a
-later update. A scan records completed reads when it publishes their results,
-so an interrupted scan can retry. Removal or a new registration ID resets
-hydration state, and rediscovered Workspaces can hydrate again. A refresh or
-explicit selection that arrives during hydration takes precedence over
-cached facts.
+later update. A failed first read still records which branch was the default,
+so a later change requires a Push Destination check. A scan records completed
+reads when the refresh session accepts the results and any pending checks.
+An interrupted scan can retry. Removal or a new registration ID resets
+hydration state, and rediscovered Workspaces can hydrate again.
+
+Link changes, including clears, supersede cache reads and pending checks for
+that Workspace. The tree checks queued PR updates against the displayed
+registration and default branch before showing a selection.
 
 Malformed Workspace cache entries count as misses. The reader skips invalid
 candidates and treats missing or malformed checks as incomplete. A successful

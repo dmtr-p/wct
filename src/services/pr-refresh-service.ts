@@ -74,10 +74,14 @@ export interface PrRefreshObserver {
   errors: Update<ReadonlyMap<string, string>>;
   refreshing: Update<ReadonlySet<string>>;
 }
+type CommitHydration = (
+  linkWrites: ReadonlySet<WorkspaceIdentityKey>,
+) => ReadonlyMap<WorkspaceIdentityKey, WorkspacePrEntry>;
+
 export interface PrRefreshSession {
   updateRepositories: (
     repos: readonly PrRefreshRepository[],
-    restores?: ReadonlyMap<WorkspaceIdentityKey, WorkspacePrEntry>,
+    prepareHydration?: Effect.Effect<CommitHydration>,
   ) => Effect.Effect<void>;
   refresh: (kind: RefreshKind, repoPath?: string) => Effect.Effect<void>;
   setExplicit: (
@@ -602,6 +606,12 @@ export const makePrRefreshService = Effect.gen(function* () {
         repos.find((repo) => repo.repoPath === path);
       const observed = new Map<string, PrRefreshRepository>();
       const restoring = new Map<WorkspaceIdentityKey, PendingRestore>();
+      // Link writes can invalidate cached facts before a restore job exists.
+      const linkWrites = new Set<WorkspaceIdentityKey>();
+      const linkWritten = (key: WorkspaceIdentityKey) => {
+        linkWrites.add(key);
+        restoring.delete(key);
+      };
       const discardRestores = (path: string) => {
         for (const [key, pending] of restoring)
           if (pending.repoPath === path) restoring.delete(key);
@@ -966,66 +976,80 @@ export const makePrRefreshService = Effect.gen(function* () {
         }
         return jobs;
       };
+      const invalidateRestores = (next: readonly PrRefreshRepository[]) => {
+        for (const [key, job] of restoring) {
+          const repo = next.find((repo) => repo.repoPath === job.repoPath);
+          if (
+            repo?.id !== job.registrationId ||
+            repo.defaultBranch === job.branch ||
+            !repo.worktrees.some(
+              (wt) => wt.branch === job.branch && wt.path === job.path,
+            )
+          )
+            restoring.delete(key);
+        }
+      };
+      const startRefreshes = (commit?: CommitHydration) =>
+        Effect.gen(function* () {
+          const restores = commit?.(linkWrites);
+          const pending: Fiber.Fiber<void>[] = [];
+          for (const repo of repos) {
+            const previous = observed.get(repo.repoPath);
+            const changed = !previous || !sameRefreshInputs(previous, repo);
+            if (changed) observed.set(repo.repoPath, repo);
+            const jobs = queueRestores(repo, restores);
+            if (!changed && !jobs.length) continue;
+            // A successful poll supersedes cached matches. Offline checks
+            // outlive the scan waiter and never hold the transition lock.
+            const poll = changed
+              ? refreshOne(repo.repoPath, "poll")
+              : Effect.void;
+            pending.push(
+              yield* Effect.forkIn(
+                Effect.interruptible(
+                  Effect.andThen(
+                    poll,
+                    Effect.all(jobs, {
+                      concurrency: GIT_READ_LIMIT,
+                      discard: true,
+                    }),
+                  ),
+                ),
+                scope,
+              ),
+            );
+          }
+          return pending;
+        });
       return {
-        updateRepositories: (next, restores) =>
-          transitions
-            .withPermits(1)(
+        updateRepositories: (next, prepareHydration) =>
+          Effect.gen(function* () {
+            // The displayed tree already belongs to this scan, even while
+            // another transition is draining or SQLite is still reading.
+            invalidateRestores(next);
+            const pending = yield* transitions.withPermit(
               Effect.gen(function* () {
                 if (closed) return [];
+                // A preceding transition may have accepted jobs while we waited.
+                if (restoring.size) invalidateRestores(next);
+                linkWrites.clear();
+                const commit = prepareHydration
+                  ? yield* prepareHydration
+                  : undefined;
+                if (closed) return [];
                 repos = next.map(snapshotInputs);
-                for (const [key, job] of restoring) {
-                  const repo = currentRepo(job.repoPath);
-                  if (
-                    repo?.id !== job.registrationId ||
-                    repo.defaultBranch === job.branch ||
-                    !repo.worktrees.some(
-                      (wt) => wt.branch === job.branch && wt.path === job.path,
-                    )
-                  )
-                    restoring.delete(key);
-                }
                 for (const [path, previous] of observed) {
                   if (currentRepo(path)?.id !== previous.id)
                     yield* forget(path, previous.id);
                 }
                 if (closed) return [];
-                const pending: Fiber.Fiber<void>[] = [];
-                for (const repo of repos) {
-                  const previous = observed.get(repo.repoPath);
-                  const changed =
-                    !previous || !sameRefreshInputs(previous, repo);
-                  if (changed) observed.set(repo.repoPath, repo);
-                  const jobs = queueRestores(repo, restores);
-                  if (!changed && !jobs.length) continue;
-                  // A successful poll supersedes cached matches. Offline checks
-                  // outlive the scan waiter and never hold the transition lock.
-                  const poll = changed
-                    ? refreshOne(repo.repoPath, "poll")
-                    : Effect.void;
-                  pending.push(
-                    yield* Effect.forkIn(
-                      Effect.andThen(
-                        poll,
-                        Effect.all(jobs, {
-                          concurrency: GIT_READ_LIMIT,
-                          discard: true,
-                        }),
-                      ),
-                      scope,
-                    ),
-                  );
-                }
-                return pending;
+                // Publish hydration markers only when the session can also
+                // accept every restore. Waiting for their results is cancellable.
+                return yield* Effect.uninterruptible(startRefreshes(commit));
               }),
-            )
-            .pipe(
-              Effect.flatMap((pending) =>
-                Effect.forEach(pending, (fiber) => Fiber.await(fiber), {
-                  concurrency: 1,
-                  discard: true,
-                }),
-              ),
-            ),
+            );
+            for (const fiber of pending) yield* Fiber.await(fiber);
+          }),
         refresh,
         setExplicit: (path, branch, pr) =>
           PrCacheService.use((s) =>
@@ -1036,9 +1060,9 @@ export const makePrRefreshService = Effect.gen(function* () {
           ).pipe(
             Effect.provideContext(context),
             Effect.tap(() =>
-              Effect.sync(() => {
-                restoring.delete(workspaceIdentityKey(path, branch));
-              }),
+              Effect.sync(() =>
+                linkWritten(workspaceIdentityKey(path, branch)),
+              ),
             ),
             Effect.andThen(() => refresh("action", path)),
           ),
@@ -1052,7 +1076,7 @@ export const makePrRefreshService = Effect.gen(function* () {
                 const running = inFlight.get(path);
                 if (running) running.cancelled = true;
                 const key = workspaceIdentityKey(path, branch);
-                restoring.delete(key);
+                linkWritten(key);
                 observer.associations((previous) => {
                   const entry = previous.get(key);
                   if (!entry?.explicit) return previous;

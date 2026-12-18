@@ -448,6 +448,26 @@ function gate() {
   return { promise, release };
 }
 
+function holdHydration(path: string) {
+  const started = gate();
+  const held = gate();
+  const delayed: PrCacheServiceApi = {
+    ...cache,
+    getHydration: (repoPath, branches, includeOpenPrs) =>
+      hydrationRead(repoPath, branches, includeOpenPrs).pipe(
+        Effect.tap(() =>
+          repoPath === path
+            ? Effect.promise(() => {
+                started.release();
+                return held.promise;
+              })
+            : Effect.void,
+        ),
+      ),
+  };
+  return { cache: delayed, started: started.promise, release: held.release };
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   history = [];
@@ -964,6 +984,116 @@ describe("PrHub discovery", () => {
         lastError: "offline",
       });
       expect(list).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([false, true])(
+    "a failed first default read retries without bypassing push validation (unchanged scan: %s)",
+    async (unchanged) => {
+      const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+      const branch = key(project.repoPath, "second");
+      workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
+      baseError = "offline";
+      hydrationRead.mockReturnValueOnce(
+        Effect.fail(commandError("pr_cache_error", "busy")),
+      );
+      const hub = mount([project]);
+      await hub.waitForIdle();
+      if (unchanged) {
+        await hub.update([project]);
+        expect((await hub.state()).associations.get(branch)).toMatchObject({
+          pr: null,
+          candidates: [{ number: 7 }],
+        });
+      }
+      destinations.set("second", {
+        repository: "different/repo",
+        branch: "second",
+      });
+      await hub.update([{ ...project, defaultBranch: "feature" }]);
+      expect((await hub.prData()).has(branch)).toBe(false);
+      expect(peakDestinations).toBe(1);
+    },
+  );
+
+  test.each(["set", "clear"])(
+    "a successful link %s supersedes an earlier cache read even if the action refresh fails",
+    async (action) => {
+      const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+      const branch = key(project.repoPath, "second");
+      const saved = cachedWorkspace(7, "second", "OPEN");
+      const link = { baseRepository: base, number: 7 };
+      if (action === "clear") explicitCache.set(branch, link);
+      workspaceCache.set(
+        branch,
+        action === "clear" ? { ...saved, explicit: true, link } : saved,
+      );
+      baseError = "offline";
+      const other = repo("/tmp/other");
+      const held = holdHydration(other.repoPath);
+      const hub = mount([project], held.cache);
+      await hub.waitForIdle();
+      const pending = hub.update([
+        { ...project, defaultBranch: "feature" },
+        other,
+      ]);
+      try {
+        await held.started;
+        if (action === "clear")
+          await hub.clearExplicit(project.repoPath, "second");
+        else {
+          const pr = cachedWorkspace(9, "second").pr;
+          if (!pr) throw new Error("Invalid fixture");
+          await hub.setExplicit(project.repoPath, "second", pr);
+        }
+      } finally {
+        held.release();
+        await pending;
+      }
+      expect(explicitCache.get(branch)?.number).toBe(
+        action === "set" ? 9 : undefined,
+      );
+      const entry = (await hub.state()).associations.get(branch);
+      expect(entry?.pr).toBeNull();
+      expect(entry?.explicit).toBeFalsy();
+      expect(entry?.link).toBeUndefined();
+      expect(peakDestinations).toBe(0);
+    },
+  );
+
+  test.each(["default again", "re-registered"])(
+    "a pending restore cannot publish during a new cache read when %s",
+    async (change) => {
+      const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+      const updated = { ...project, defaultBranch: "feature" };
+      const branch = key(project.repoPath, "second");
+      workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
+      baseError = "offline";
+      const other = repo("/tmp/other");
+      const held = holdHydration(other.repoPath);
+      const hub = mount([project], held.cache);
+      await hub.waitForIdle();
+      const git = gate();
+      destinationGate = git.promise;
+      const pending = hub.update([updated]);
+      await vi.waitFor(() => expect(activeDestinations).toBe(1));
+      const next =
+        change === "default again"
+          ? project
+          : { ...updated, id: RegistrationId("new") };
+      if (change === "re-registered") workspaceCache.clear();
+      const scan = hub.update([next, other]);
+      try {
+        await held.started;
+        git.release();
+        await pending;
+        expect((await hub.prData()).has(branch)).toBe(false);
+      } finally {
+        git.release();
+        held.release();
+        await scan;
+      }
+      expect((await hub.prData()).has(branch)).toBe(false);
     },
   );
 

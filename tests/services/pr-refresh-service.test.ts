@@ -422,6 +422,40 @@ it.effect("closing before task startup settles every external waiter", () =>
   }),
 );
 
+it.effect(
+  "an interrupted replacement leaves the staged cache read uncommitted for retry",
+  () =>
+    Effect.gen(function* () {
+      const stopping = yield* Deferred.make<void>();
+      const cleanup = yield* Deferred.make<void>();
+      const f = yield* fixture(false, { stopping, cleanup });
+      const replacement = [{ ...repo, id: RegistrationId("two") }];
+      let reads = 0;
+      let commits = 0;
+      const prepare = Effect.sync(() => {
+        reads++;
+        return () => {
+          commits++;
+          return new Map<WorkspaceIdentityKey, WorkspacePrEntry>();
+        };
+      });
+      const scan = yield* Effect.forkChild(
+        f.session.updateRepositories(replacement, prepare),
+      );
+      yield* Deferred.await(stopping);
+      const interrupted = yield* Effect.forkChild(Fiber.interrupt(scan), {
+        startImmediately: true,
+      });
+      yield* Deferred.succeed(cleanup, undefined);
+      yield* Fiber.join(interrupted);
+      expect(reads).toBe(1);
+      expect(commits).toBe(0);
+      yield* f.session.updateRepositories(replacement, prepare);
+      expect(reads).toBe(2);
+      expect(commits).toBe(1);
+    }),
+);
+
 it.effect("overlapping replacements cannot erase a newer registration", () =>
   Effect.gen(function* () {
     const stopping = yield* Deferred.make<void>();
@@ -748,7 +782,10 @@ it.effect(
         lastError: "offline",
       };
       const update = yield* Effect.forkChild(
-        f.session.updateRepositories([project], new Map([[key, saved]])),
+        f.session.updateRepositories(
+          [project],
+          Effect.succeed(() => new Map([[key, saved]])),
+        ),
       );
       yield* Deferred.await(started);
       yield* TestClock.adjust("10 seconds");

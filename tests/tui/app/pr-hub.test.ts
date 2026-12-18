@@ -412,10 +412,16 @@ async function poll(hub: Hub) {
   await hub.waitForIdle();
 }
 
-function cachedWorkspace(number: number, branch = "feature"): WorkspacePrEntry {
+function cachedWorkspace(
+  number: number,
+  branch = "feature",
+  state: "MERGED" | "OPEN" = "MERGED",
+): WorkspacePrEntry {
+  const pr = normalizeGhPr(rawPr(number, state, branch), "base/repo", 1);
+  if (!pr) throw new Error("Invalid fixture");
   return {
-    pr: normalizeGhPr(rawPr(number, "MERGED", branch), "base/repo", 1),
-    candidates: [],
+    pr,
+    candidates: state === "OPEN" ? [pr] : [],
     newerOpenPr: null,
     fetchedAt: 1,
     lastError: null,
@@ -903,14 +909,7 @@ describe("PrHub discovery", () => {
     async (retry) => {
       const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
       const branch = key(project.repoPath, "second");
-      const pr = normalizeGhPr(rawPr(7, "OPEN", "second"), base, 1);
-      if (!pr) throw new Error("Invalid fixture");
-      workspaceCache.set(branch, {
-        ...cachedWorkspace(7, "second"),
-        pr,
-        candidates: [pr],
-        explicit: false,
-      });
+      workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
       baseError = "offline";
       const hub = mount([project]);
       await hub.waitForIdle();
@@ -935,6 +934,70 @@ describe("PrHub discovery", () => {
       expect(list).not.toHaveBeenCalled();
     },
   );
+
+  test("restores the intervening default's merged PR after a failed offline cache read", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "feature" };
+    const branch = key(project.repoPath, "second");
+    workspaceCache.set(branch, cachedWorkspace(2, "second"));
+    baseError = "offline";
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    expect((await hub.prData()).get(branch)?.number).toBe(2);
+
+    hydrationRead.mockReturnValueOnce(
+      Effect.fail(commandError("pr_cache_error", "busy")),
+    );
+    await hub.update([{ ...project, defaultBranch: "second" }]);
+    expect((await hub.state()).associations.has(branch)).toBe(false);
+
+    await hub.update([project]);
+    expect((await hub.prData()).get(branch)?.number).toBe(2);
+    expect(hydrationRead).toHaveBeenLastCalledWith(
+      project.repoPath,
+      ["second"],
+      false,
+    );
+    await hub.update([project]);
+    expect(hydrationRead).toHaveBeenCalledTimes(3);
+  });
+
+  test.each([
+    { repository: "other/repo", branch: "second" },
+    { repository: "fork/repo", branch: "renamed" },
+  ])(
+    "keeps the former default's PR unselected offline after a push change to $repository/$branch",
+    async (destination) => {
+      const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+      const branch = key(project.repoPath, "second");
+      workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
+      baseError = "offline";
+      const hub = mount([project]);
+      await hub.waitForIdle();
+      destinations.set("second", destination);
+
+      await hub.update([{ ...project, defaultBranch: "feature" }]);
+      expect((await hub.state()).associations.get(branch)).toMatchObject({
+        pr: null,
+        candidates: [{ number: 7 }],
+      });
+      expect(list).not.toHaveBeenCalled();
+    },
+  );
+
+  test("does not restore a former default's merged PR without a known push destination", async () => {
+    const project = {
+      ...repoWithMainWorktree("unknown"),
+      defaultBranch: "unknown",
+    };
+    const branch = key(project.repoPath, "unknown");
+    workspaceCache.set(branch, cachedWorkspace(1, "unknown"));
+    baseError = "offline";
+    const hub = mount([project]);
+    await hub.waitForIdle();
+
+    await hub.update([{ ...project, defaultBranch: "second" }]);
+    expect((await hub.state()).associations.has(branch)).toBe(false);
+  });
 
   test("only restores explicit default branch links while offline", async () => {
     const project = { ...repoWithMainWorktree(), defaultBranch: "second" };

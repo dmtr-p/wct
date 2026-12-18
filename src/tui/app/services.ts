@@ -235,8 +235,7 @@ export const PrHub = Context.Service<PrHubApi>("wct/tui/PrHub");
 
 interface HydratedRegistration {
   id: RegistrationId;
-  branches: Set<string>;
-  defaultBranch?: string;
+  branches: Map<string, "hydrated" | "suppressed">;
   openPrs: boolean;
   base?: string;
   cachedChoices?: { baseRepository: string; payload: OpenPrChoice[] };
@@ -347,43 +346,37 @@ export const PrHubLayer = Layer.effect(
           const registration: HydratedRegistration =
             previous?.id === repo.id
               ? previous
-              : { id: repo.id, branches: new Set<string>(), openPrs: false };
+              : { id: repo.id, branches: new Map(), openPrs: false };
           if (previous && previous !== registration) reset.add(repo.repoPath);
           processed.set(repo.repoPath, registration);
-          if (
-            registration.defaultBranch &&
-            registration.defaultBranch !== repo.defaultBranch
-          ) {
-            registration.branches.delete(registration.defaultBranch);
-            const key = workspaceIdentityKey(
-              repo.repoPath,
-              registration.defaultBranch,
-            );
-            const entry = current.associations.get(key);
-            if (entry && !entry.explicit && !entry.pr)
-              formerDefaults.set(key, entry);
-          }
-          const presentBranches = new Set(
-            repo.worktrees.map((wt) => wt.branch),
+          const paths = new Map(
+            repo.worktrees.map((wt) => [wt.branch, wt.path]),
           );
           // Refreshes can evict absent Workspaces while their persisted cache survives.
-          for (const branch of registration.branches)
-            if (!presentBranches.has(branch))
-              registration.branches.delete(branch);
-          const branches = [...presentBranches].filter(
-            (branch) => !registration.branches.has(branch),
-          );
-          const includeOpenPrs = !registration.openPrs;
-          if (!includeOpenPrs && branches.length === 0) {
-            registration.defaultBranch = repo.defaultBranch;
-            continue;
+          for (const branch of registration.branches.keys())
+            if (!paths.has(branch)) registration.branches.delete(branch);
+          const branches: string[] = [];
+          for (const branch of paths.keys()) {
+            const status = registration.branches.get(branch);
+            if (!status) {
+              branches.push(branch);
+            } else if (branch === repo.defaultBranch) {
+              // Suppression applies even if another branch's cache read fails.
+              registration.branches.set(branch, "suppressed");
+            } else if (status === "suppressed") {
+              branches.push(branch);
+              const key = workspaceIdentityKey(repo.repoPath, branch);
+              const entry = current.associations.get(key);
+              if (entry && !entry.explicit && !entry.pr)
+                formerDefaults.set(key, entry);
+            }
           }
+          const includeOpenPrs = !registration.openPrs;
+          if (!includeOpenPrs && branches.length === 0) continue;
           const cached = yield* cache
             .getHydration(repo.repoPath, branches, includeOpenPrs)
             .pipe(Effect.option);
-          // Keep the previous default until its suppressed match can be read.
           if (cached._tag === "None") continue;
-          registration.defaultBranch = repo.defaultBranch;
           if (includeOpenPrs && cached.value.openPrs) {
             const { baseRepository, payload } = cached.value.openPrs;
             const choices = {
@@ -394,25 +387,43 @@ export const PrHubLayer = Layer.effect(
             else if (registration.base === choices.baseRepository)
               openPrs.set(repo.repoPath, { registration, ...choices });
           }
-          for (const workspace of cached.value.workspaces) {
-            if (!workspace.cached) continue;
-            const entry =
-              workspace.branch === repo.defaultBranch
-                ? defaultBranchCandidates(workspace.cached)
-                : workspace.cached;
+          for (const { branch, cached: saved } of cached.value.workspaces) {
+            if (!saved) continue;
             if (
-              workspace.branch === repo.defaultBranch &&
+              registration.branches.get(branch) === "suppressed" &&
+              !saved.explicit &&
+              saved.pr
+            ) {
+              const path = paths.get(branch);
+              if (!path) continue;
+              const matches = yield* session.matchesPushDestination(
+                path,
+                branch,
+                saved.pr,
+              );
+              if (!matches) continue;
+            }
+            const entry =
+              branch === repo.defaultBranch
+                ? defaultBranchCandidates(saved)
+                : saved;
+            if (
+              branch === repo.defaultBranch &&
               !entry.explicit &&
               !entry.candidates.length
             )
               continue;
             associations.set(
-              workspaceIdentityKey(repo.repoPath, workspace.branch),
+              workspaceIdentityKey(repo.repoPath, branch),
               entry,
             );
           }
           registration.openPrs = true;
-          for (const branch of branches) registration.branches.add(branch);
+          for (const branch of branches)
+            registration.branches.set(
+              branch,
+              branch === repo.defaultBranch ? "suppressed" : "hydrated",
+            );
         }
         for (const repo of repos) {
           if (repo.defaultBranch) {

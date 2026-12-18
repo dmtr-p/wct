@@ -32,6 +32,7 @@ import {
 } from "./pr-cache-service";
 import {
   defaultBranchCandidates,
+  matchesWorkspaceHead,
   resolvePushDestination,
 } from "./pr-discovery";
 import { isOpenPrChoice, type OpenPrChoice, type PrFacts } from "./pr-model";
@@ -66,6 +67,11 @@ export interface PrRefreshObserver {
   refreshing: Update<ReadonlySet<string>>;
 }
 export interface PrRefreshSession {
+  matchesPushDestination: (
+    path: string,
+    branch: string,
+    pr: PrFacts,
+  ) => Effect.Effect<boolean>;
   updateRepositories: (
     repos: readonly PrRefreshRepository[],
   ) => Effect.Effect<void>;
@@ -307,6 +313,16 @@ function publishWorkspaceEntries(
   });
 }
 
+function readPushDestination(
+  gitReads: Semaphore.Semaphore,
+  path: string,
+  branch: string,
+) {
+  return gitReads.withPermit(
+    Effect.timeoutOption(resolvePushDestination(path, branch), "10 seconds"),
+  );
+}
+
 function reconcileWorkspaces(
   task: RefreshTask,
   state: RefreshCacheState,
@@ -345,29 +361,22 @@ function reconcileWorkspaces(
         ({ path, branch }) => {
           const { explicit = null, cached = null } = byBranch.get(branch) ?? {};
           const candidatesOnly = branch === repo.defaultBranch && !explicit;
-          return task.gitReads
-            .withPermit(
-              Effect.timeoutOption(
-                resolvePushDestination(path, branch),
-                "10 seconds",
-              ),
-            )
-            .pipe(
-              Effect.map((destination) => ({
-                branch,
-                destination: Option.getOrNull(destination),
-                explicit,
-                candidatesOnly,
-                cached:
-                  candidatesOnly && cached
-                    ? defaultBranchCandidates({ ...cached, explicit: false })
-                    : cached,
-                destinationError:
-                  Option.isNone(destination) && !explicit
-                    ? DESTINATION_TIMEOUT
-                    : null,
-              })),
-            );
+          return readPushDestination(task.gitReads, path, branch).pipe(
+            Effect.map((destination) => ({
+              branch,
+              destination: Option.getOrNull(destination),
+              explicit,
+              candidatesOnly,
+              cached:
+                candidatesOnly && cached
+                  ? defaultBranchCandidates({ ...cached, explicit: false })
+                  : cached,
+              destinationError:
+                Option.isNone(destination) && !explicit
+                  ? DESTINATION_TIMEOUT
+                  : null,
+            })),
+          );
         },
         { concurrency: GIT_READ_LIMIT },
       );
@@ -879,6 +888,17 @@ export const makePrRefreshService = Effect.gen(function* () {
           if (flight?.fiber) yield* Fiber.interrupt(flight.fiber);
         });
       return {
+        matchesPushDestination: (path, branch, pr) =>
+          readPushDestination(gitReads, path, branch).pipe(
+            Effect.provideContext(context),
+            Effect.map((result) => {
+              const destination = Option.getOrNull(result);
+              return (
+                destination !== null &&
+                matchesWorkspaceHead(pr, branch, destination)
+              );
+            }),
+          ),
         updateRepositories: (next) =>
           transitions
             .withPermits(1)(

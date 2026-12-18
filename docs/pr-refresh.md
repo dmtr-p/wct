@@ -55,8 +55,10 @@ source branches. If `origin/HEAD` is unavailable, all named branches remain
 eligible for automatic matching.
 
 If the remote default changes, fetch the new branch and run
-`git remote set-head origin -a`. The next local inspection rechecks the
-previous default's cached match, even offline.
+`git remote set-head origin -a`. The next local inspection can restore the
+previous default's cached automatic match offline if Git still reports the
+same push repository and branch. If a cache read fails, the TUI retries it
+for each former default still checked out, even if the default changes again.
 
 Explicit PR Associations take precedence over automatic matches. Clearing a
 link verifies that the registration and linked PR still match the menu's

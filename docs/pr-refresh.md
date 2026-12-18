@@ -18,6 +18,10 @@ If more results exist, a second query checks up to 20 open PRs for that branch.
 A truncated open result leaves automatic selection unresolved. Older closed and
 merged PRs outside the first page may require an explicit link by number.
 
+Automatic matching skips the local Git default branch in any worktree, including
+when loading cached matches. Explicit links still apply. PRs targeting the
+default branch remain eligible on their source branches.
+
 Automatic matching verifies the head repository and branch against the Push
 Destination. A branch name alone supplies candidates when the destination is
 unknown. Multiple matching open PRs require an explicit choice. Otherwise an

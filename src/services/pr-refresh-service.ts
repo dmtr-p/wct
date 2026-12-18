@@ -37,6 +37,7 @@ export interface PrRefreshRepository {
   id: RegistrationId;
   repoPath: string;
   error?: string;
+  defaultBranch?: string;
   worktrees: readonly {
     branch: string;
     path: string;
@@ -109,6 +110,7 @@ const sameRefreshInputs = Equivalence.make<PrRefreshRepository>(
     a.repoPath === b.repoPath &&
     a.id === b.id &&
     a.error === b.error &&
+    a.defaultBranch === b.defaultBranch &&
     sameWorktrees(a.worktrees, b.worktrees),
 );
 
@@ -117,6 +119,7 @@ function snapshotInputs(repo: PrRefreshRepository): PrRefreshRepository {
     repoPath: repo.repoPath,
     id: repo.id,
     error: repo.error,
+    defaultBranch: repo.defaultBranch,
     worktrees: repo.worktrees.map(({ branch, path, isMainWorktree }) => ({
       branch,
       path,
@@ -334,7 +337,10 @@ function reconcileWorkspaces(
       );
       const byBranch = new Map(inputs.map((input) => [input.branch, input]));
       const workspaces = yield* Effect.forEach(
-        trees,
+        trees.filter(
+          ({ branch }) =>
+            branch !== repo.defaultBranch || byBranch.get(branch)?.explicit,
+        ),
         ({ path, branch }) => {
           const { explicit = null, cached = null } = byBranch.get(branch) ?? {};
           return task.gitReads

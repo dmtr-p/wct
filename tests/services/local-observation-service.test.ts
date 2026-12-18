@@ -82,6 +82,7 @@ describe("inspectRepository", () => {
         }),
       ),
     );
+    expect(result.defaultBranch).toBe("main");
     expect(result.worktrees[1]).toEqual({
       branch: "missing",
       path: missing.path,

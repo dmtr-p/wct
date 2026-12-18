@@ -31,6 +31,7 @@ export const RepoInfo = Schema.Struct({
   project: Schema.String,
   worktrees: Schema.mutable(Schema.Array(WorktreeInfo)),
   profileNames: Schema.mutable(Schema.Array(Schema.String)),
+  defaultBranch: Schema.optional(Schema.String),
   baseBranch: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
 });
@@ -224,7 +225,13 @@ export const inspectRepository = (
           }),
         { concurrency: LOCAL_OBSERVATION_LIMIT },
       );
-      return { ...configured, worktrees };
+      return {
+        ...configured,
+        worktrees,
+        ...(defaultBranch
+          ? { defaultBranch: defaultBranch.replace(/^origin\//, "") }
+          : {}),
+      };
     }).pipe(
       Effect.orElseSucceed(() => ({
         ...configured,

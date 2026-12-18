@@ -783,6 +783,44 @@ describe("PrHub hydration", () => {
 });
 
 describe("PrHub discovery", () => {
+  test("skips automatic matches on the default branch across refreshes", async () => {
+    const project = {
+      ...repoWithMainWorktree("master"),
+      defaultBranch: "master",
+    };
+    const master = key(project.repoPath, "master");
+    const second = key(project.repoPath, "second");
+    history = [rawPr(1, "CLOSED", "master"), rawPr(2, "OPEN", "second")];
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    await hub.refresh("manual");
+    expect(branchHistory).not.toHaveBeenCalledWith("master");
+    expect((await hub.state()).associations.has(master)).toBe(false);
+    expect((await hub.prData()).get(second)?.number).toBe(2);
+
+    await hub.update([{ ...project, defaultBranch: "second" }]);
+    expect((await hub.state()).associations.has(second)).toBe(false);
+    expect((await hub.prData()).get(master)?.number).toBe(1);
+  });
+
+  test("only restores explicit default branch links while offline", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const branch = key(project.repoPath, "second");
+    const cached = cachedWorkspace(1, "second");
+    workspaceCache.set(branch, cached);
+    baseError = "offline";
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    expect((await hub.state()).associations.has(branch)).toBe(false);
+    await hub.close();
+
+    workspaceCache.set(branch, { ...cached, explicit: true });
+    explicitCache.set(branch, { baseRepository: base, number: 1 });
+    const linked = mount([project]);
+    await linked.waitForIdle();
+    expect((await linked.prData()).get(branch)?.number).toBe(1);
+  });
+
   test("automatically associates and persists main and linked worktree PRs", async () => {
     history = [
       rawPr(1),

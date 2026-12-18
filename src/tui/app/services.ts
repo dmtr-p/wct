@@ -323,6 +323,7 @@ export const PrHubLayer = Layer.effect(
     const hydrate = (repos: readonly RepoInfo[]) =>
       Effect.gen(function* () {
         const reset = new Set<string>();
+        const excluded = new Set<WorkspaceIdentityKey>();
         const associations = new Map<WorkspaceIdentityKey, WorkspacePrEntry>();
         const openPrs = new Map<
           string,
@@ -374,7 +375,11 @@ export const PrHubLayer = Layer.effect(
               openPrs.set(repo.repoPath, { registration, ...choices });
           }
           for (const workspace of cached.value.workspaces)
-            if (workspace.cached)
+            if (
+              workspace.cached &&
+              (workspace.branch !== repo.defaultBranch ||
+                workspace.cached.explicit)
+            )
               associations.set(
                 workspaceIdentityKey(repo.repoPath, workspace.branch),
                 workspace.cached,
@@ -382,11 +387,24 @@ export const PrHubLayer = Layer.effect(
           registration.openPrs = true;
           for (const branch of branches) registration.branches.add(branch);
         }
-        if (reset.size === 0 && associations.size === 0 && openPrs.size === 0)
+        for (const repo of repos) {
+          if (repo.defaultBranch) {
+            const key = workspaceIdentityKey(repo.repoPath, repo.defaultBranch);
+            const entry = current.associations.get(key);
+            if (entry && !entry.explicit) excluded.add(key);
+          }
+        }
+        if (
+          reset.size === 0 &&
+          excluded.size === 0 &&
+          associations.size === 0 &&
+          openPrs.size === 0
+        )
           return;
         const nextAssociations = new Map(
           [...current.associations].filter(
-            ([key]) => !reset.has(key.slice(0, key.indexOf("\0"))),
+            ([key]) =>
+              !excluded.has(key) && !reset.has(key.slice(0, key.indexOf("\0"))),
           ),
         );
         for (const [key, entry] of associations) {

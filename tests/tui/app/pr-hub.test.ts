@@ -803,7 +803,7 @@ describe("PrHub discovery", () => {
     expect((await hub.prData()).get(master)?.number).toBe(1);
   });
 
-  test("keeps an explicit default branch link through online refreshes", async () => {
+  test("keeps an explicit default branch link through online refreshes until cleared", async () => {
     const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
     const branch = key(project.repoPath, "second");
     history = [rawPr(1, "CLOSED", "second"), rawPr(2, "OPEN", "second")];
@@ -815,6 +815,11 @@ describe("PrHub discovery", () => {
       explicit: true,
       pr: { number: 1, state: "CLOSED" },
     });
+
+    await hub.clearExplicit(project.repoPath, project.defaultBranch);
+    expect((await hub.state()).associations.has(branch)).toBe(false);
+    await poll(hub);
+    expect((await hub.state()).associations.has(branch)).toBe(false);
   });
 
   test("rehydrates the previous default branch when it changes offline", async () => {

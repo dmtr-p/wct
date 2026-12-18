@@ -174,6 +174,48 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
     }
   });
 
+  it("only restores explicit facts for the currently linked PR after an offline restart", () => {
+    const home = mkdtempSync(join(tmpdir(), "wct-relink-"));
+    const originalHome = process.env.HOME;
+    try {
+      process.env.HOME = home;
+      mkdirSync(join(home, ".wct"));
+      const db = new Database(join(home, ".wct", "wct.db"));
+      const pr = prFacts({ baseRepository: "owner/repo", number: 42 });
+      try {
+        runMigrations(db);
+        sqlSetExplicit(db, "/a", "master", pr);
+        sqlSetWorkspace(db, "/a", "master", {
+          pr,
+          explicit: true,
+          candidates: [],
+          newerOpenPr: null,
+          fetchedAt: 123,
+          lastError: null,
+        });
+      } finally {
+        db.close();
+      }
+      const relink = (baseRepository: string, number: number) => {
+        Effect.runSync(
+          livePrCacheService.setExplicit("/a", "master", {
+            baseRepository,
+            number,
+          }),
+        );
+        return Effect.runSync(
+          livePrCacheService.getHydration("/a", ["master"], false),
+        ).workspaces[0]?.cached;
+      };
+      expect(relink("owner/repo", 43)).toBeNull();
+      expect(relink("other/repo", 42)).toBeNull();
+      expect(relink("Owner/Repo", 42)?.pr?.number).toBe(42);
+    } finally {
+      process.env.HOME = originalHome;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("hydrates requested Workspaces and modal choices through one connection per batch", () => {
     const home = mkdtempSync(join(tmpdir(), "wct-hydration-"));
     const originalHome = process.env.HOME;

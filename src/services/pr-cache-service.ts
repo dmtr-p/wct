@@ -579,9 +579,16 @@ export const livePrCacheService: PrCacheServiceApi = PrCacheService.of({
         .transaction(() => ({
           workspaces: branches.map((branch) => {
             const cached = sqlGetWorkspace(db, repoPath, branch);
-            // A refresh started before unlinking can write stale facts afterward.
-            if (cached?.explicit && !sqlGetExplicit(db, repoPath, branch))
-              return { branch, cached: null };
+            // A refresh can write stale facts after a link changes or is cleared.
+            if (cached?.explicit) {
+              const link = sqlGetExplicit(db, repoPath, branch);
+              if (
+                !link ||
+                !cached.pr ||
+                prIdentity(cached.pr) !== prIdentity(link)
+              )
+                return { branch, cached: null };
+            }
             return { branch, cached };
           }),
           openPrs: includeOpenPrs ? sqlGetOpenPrs(db, repoPath) : null,

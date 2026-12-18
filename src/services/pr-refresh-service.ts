@@ -24,6 +24,7 @@ import {
   workspaceIdentityKey,
 } from "./identities";
 import {
+  type ClearPrTarget,
   PrCacheService,
   type PrCacheServiceApi,
   type PrDiscoverySnapshot,
@@ -74,6 +75,7 @@ export interface PrRefreshSession {
   clearExplicit: (
     path: string,
     branch: string,
+    target: ClearPrTarget,
   ) => Effect.Effect<void, WctError>;
 }
 export interface PrRefreshServiceApi {
@@ -464,10 +466,13 @@ function reconcileWorkspaces(
       if (!isCurrent()) continue;
 
       const found = new Map(
-        [...refreshed.entries].map(([branch, entry]) => [
-          workspaceIdentityKey(repoPath, branch),
-          entry,
-        ]),
+        [...refreshed.entries].map(([branch, entry]) => {
+          const link = byBranch.get(branch)?.explicit;
+          return [
+            workspaceIdentityKey(repoPath, branch),
+            link ? { ...entry, link } : entry,
+          ] as const;
+        }),
       );
       publishWorkspaceEntries(observer, repoPath, found, task.cacheError);
       flight.published = repo;
@@ -912,8 +917,8 @@ export const makePrRefreshService = Effect.gen(function* () {
             Effect.provideContext(context),
             Effect.andThen(() => refresh("action", path)),
           ),
-        clearExplicit: (path, branch) =>
-          PrCacheService.use((s) => s.clearExplicit(path, branch)).pipe(
+        clearExplicit: (path, branch, target) =>
+          PrCacheService.use((s) => s.clearExplicit(path, branch, target)).pipe(
             Effect.provideContext(context),
             Effect.andThen(() => refresh("action", path)),
           ),

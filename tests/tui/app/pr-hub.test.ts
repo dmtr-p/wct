@@ -379,7 +379,17 @@ function mount(repos: RepoInfo[], prCache: PrCacheServiceApi = cache) {
     setExplicit: (repoPath: string, branch: string, pr: PrFacts) =>
       run(PrHub.use((h) => h.setExplicit(repoPath, branch, pr))),
     clearExplicit: (repoPath: string, branch: string) =>
-      run(PrHub.use((h) => h.clearExplicit(repoPath, branch))),
+      run(
+        PrHub.use((h) =>
+          h.clearExplicit(repoPath, branch, {
+            registrationId: RegistrationId(repoPath),
+            link: explicitCache.get(key(repoPath, branch)) ?? {
+              baseRepository: base,
+              number: 1,
+            },
+          }),
+        ),
+      ),
     state,
     prData: async () => prData(await state()),
     waitForIdle: () =>

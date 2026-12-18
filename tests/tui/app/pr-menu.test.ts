@@ -62,6 +62,9 @@ function withAssociation(association: {
             pr: association.pr,
             candidates: association.candidates ?? [],
             explicit: association.explicit ?? false,
+            link: association.explicit
+              ? { baseRepository: PR.baseRepository, number: PR.number }
+              : undefined,
             newerOpenPr: null,
             fetchedAt: 1,
             lastError: null,
@@ -480,7 +483,15 @@ describe("PR associations from the menu", () => {
     const cleared = choose(opened, "clear");
     expect(cleared.model.prMenu).toBeNull();
     expect(commandArgs(cleared, WRITE)).toEqual({
-      write: { type: "clear", repoPath: REPO, branch: "feature" },
+      write: {
+        type: "clear",
+        repoPath: REPO,
+        branch: "feature",
+        target: {
+          registrationId: repo().id,
+          link: { baseRepository: PR.baseRepository, number: PR.number },
+        },
+      },
       outcome: "Cleared PR association for 'feature'",
     });
   });

@@ -293,17 +293,16 @@ function getAheadBehindImpl(
 function getBranchRefsImpl(cwd: string) {
   return Effect.gen(function* () {
     const symbolicRef = yield* Effect.orElseSucceed(
-      execProcess(
-        "git",
-        ["symbolic-ref", "refs/remotes/origin/HEAD", "--short"],
-        { cwd },
-      ).pipe(Effect.map((result) => result.stdout.trim())),
+      execProcess("git", ["symbolic-ref", "refs/remotes/origin/HEAD"], {
+        cwd,
+      }).pipe(Effect.map((result) => result.stdout.trim())),
       () => "",
     );
-    if (symbolicRef)
+    const prefix = "refs/remotes/origin/";
+    if (symbolicRef.startsWith(prefix))
       return {
         syncRef: symbolicRef,
-        defaultBranch: symbolicRef.replace(/^origin\//, ""),
+        defaultBranch: symbolicRef.slice(prefix.length),
       };
 
     for (const candidate of [

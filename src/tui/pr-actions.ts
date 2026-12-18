@@ -1,3 +1,4 @@
+import type { ClearPrTarget } from "../services/pr-cache-service";
 import {
   MERGE_METHODS,
   mergeBlocker,
@@ -13,6 +14,7 @@ interface WorkspaceTarget {
   branch: string;
   candidates: PrFacts[];
   explicit: boolean;
+  clearTarget?: ClearPrTarget;
 }
 
 export type PrActionTarget = WorkspaceTarget &

@@ -48,34 +48,37 @@ const PR_B: OpenPrChoice = {
 };
 
 describe("PrCacheService SQL helpers", { concurrent: false }, () => {
-  it.each([true, false])(
-    "clearing a link removes only explicit cached facts (explicit=%s)",
-    (explicit) => {
-      const db = makeDb();
-      try {
-        const pr = prFacts();
-        sqlSetExplicit(db, "/a", "master", {
-          baseRepository: pr.baseRepository,
-          number: pr.number,
-        });
-        sqlSetWorkspace(db, "/a", "master", {
-          pr,
-          explicit,
-          candidates: [],
-          newerOpenPr: null,
-          fetchedAt: 123,
-          lastError: null,
-        });
-        sqlClearExplicit(db, "/a", "master");
-        expect(sqlGetExplicit(db, "/a", "master")).toBeNull();
-        const cached = sqlGetWorkspace(db, "/a", "master");
-        if (explicit) expect(cached).toBeNull();
-        else expect(cached?.pr?.number).toBe(pr.number);
-      } finally {
-        db.close();
+  it("rejects a stale clear after relinking or replacing a registration", () => {
+    const db = makeDb();
+    try {
+      db.run("INSERT INTO registry VALUES ('current', '/a', 'repo', 0)");
+      const pr = prFacts();
+      const target = { registrationId: RegistrationId("current"), link: pr };
+      sqlSetExplicit(db, "/a", "master", pr);
+      sqlSetWorkspace(db, "/a", "master", {
+        pr,
+        explicit: true,
+        candidates: [pr],
+        newerOpenPr: null,
+        fetchedAt: 123,
+        lastError: null,
+      });
+      for (const stale of [
+        { ...target, registrationId: RegistrationId("old") },
+        { ...target, link: prFacts({ number: 99 }) },
+        { ...target, link: prFacts({ baseRepository: "other/repo" }) },
+      ]) {
+        expect(sqlClearExplicit(db, "/a", "master", stale)).toBe(false);
+        expect(sqlGetExplicit(db, "/a", "master")?.number).toBe(pr.number);
+        expect(sqlGetWorkspace(db, "/a", "master")?.pr?.number).toBe(pr.number);
       }
-    },
-  );
+      expect(sqlClearExplicit(db, "/a", "master", target)).toBe(true);
+      expect(sqlGetExplicit(db, "/a", "master")).toBeNull();
+      expect(sqlGetWorkspace(db, "/a", "master")?.candidates).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
 
   it.each(["null", "42", '"cached"', "true", "[]", "{invalid"])(
     "treats an invalid Workspace envelope as a miss: %s",
@@ -195,6 +198,13 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
         };
         sqlSetWorkspace(db, "/a", "master", entry);
         sqlSetWorkspace(db, "/a", "feature", { ...entry, explicit: false });
+        db.run("INSERT INTO registry VALUES ('current', '/a', 'repo', 0)");
+        sqlSetExplicit(db, "/a", "choices", pr);
+        sqlSetWorkspace(db, "/a", "choices", {
+          ...entry,
+          candidates: [prFacts({ number: 43 })],
+          newerOpenPr: 43,
+        });
         sqlSetExplicit(db, "/a", "unresolved", pr);
         sqlSetWorkspace(db, "/a", "unresolved", {
           ...entry,
@@ -220,6 +230,29 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
           livePrCacheService.getHydration("/a", [branch], false),
         ).workspaces[0]?.cached;
       };
+      expect(relink("choices", "other/repo", 7)).toMatchObject({
+        explicit: true,
+        link: { baseRepository: "other/repo", number: 7 },
+        pr: null,
+        newerOpenPr: null,
+        candidates: [{ number: 43 }],
+      });
+      Effect.runSync(
+        livePrCacheService.clearExplicit("/a", "choices", {
+          registrationId: RegistrationId("current"),
+          link: { baseRepository: "other/repo", number: 7 },
+        }),
+      );
+      expect(
+        Effect.runSync(
+          livePrCacheService.getHydration("/a", ["choices"], false),
+        ).workspaces[0]?.cached,
+      ).toMatchObject({
+        explicit: false,
+        pr: null,
+        newerOpenPr: null,
+        candidates: [{ number: 43 }],
+      });
       for (const branch of ["master", "feature"]) {
         expect(relink(branch, "owner/repo", 43)).toBeNull();
         expect(relink(branch, "other/repo", 42)).toBeNull();

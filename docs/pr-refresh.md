@@ -33,6 +33,10 @@ Destination. A branch name alone supplies candidates when the destination is
 unknown. Multiple matching open PRs require an explicit choice. Otherwise an
 open PR takes precedence over the most recently updated closed or merged PR.
 
+Clearing a link checks that the repository registration and linked PR still
+match the menu that requested the change. Changing or clearing a link leaves
+cached branch candidates available offline without restoring the old selection.
+
 Ordinary polls refresh explicitly linked open PRs by number in batches of up
 to 20. If another open candidate is already known, polls recheck the head to
 keep those choices current. A failed lookup by number preserves the linked

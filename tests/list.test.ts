@@ -230,14 +230,16 @@ describe("getBranchRefs", () => {
       await $`git update-ref refs/remotes/origin/trunk HEAD`
         .quiet()
         .cwd(repoDir);
+      await $`git branch origin/trunk HEAD`.quiet().cwd(repoDir);
       await $`git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk`
         .quiet()
         .cwd(repoDir);
       expect(await runBunPromise(getBranchRefs(repoDir))).toEqual({
-        syncRef: "origin/trunk",
+        syncRef: "refs/remotes/origin/trunk",
         defaultBranch: "trunk",
       });
     } finally {
+      await $`git update-ref -d refs/heads/origin/trunk`.quiet().cwd(repoDir);
       await $`git update-ref --no-deref -d refs/remotes/origin/HEAD`
         .quiet()
         .cwd(repoDir);

@@ -7,6 +7,7 @@ import {
   WorkspaceIdentityKeySchema,
 } from "../../services/identities";
 import { RepoInfo } from "../../services/local-observation-service";
+import { ClearPrTarget } from "../../services/pr-cache-service";
 import {
   makeMergeMenuLookup,
   MergeMethod,
@@ -358,6 +359,7 @@ export const AssociationWrite = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("clear"),
+    target: ClearPrTarget,
     repoPath: Schema.String,
     branch: Schema.String,
   }),
@@ -380,7 +382,7 @@ export class WritePrAssociation extends Command.Service<WritePrAssociation>()(
         ({ write, outcome }) =>
           (write.type === "set"
             ? hub.setExplicit(write.repoPath, write.branch, write.pr)
-            : hub.clearExplicit(write.repoPath, write.branch)
+            : hub.clearExplicit(write.repoPath, write.branch, write.target)
           ).pipe(
             Effect.match({
               onSuccess: () =>

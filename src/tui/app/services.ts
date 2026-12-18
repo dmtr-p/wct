@@ -25,6 +25,7 @@ import {
   RepoInfo,
 } from "../../services/local-observation-service";
 import {
+  type ClearPrTarget,
   PrCacheService,
   WorkspacePrEntry,
 } from "../../services/pr-cache-service";
@@ -226,6 +227,7 @@ export interface PrHubApi {
   readonly clearExplicit: (
     repoPath: string,
     branch: string,
+    target: ClearPrTarget,
   ) => Effect.Effect<void, WctError>;
 }
 export const PrHub = Context.Service<PrHubApi>("wct/tui/PrHub");
@@ -453,8 +455,8 @@ export const PrHubLayer = Layer.effect(
       refresh: (kind, repoPath) => session.refresh(kind, repoPath),
       setExplicit: (repoPath, branch, pr) =>
         session.setExplicit(repoPath, branch, pr),
-      clearExplicit: (repoPath, branch) =>
-        session.clearExplicit(repoPath, branch),
+      clearExplicit: (repoPath, branch, target) =>
+        session.clearExplicit(repoPath, branch, target),
     });
   }),
 );

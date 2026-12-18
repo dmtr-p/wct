@@ -8,6 +8,7 @@ import type {
 } from "./pr-cache-service";
 import { fetchPrDetails } from "./pr-details";
 import {
+  defaultBranchCandidates,
   normalizeGhPr,
   type PushDestination,
   resolveWorkspacePr,
@@ -20,6 +21,7 @@ import {
 } from "./pr-model";
 
 export interface PrRefreshWorkspace {
+  candidatesOnly?: boolean;
   branch: string;
   destination: PushDestination | null;
   destinationError: string | null;
@@ -109,8 +111,11 @@ export function refreshWorkspacePrs(
           continue;
         // A shared head needs history if any Workspace still lacks a match.
         if (
-          !force &&
-          (linked || previous?.state === "MERGED" || previous?.state === "OPEN")
+          workspace.candidatesOnly ||
+          (!force &&
+            (linked ||
+              previous?.state === "MERGED" ||
+              previous?.state === "OPEN"))
         ) {
           if (openOnlyBranches.has(branch)) continue;
           if (!branches.has(branch)) openOnly.add(branch);
@@ -449,7 +454,10 @@ export function refreshWorkspacePrs(
                 }
               : resolved.pr,
         };
-        entries.set(workspace.branch, entry);
+        entries.set(
+          workspace.branch,
+          workspace.candidatesOnly ? defaultBranchCandidates(entry) : entry,
+        );
       }
       const detailTargets = new Map<PrIdentity, PrFacts>();
       const associated = new Set<PrIdentity>();

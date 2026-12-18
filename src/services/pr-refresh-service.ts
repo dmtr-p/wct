@@ -24,12 +24,17 @@ import {
   workspaceIdentityKey,
 } from "./identities";
 import {
+  type ClearPrTarget,
   PrCacheService,
   type PrCacheServiceApi,
   type PrDiscoverySnapshot,
   type WorkspacePrEntry,
+  workspaceWithLink,
 } from "./pr-cache-service";
-import { resolvePushDestination } from "./pr-discovery";
+import {
+  defaultBranchCandidates,
+  resolvePushDestination,
+} from "./pr-discovery";
 import { OpenPrChoice, type PrFacts } from "./pr-model";
 import { refreshWorkspacePrs } from "./pr-refresh";
 
@@ -37,6 +42,7 @@ export interface PrRefreshRepository {
   id: RegistrationId;
   repoPath: string;
   error?: string;
+  defaultBranch?: string;
   worktrees: readonly {
     branch: string;
     path: string;
@@ -73,6 +79,7 @@ export interface PrRefreshSession {
   clearExplicit: (
     path: string,
     branch: string,
+    target: ClearPrTarget,
   ) => Effect.Effect<void, WctError>;
 }
 export interface PrRefreshServiceApi {
@@ -109,6 +116,7 @@ const sameRefreshInputs = Equivalence.make<PrRefreshRepository>(
     a.repoPath === b.repoPath &&
     a.id === b.id &&
     a.error === b.error &&
+    a.defaultBranch === b.defaultBranch &&
     sameWorktrees(a.worktrees, b.worktrees),
 );
 
@@ -117,6 +125,7 @@ function snapshotInputs(repo: PrRefreshRepository): PrRefreshRepository {
     repoPath: repo.repoPath,
     id: repo.id,
     error: repo.error,
+    defaultBranch: repo.defaultBranch,
     worktrees: repo.worktrees.map(({ branch, path, isMainWorktree }) => ({
       branch,
       path,
@@ -337,6 +346,7 @@ function reconcileWorkspaces(
         trees,
         ({ path, branch }) => {
           const { explicit = null, cached = null } = byBranch.get(branch) ?? {};
+          const candidatesOnly = branch === repo.defaultBranch && !explicit;
           return task.gitReads
             .withPermit(
               Effect.timeoutOption(
@@ -349,7 +359,11 @@ function reconcileWorkspaces(
                 branch,
                 destination: Option.getOrNull(destination),
                 explicit,
-                cached,
+                candidatesOnly,
+                cached:
+                  candidatesOnly && cached
+                    ? defaultBranchCandidates({ ...cached, explicit: false })
+                    : cached,
                 destinationError:
                   Option.isNone(destination) && !explicit
                     ? DESTINATION_TIMEOUT
@@ -458,11 +472,25 @@ function reconcileWorkspaces(
       if (!isCurrent()) continue;
 
       const found = new Map(
-        [...refreshed.entries].map(([branch, entry]) => [
-          workspaceIdentityKey(repoPath, branch),
-          entry,
-        ]),
+        [...refreshed.entries].map(([branch, entry]) => {
+          const link = byBranch.get(branch)?.explicit;
+          return [
+            workspaceIdentityKey(repoPath, branch),
+            link ? { ...entry, link } : entry,
+          ] as const;
+        }),
       );
+      if (repo.defaultBranch) {
+        const key = workspaceIdentityKey(repoPath, repo.defaultBranch);
+        const entry = found.get(key);
+        if (
+          entry &&
+          !entry.explicit &&
+          !entry.candidates.length &&
+          !entry.lastError
+        )
+          found.delete(key);
+      }
       publishWorkspaceEntries(observer, repoPath, found, task.cacheError);
       flight.published = repo;
       return;
@@ -906,9 +934,31 @@ export const makePrRefreshService = Effect.gen(function* () {
             Effect.provideContext(context),
             Effect.andThen(() => refresh("action", path)),
           ),
-        clearExplicit: (path, branch) =>
-          PrCacheService.use((s) => s.clearExplicit(path, branch)).pipe(
+        clearExplicit: (path, branch, target) =>
+          PrCacheService.use((s) => s.clearExplicit(path, branch, target)).pipe(
             Effect.provideContext(context),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                const repo = currentRepo(path);
+                if (repo?.id !== target.registrationId) return;
+                const running = inFlight.get(path);
+                if (running) running.cancelled = true;
+                const key = workspaceIdentityKey(path, branch);
+                observer.associations((previous) => {
+                  const entry = previous.get(key);
+                  if (!entry?.explicit) return previous;
+                  const next = new Map(previous);
+                  const cleared = workspaceWithLink(entry, null);
+                  const choices =
+                    cleared && branch === repo.defaultBranch
+                      ? defaultBranchCandidates(cleared)
+                      : cleared;
+                  if (choices?.candidates.length) next.set(key, choices);
+                  else next.delete(key);
+                  return next;
+                });
+              }),
+            ),
             Effect.andThen(() => refresh("action", path)),
           ),
       } satisfies PrRefreshSession;

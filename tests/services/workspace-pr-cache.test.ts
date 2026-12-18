@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "vitest";
 import { runMigrations } from "../../src/services/db";
+import { RegistrationId } from "../../src/services/identities";
 import {
   sqlClearExplicit,
   sqlGetExplicit,
@@ -109,7 +110,11 @@ describe("Workspace PR cache", () => {
       number: 2,
     });
     expect(sqlGetExplicit(database, "/a", "feature")?.number).toBe(2);
-    sqlClearExplicit(database, "/a", "feature");
+    database.run("INSERT INTO registry VALUES ('one', '/a', 'repo', 0)");
+    sqlClearExplicit(database, "/a", "feature", {
+      registrationId: RegistrationId("one"),
+      link: { baseRepository: "base/repo", number: 2 },
+    });
     expect(sqlGetExplicit(database, "/a", "feature")).toBeNull();
     database.close();
   });

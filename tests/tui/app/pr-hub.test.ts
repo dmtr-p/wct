@@ -379,7 +379,17 @@ function mount(repos: RepoInfo[], prCache: PrCacheServiceApi = cache) {
     setExplicit: (repoPath: string, branch: string, pr: PrFacts) =>
       run(PrHub.use((h) => h.setExplicit(repoPath, branch, pr))),
     clearExplicit: (repoPath: string, branch: string) =>
-      run(PrHub.use((h) => h.clearExplicit(repoPath, branch))),
+      run(
+        PrHub.use((h) =>
+          h.clearExplicit(repoPath, branch, {
+            registrationId: RegistrationId(repoPath),
+            link: explicitCache.get(key(repoPath, branch)) ?? {
+              baseRepository: base,
+              number: 1,
+            },
+          }),
+        ),
+      ),
     state,
     prData: async () => prData(await state()),
     waitForIdle: () =>
@@ -783,6 +793,134 @@ describe("PrHub hydration", () => {
 });
 
 describe("PrHub discovery", () => {
+  test("skips automatic matches on the default branch across refreshes", async () => {
+    const project = {
+      ...repoWithMainWorktree("master"),
+      defaultBranch: "master",
+    };
+    const master = key(project.repoPath, "master");
+    const second = key(project.repoPath, "second");
+    history = [rawPr(1, "CLOSED", "master"), rawPr(2, "OPEN", "second")];
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    await hub.refresh("manual");
+    expect(list.mock.calls.at(-1)?.[3]?.has("master")).toBe(true);
+    expect((await hub.state()).associations.has(master)).toBe(false);
+    expect((await hub.prData()).get(second)?.number).toBe(2);
+
+    await hub.update([{ ...project, defaultBranch: "second" }]);
+    expect((await hub.state()).associations.get(second)).toMatchObject({
+      pr: null,
+      candidates: [{ number: 2 }],
+    });
+    expect((await hub.prData()).get(master)?.number).toBe(1);
+  });
+
+  test("keeps an explicit default branch link through online refreshes until cleared", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const branch = key(project.repoPath, "second");
+    history = [rawPr(1, "CLOSED", "second"), rawPr(2, "OPEN", "second")];
+    explicitCache.set(branch, { baseRepository: base, number: 1 });
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    await hub.refresh("manual");
+    expect((await hub.state()).associations.get(branch)).toMatchObject({
+      explicit: true,
+      pr: { number: 1, state: "CLOSED" },
+    });
+
+    await hub.clearExplicit(project.repoPath, project.defaultBranch);
+    const choices = { pr: null, explicit: false, candidates: [{ number: 2 }] };
+    expect((await hub.state()).associations.get(branch)).toMatchObject(choices);
+    await poll(hub);
+    expect((await hub.state()).associations.get(branch)).toMatchObject(choices);
+  });
+
+  test("keeps open default branch candidates available online and offline", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const branch = key(project.repoPath, "second");
+    history = [
+      rawPr(1, "CLOSED", "second"),
+      rawPr(2, "OPEN", "second"),
+      rawPr(3, "OPEN", "second"),
+    ];
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    const choices = {
+      pr: null,
+      explicit: false,
+      candidates: [{ number: 3 }, { number: 2 }],
+    };
+    expect((await hub.state()).associations.get(branch)).toMatchObject(choices);
+    await hub.close();
+    baseError = "offline";
+    const restarted = mount([project]);
+    await restarted.waitForIdle();
+    expect((await restarted.state()).associations.get(branch)).toMatchObject(
+      choices,
+    );
+  });
+
+  test("clearing a default branch link survives a failed action refresh", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const branch = key(project.repoPath, "second");
+    history = [rawPr(1, "CLOSED", "second"), rawPr(2, "OPEN", "second")];
+    explicitCache.set(branch, { baseRepository: base, number: 1 });
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    expect((await hub.prData()).get(branch)?.number).toBe(1);
+    listError = "offline";
+    await hub.clearExplicit(project.repoPath, project.defaultBranch);
+    expect((await hub.state()).errors.get(project.repoPath)).toContain(
+      "offline",
+    );
+    const entry = (await hub.state()).associations.get(branch);
+    expect(entry).toMatchObject({
+      explicit: false,
+      pr: null,
+      candidates: [{ number: 2 }],
+    });
+    expect(entry?.link).toBeUndefined();
+  });
+
+  test("rehydrates the previous default branch when it changes offline", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const branch = key(project.repoPath, "second");
+    workspaceCache.set(branch, cachedWorkspace(1, "second"));
+    baseError = "offline";
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    await hub.update([project]);
+    expect(hydrationRead).toHaveBeenCalledTimes(1);
+    expect((await hub.state()).associations.has(branch)).toBe(false);
+
+    await hub.update([{ ...project, defaultBranch: "feature" }]);
+    expect(hydrationRead).toHaveBeenLastCalledWith(
+      project.repoPath,
+      ["second"],
+      false,
+    );
+    expect((await hub.prData()).get(branch)?.number).toBe(1);
+  });
+
+  test("only restores explicit default branch links while offline", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const branch = key(project.repoPath, "second");
+    const cached = cachedWorkspace(1, "second");
+    workspaceCache.set(branch, cached);
+    baseError = "offline";
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    expect((await hub.state()).associations.has(branch)).toBe(false);
+    await hub.close();
+
+    workspaceCache.set(branch, { ...cached, explicit: true });
+    explicitCache.set(branch, { baseRepository: base, number: 1 });
+    const linked = mount([project]);
+    await linked.waitForIdle();
+    expect((await linked.prData()).get(branch)?.number).toBe(1);
+  });
+
   test("automatically associates and persists main and linked worktree PRs", async () => {
     history = [
       rawPr(1),

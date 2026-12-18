@@ -462,7 +462,7 @@ export function buildTreeItems({
             });
           }
         }
-      } else if (association?.candidates.length) {
+      } else if (association?.candidates.length || association?.link) {
         const groupKey = `${workspaceKey}\0candidates`;
         const expanded = expandedPrKeys?.has(groupKey) ?? false;
         items.push({
@@ -470,8 +470,15 @@ export function buildTreeItems({
           repoIndex: ri,
           worktreeIndex: wi,
           detailKind: "candidate-group",
-          label: `${association.candidates.length} candidate PR${association.candidates.length === 1 ? "" : "s"}`,
-          meta: { groupKey, expanded },
+          label:
+            association.link && !association.candidates.length
+              ? `Linked PR: ${association.link.baseRepository}#${association.link.number}`
+              : `${association.candidates.length} candidate PR${association.candidates.length === 1 ? "" : "s"}`,
+          meta: {
+            groupKey,
+            expanded,
+            ...(association.candidates.length ? {} : { linkOnly: true }),
+          },
         });
         if (expanded)
           for (const candidate of association.candidates) {

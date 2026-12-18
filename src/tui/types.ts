@@ -100,7 +100,10 @@ export type TreeItem =
         candidate?: import("../services/pr-model").PrFacts;
       }
     >
-  | DetailItem<"candidate-group", { groupKey: string; expanded: boolean }>
+  | DetailItem<
+      "candidate-group",
+      { groupKey: string; expanded: boolean; linkOnly?: boolean }
+    >
   | DetailItem<
       "candidate",
       { groupKey: string; pr: import("../services/pr-model").PrFacts }

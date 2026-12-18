@@ -31,6 +31,7 @@ export const RepoInfo = Schema.Struct({
   project: Schema.String,
   worktrees: Schema.mutable(Schema.Array(WorktreeInfo)),
   profileNames: Schema.mutable(Schema.Array(Schema.String)),
+  defaultBranch: Schema.optional(Schema.String),
   baseBranch: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
 });
@@ -146,7 +147,7 @@ interface RepositoryObservationDeps {
   listWorktrees: (
     path: string,
   ) => Effect.Effect<import("./worktree-service").Worktree[], WctError>;
-  getDefaultBranch: (path: string) => Effect.Effect<string | null, WctError>;
+  getBranchRefs: WorktreeService["getBranchRefs"];
   getChangedFileCount: (
     path: string,
     options?: import("./worktree-service").WorktreeStatusOptions,
@@ -184,10 +185,10 @@ export const inspectRepository = (
       ...(config.base_branch ? { baseBranch: config.base_branch } : {}),
     };
     return yield* Effect.gen(function* () {
-      const [trees, defaultBranch] = yield* Effect.all(
+      const [trees, { syncRef, defaultBranch }] = yield* Effect.all(
         [
           deps.listWorktrees(item.repo_path),
-          deps.getDefaultBranch(item.repo_path),
+          deps.getBranchRefs(item.repo_path),
         ],
         { concurrency: "unbounded" },
       );
@@ -203,9 +204,9 @@ export const inspectRepository = (
                       .getChangedFileCount(tree.path, { logWarnings: false })
                       .pipe(Effect.orElseSucceed(() => 0))
                   : Effect.succeed(0),
-                exists && defaultBranch
+                exists && syncRef
                   ? deps
-                      .getAheadBehind(tree.path, defaultBranch, {
+                      .getAheadBehind(tree.path, syncRef, {
                         logWarnings: false,
                       })
                       .pipe(Effect.orElseSucceed(() => null))
@@ -224,7 +225,11 @@ export const inspectRepository = (
           }),
         { concurrency: LOCAL_OBSERVATION_LIMIT },
       );
-      return { ...configured, worktrees };
+      return {
+        ...configured,
+        worktrees,
+        ...(defaultBranch ? { defaultBranch } : {}),
+      };
     }).pipe(
       Effect.orElseSucceed(() => ({
         ...configured,

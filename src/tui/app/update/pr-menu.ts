@@ -127,6 +127,9 @@ export function openPrActionsForItem(
     branch: wt.branch,
     candidates: association?.candidates ?? [],
     explicit: association?.explicit === true,
+    clearTarget: association?.link
+      ? { registrationId: repo.id, link: association.link }
+      : undefined,
   };
   if (item.detailKind === "candidate-group")
     return openPrMenu(model, { ...target, kind: "group" });
@@ -266,9 +269,21 @@ function choosePrMenuOption(model: AppModel, id: string): Transition {
       RefreshPrs.make({ kind: "action", repoPath: target.repoPath }),
     );
   if (id === "clear") {
+    if (!target.clearTarget)
+      return to(
+        withError(
+          closePrMenu(model),
+          "Refresh before clearing the PR association.",
+        ),
+      );
     const written = writeAssociation(
       closePrMenu(model),
-      { type: "clear", repoPath: target.repoPath, branch: target.branch },
+      {
+        type: "clear",
+        repoPath: target.repoPath,
+        branch: target.branch,
+        target: target.clearTarget,
+      },
       `Cleared PR association for '${target.branch}'`,
     );
     return written;

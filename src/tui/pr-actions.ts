@@ -1,3 +1,4 @@
+import type { ClearPrTarget } from "../services/pr-cache-service";
 import {
   MERGE_METHODS,
   mergeBlocker,
@@ -13,6 +14,7 @@ interface WorkspaceTarget {
   branch: string;
   candidates: PrFacts[];
   explicit: boolean;
+  clearTarget?: ClearPrTarget;
 }
 
 export type PrActionTarget = WorkspaceTarget &
@@ -148,7 +150,8 @@ export function prMenuOptions(menu: PrMenuState | null): PrMenuOption[] {
     }
     case "actions": {
       const options: PrMenuOption[] = [
-        ...(target.kind === "group" || target.explicit
+        ...((target.kind === "group" && target.candidates.length > 0) ||
+        (target.kind !== "group" && target.explicit)
           ? [
               {
                 id: "choose",

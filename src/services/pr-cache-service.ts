@@ -2,7 +2,11 @@ import type { Database } from "bun:sqlite";
 import { Context, Effect, Schema } from "effect";
 import { commandError, type WctError } from "../errors";
 import { withDb, withDbEffect } from "./db";
-import type { PrIdentity, RegistrationId } from "./identities";
+import {
+  type PrIdentity,
+  type RegistrationId,
+  RegistrationIdSchema,
+} from "./identities";
 import { hydratePrFacts, OpenPrChoice, PrFacts, prIdentity } from "./pr-model";
 
 export interface CachedPrEntry {
@@ -21,20 +25,28 @@ export interface PrDiscoverySnapshot {
   fetchedAt: number;
 }
 
+const ExplicitPrAssociation = Schema.Struct({
+  baseRepository: Schema.String,
+  number: Schema.Finite,
+});
+export type ExplicitPrAssociation = typeof ExplicitPrAssociation.Type;
+
+export const ClearPrTarget = Schema.Struct({
+  registrationId: RegistrationIdSchema,
+  link: ExplicitPrAssociation,
+});
+export type ClearPrTarget = typeof ClearPrTarget.Type;
+
 export const WorkspacePrEntry = Schema.Struct({
   pr: Schema.NullOr(PrFacts),
   candidates: Schema.mutable(Schema.Array(PrFacts)),
   newerOpenPr: Schema.NullOr(Schema.Finite),
   explicit: Schema.optional(Schema.Boolean),
+  link: Schema.optional(ExplicitPrAssociation),
   fetchedAt: Schema.Finite,
   lastError: Schema.NullOr(Schema.String),
 });
 export type WorkspacePrEntry = typeof WorkspacePrEntry.Type;
-
-export interface ExplicitPrAssociation {
-  baseRepository: string;
-  number: number;
-}
 
 export interface WorkspacePrInput {
   branch: string;
@@ -95,6 +107,7 @@ export interface PrCacheServiceApi {
   clearExplicit: (
     repoPath: string,
     branch: string,
+    target: ClearPrTarget,
   ) => Effect.Effect<void, WctError>;
   setOpenPrs: (
     repoPath: string,
@@ -475,11 +488,39 @@ export function sqlClearExplicit(
   db: Database,
   repoPath: string,
   branch: string,
-): void {
-  db.run(
-    "DELETE FROM workspace_pr_association WHERE repo_path = ? AND branch = ?",
-    [repoPath, branch],
-  );
+  target: ClearPrTarget,
+): boolean {
+  let cleared = false;
+  sqlOwnedWrite(db, repoPath, target.registrationId, () => {
+    const current = sqlGetExplicit(db, repoPath, branch);
+    if (!current || prIdentity(current) !== prIdentity(target.link)) return;
+    db.run(
+      "DELETE FROM workspace_pr_association WHERE repo_path = ? AND branch = ?",
+      [repoPath, branch],
+    );
+    cleared = true;
+  });
+  return cleared;
+}
+
+export function workspaceWithLink(
+  cached: WorkspacePrEntry | null,
+  link: ExplicitPrAssociation | null,
+): WorkspacePrEntry | null {
+  if (!link && !cached?.explicit) return cached;
+  if (link && cached?.pr && prIdentity(cached.pr) === prIdentity(link))
+    return { ...cached, explicit: true, link };
+  // Branch choices and the saved link are usable without selected PR facts.
+  if (!link && !cached?.candidates.length) return null;
+  return {
+    pr: null,
+    candidates: cached?.candidates ?? [],
+    newerOpenPr: null,
+    explicit: !!link,
+    ...(link ? { link } : {}),
+    fetchedAt: cached?.fetchedAt ?? 0,
+    lastError: cached?.lastError ?? null,
+  };
 }
 
 const isOpenPrChoice = Schema.is(OpenPrChoice);
@@ -572,7 +613,10 @@ export const livePrCacheService: PrCacheServiceApi = PrCacheService.of({
         .transaction(() => ({
           workspaces: branches.map((branch) => ({
             branch,
-            cached: sqlGetWorkspace(db, repoPath, branch),
+            cached: workspaceWithLink(
+              sqlGetWorkspace(db, repoPath, branch),
+              sqlGetExplicit(db, repoPath, branch),
+            ),
           })),
           openPrs: includeOpenPrs ? sqlGetOpenPrs(db, repoPath) : null,
         }))
@@ -620,8 +664,21 @@ export const livePrCacheService: PrCacheServiceApi = PrCacheService.of({
     prCacheDb("setExplicit", (db) =>
       sqlSetExplicit(db, repoPath, branch, association),
     ),
-  clearExplicit: (repoPath, branch) =>
-    prCacheDb("clearExplicit", (db) => sqlClearExplicit(db, repoPath, branch)),
+  clearExplicit: (repoPath, branch, target) =>
+    prCacheDb("clearExplicit", (db) =>
+      sqlClearExplicit(db, repoPath, branch, target),
+    ).pipe(
+      Effect.flatMap((cleared) =>
+        cleared
+          ? Effect.void
+          : Effect.fail(
+              commandError(
+                "pr_error",
+                "The repository or PR link changed. Refresh before clearing the association.",
+              ),
+            ),
+      ),
+    ),
   setOpenPrs: (repoPath, prs, baseRepository, registrationId) =>
     prCacheDb("setOpenPrs", (db) => {
       sqlOwnedWrite(db, repoPath, registrationId, () =>

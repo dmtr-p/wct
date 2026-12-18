@@ -72,7 +72,12 @@ export interface WorktreeService {
     ref: string,
     options?: WorktreeStatusOptions,
   ) => Effect.Effect<{ ahead: number; behind: number } | null, WctError>;
-  getDefaultBranch: (cwd: string) => Effect.Effect<string | null, WctError>;
+  getBranchRefs: (
+    cwd: string,
+  ) => Effect.Effect<
+    { syncRef: string | null; defaultBranch?: string },
+    WctError
+  >;
   listBranches: (cwd: string) => Effect.Effect<string[], WctError>;
 }
 
@@ -285,17 +290,20 @@ function getAheadBehindImpl(
   );
 }
 
-function getDefaultBranchImpl(cwd: string) {
+function getBranchRefsImpl(cwd: string) {
   return Effect.gen(function* () {
     const symbolicRef = yield* Effect.orElseSucceed(
-      execProcess(
-        "git",
-        ["symbolic-ref", "refs/remotes/origin/HEAD", "--short"],
-        { cwd },
-      ).pipe(Effect.map((result) => result.stdout.trim())),
+      execProcess("git", ["symbolic-ref", "refs/remotes/origin/HEAD"], {
+        cwd,
+      }).pipe(Effect.map((result) => result.stdout.trim())),
       () => "",
     );
-    if (symbolicRef) return symbolicRef;
+    const prefix = "refs/remotes/origin/";
+    if (symbolicRef.startsWith(prefix))
+      return {
+        syncRef: symbolicRef,
+        defaultBranch: symbolicRef.slice(prefix.length),
+      };
 
     for (const candidate of [
       "origin/main",
@@ -308,9 +316,9 @@ function getDefaultBranchImpl(cwd: string) {
         ["rev-parse", "--verify", candidate],
         { cwd },
       ).pipe(Effect.map((result) => result.success));
-      if (exists) return candidate;
+      if (exists) return { syncRef: candidate };
     }
-    return null;
+    return { syncRef: null };
   });
 }
 
@@ -608,7 +616,7 @@ export const liveWorktreeService: WorktreeServiceImplementation = {
     ),
   getChangedFileCount: getChangedFileCountImpl,
   getAheadBehind: getAheadBehindImpl,
-  getDefaultBranch: getDefaultBranchImpl,
+  getBranchRefs: getBranchRefsImpl,
   listBranches: listBranchesImpl,
 };
 

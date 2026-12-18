@@ -25,9 +25,11 @@ import {
   RepoInfo,
 } from "../../services/local-observation-service";
 import {
+  type ClearPrTarget,
   PrCacheService,
   WorkspacePrEntry,
 } from "../../services/pr-cache-service";
+import { defaultBranchCandidates } from "../../services/pr-discovery";
 import { OpenPrChoice, type PrFacts } from "../../services/pr-model";
 import {
   PrRefreshService,
@@ -226,6 +228,7 @@ export interface PrHubApi {
   readonly clearExplicit: (
     repoPath: string,
     branch: string,
+    target: ClearPrTarget,
   ) => Effect.Effect<void, WctError>;
 }
 export const PrHub = Context.Service<PrHubApi>("wct/tui/PrHub");
@@ -233,6 +236,7 @@ export const PrHub = Context.Service<PrHubApi>("wct/tui/PrHub");
 interface HydratedRegistration {
   id: RegistrationId;
   branches: Set<string>;
+  defaultBranch?: string;
   openPrs: boolean;
   base?: string;
   cachedChoices?: { baseRepository: string; payload: OpenPrChoice[] };
@@ -323,6 +327,7 @@ export const PrHubLayer = Layer.effect(
     const hydrate = (repos: readonly RepoInfo[]) =>
       Effect.gen(function* () {
         const reset = new Set<string>();
+        const excluded = new Set<WorkspaceIdentityKey>();
         const associations = new Map<WorkspaceIdentityKey, WorkspacePrEntry>();
         const openPrs = new Map<
           string,
@@ -346,6 +351,13 @@ export const PrHubLayer = Layer.effect(
               : { id: repo.id, branches: new Set<string>(), openPrs: false };
           if (previous && previous !== registration) reset.add(repo.repoPath);
           processed.set(repo.repoPath, registration);
+          // Recheck suppressed matches only when the branch becomes eligible again.
+          if (
+            registration.defaultBranch &&
+            registration.defaultBranch !== repo.defaultBranch
+          )
+            registration.branches.delete(registration.defaultBranch);
+          registration.defaultBranch = repo.defaultBranch;
           const presentBranches = new Set(
             repo.worktrees.map((wt) => wt.branch),
           );
@@ -373,20 +385,48 @@ export const PrHubLayer = Layer.effect(
             else if (registration.base === choices.baseRepository)
               openPrs.set(repo.repoPath, { registration, ...choices });
           }
-          for (const workspace of cached.value.workspaces)
-            if (workspace.cached)
-              associations.set(
-                workspaceIdentityKey(repo.repoPath, workspace.branch),
-                workspace.cached,
-              );
+          for (const workspace of cached.value.workspaces) {
+            if (!workspace.cached) continue;
+            const entry =
+              workspace.branch === repo.defaultBranch
+                ? defaultBranchCandidates(workspace.cached)
+                : workspace.cached;
+            if (
+              workspace.branch === repo.defaultBranch &&
+              !entry.explicit &&
+              !entry.candidates.length
+            )
+              continue;
+            associations.set(
+              workspaceIdentityKey(repo.repoPath, workspace.branch),
+              entry,
+            );
+          }
           registration.openPrs = true;
           for (const branch of branches) registration.branches.add(branch);
         }
-        if (reset.size === 0 && associations.size === 0 && openPrs.size === 0)
+        for (const repo of repos) {
+          if (repo.defaultBranch) {
+            const key = workspaceIdentityKey(repo.repoPath, repo.defaultBranch);
+            const entry = current.associations.get(key);
+            if (!entry || entry.explicit || reset.has(repo.repoPath)) continue;
+            const choices = defaultBranchCandidates(entry);
+            if (choices === entry) continue;
+            excluded.add(key);
+            if (choices.candidates.length) associations.set(key, choices);
+          }
+        }
+        if (
+          reset.size === 0 &&
+          excluded.size === 0 &&
+          associations.size === 0 &&
+          openPrs.size === 0
+        )
           return;
         const nextAssociations = new Map(
           [...current.associations].filter(
-            ([key]) => !reset.has(key.slice(0, key.indexOf("\0"))),
+            ([key]) =>
+              !excluded.has(key) && !reset.has(key.slice(0, key.indexOf("\0"))),
           ),
         );
         for (const [key, entry] of associations) {
@@ -427,8 +467,8 @@ export const PrHubLayer = Layer.effect(
       refresh: (kind, repoPath) => session.refresh(kind, repoPath),
       setExplicit: (repoPath, branch, pr) =>
         session.setExplicit(repoPath, branch, pr),
-      clearExplicit: (repoPath, branch) =>
-        session.clearExplicit(repoPath, branch),
+      clearExplicit: (repoPath, branch, target) =>
+        session.clearExplicit(repoPath, branch, target),
     });
   }),
 );

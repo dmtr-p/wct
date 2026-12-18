@@ -76,6 +76,7 @@ export interface GitHubService {
     owner: string,
     repo: string,
     cwd?: string,
+    branch?: string,
   ) => Effect.Effect<string | null, WctError>;
   /** Opens a PR in the browser; a URL also covers PRs outside the checkout. */
   openPrInBrowser: (
@@ -677,13 +678,35 @@ export const liveGitHubService: GitHubServiceImplementation = {
         ),
       ),
     ),
-  findRemoteForRepo: (owner, repo, cwd) =>
+  findRemoteForRepo: (owner, repo, cwd, branch) =>
     Effect.gen(function* () {
       const result = yield* Effect.orElseSucceed(
         execProcess("git", ["remote", "-v"], cwd ? { cwd } : undefined),
         () => null,
       );
       if (!result) return null;
+      // Prefer the branch's own remote only after verifying its fetch URL.
+      if (branch) {
+        const tracked = yield* execProcess(
+          "git",
+          ["config", "--get", `branch.${branch}.remote`],
+          cwd ? { cwd } : undefined,
+        ).pipe(
+          Effect.map(({ stdout }) => stdout.trim()),
+          Effect.orElseSucceed(() => ""),
+        );
+        if (tracked) {
+          const urls = result.stdout
+            .split("\n")
+            .filter((line) => line.split(/\s+/, 1)[0] === tracked)
+            .join("\n");
+          if (
+            findMatchingRemote(urls, owner, repo) ||
+            (yield* findSshAliasRemote(urls, owner, repo, cwd))
+          )
+            return tracked;
+        }
+      }
       const direct = findMatchingRemote(result.stdout, owner, repo);
       if (direct) return direct;
       return yield* findSshAliasRemote(result.stdout, owner, repo, cwd);

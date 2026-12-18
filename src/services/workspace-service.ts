@@ -757,7 +757,7 @@ function resolveOpenIntent(
           "Cannot verify the PR head repository. Check that the repository is accessible.",
         );
       const existingRemote = yield* GitHubService.use((service) =>
-        service.findRemoteForRepo(headOwner, headRepo, cwd),
+        service.findRemoteForRepo(headOwner, headRepo, cwd, resolvedBranch),
       );
       const remote = existingRemote ?? headOwner;
       if (!existingRemote) {

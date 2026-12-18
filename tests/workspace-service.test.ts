@@ -688,6 +688,8 @@ describe("WorkspaceService open", () => {
         "user.name=Test",
         "-c",
         "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
         "commit",
         "--allow-empty",
         "-m",
@@ -695,14 +697,18 @@ describe("WorkspaceService open", () => {
       );
     await git("switch", "-c", "existing-local");
     await commit();
-    await git("update-ref", "refs/remotes/alice-fork/existing-local", "HEAD");
+    await git("remote", "add", "origin", "https://github.com/alice/wct.git");
+    await git("update-ref", "refs/remotes/origin/existing-local", "HEAD");
     if (upstream) {
-      await git(
-        "remote",
-        "add",
-        upstream,
-        `https://github.com/${upstream}/wct.git`,
-      );
+      if (upstream !== "origin") {
+        const owner = upstream === "other" ? "other" : "alice";
+        await git("remote", "add", upstream, `git@github.com:${owner}/wct.git`);
+        await git(
+          "update-ref",
+          `refs/remotes/${upstream}/existing-local`,
+          "HEAD",
+        );
+      }
       await git("config", "branch.existing-local.remote", upstream);
       await git(
         "config",
@@ -756,7 +762,6 @@ describe("WorkspaceService open", () => {
                     headOwner: "alice",
                     headRepo: "wct",
                   }),
-                findRemoteForRepo: () => Effect.succeed("alice-fork"),
                 fetchBranch: () => Effect.void,
               },
               worktree: makeWorktreeService({ createWorktree }),
@@ -781,7 +786,8 @@ describe("WorkspaceService open", () => {
   );
 
   test.each([
-    ["matching upstream with local commits", "alice-fork", true],
+    ["matching upstream with local commits", "origin", true],
+    ["equivalent fetch remotes", "upstream", true],
     ["matching untracked tip", undefined, false],
   ] as const)(
     "resolves PR URLs and reuses an existing local branch with %s",
@@ -803,7 +809,6 @@ describe("WorkspaceService open", () => {
               headRepo: "wct",
             };
           }),
-        findRemoteForRepo: () => Effect.succeed("alice-fork"),
         addForkRemote: () => Effect.die("existing remote should be reused"),
         fetchBranch: (branch, remote) =>
           Effect.sync(() => {
@@ -839,7 +844,7 @@ describe("WorkspaceService open", () => {
       expect(calls).toEqual([
         "resolve:42",
         "resolve:42",
-        "fetch:alice-fork/existing-local",
+        `fetch:${upstream ?? "origin"}/existing-local`,
         "exists:existing-local",
         "create:existing-local:true:none",
       ]);

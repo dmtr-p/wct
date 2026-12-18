@@ -74,7 +74,7 @@ export const measureObservationOverlap = Effect.gen(function* () {
   const worktree = yield* makeWorktreeService({
     ...liveWorktreeService,
     listWorktrees: () => read(trees),
-    getDefaultBranch: () => read("main"),
+    getBranchRefs: () => read({ syncRef: "main" }),
     getChangedFileCount: () => read(0),
     getAheadBehind: () => read(null),
   }).pipe(

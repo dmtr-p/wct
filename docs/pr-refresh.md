@@ -22,7 +22,9 @@ Automatic matching skips the local Git default branch in any worktree, including
 when loading cached matches. Explicit links still apply. PRs targeting the
 default branch remain eligible on their source branches.
 
-The TUI reads the clone's `origin/HEAD` during local inspection. If the remote
+The TUI reads the clone's `origin/HEAD` during local inspection. If it is
+unavailable, sync status can still use a conventional branch name, but all
+branches remain eligible for automatic PR matching. If the remote
 default changes, fetch the new branch and run `git remote set-head origin -a`
 to update the clone. The next local inspection picks up the change.
 

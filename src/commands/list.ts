@@ -52,11 +52,11 @@ export function listCommand(opts?: {
       { concurrency: 1 },
     );
     const sessions = sessionsList ?? [];
-    const defaultBranch = mainRepoPath
+    const { syncRef } = mainRepoPath
       ? yield* WorktreeService.use((service) =>
-          service.getDefaultBranch(mainRepoPath),
+          service.getBranchRefs(mainRepoPath),
         )
-      : null;
+      : { syncRef: null };
 
     const cwd = process.cwd();
     const worktreeData = yield* Effect.mapError(
@@ -79,13 +79,9 @@ export function listCommand(opts?: {
                 WorktreeService.use((service) =>
                   service.getChangedFileCount(wt.path, statusOptions),
                 ),
-                defaultBranch
+                syncRef
                   ? WorktreeService.use((service) =>
-                      service.getAheadBehind(
-                        wt.path,
-                        defaultBranch,
-                        statusOptions,
-                      ),
+                      service.getAheadBehind(wt.path, syncRef, statusOptions),
                     )
                   : Effect.succeed(null),
               ],

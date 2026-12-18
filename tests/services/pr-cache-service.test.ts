@@ -174,7 +174,7 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
     }
   });
 
-  it("only restores explicit facts for the currently linked PR after an offline restart", () => {
+  it("honors the saved link when restoring PR facts after an offline restart", () => {
     const home = mkdtempSync(join(tmpdir(), "wct-relink-"));
     const originalHome = process.env.HOME;
     try {
@@ -185,31 +185,59 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
       try {
         runMigrations(db);
         sqlSetExplicit(db, "/a", "master", pr);
-        sqlSetWorkspace(db, "/a", "master", {
+        const entry = {
           pr,
           explicit: true,
           candidates: [],
           newerOpenPr: null,
           fetchedAt: 123,
           lastError: null,
+        };
+        sqlSetWorkspace(db, "/a", "master", entry);
+        sqlSetWorkspace(db, "/a", "feature", { ...entry, explicit: false });
+        sqlSetExplicit(db, "/a", "unresolved", pr);
+        sqlSetWorkspace(db, "/a", "unresolved", {
+          ...entry,
+          pr: null,
+          candidates: [prFacts({ number: 43 })],
+          lastError: "offline",
         });
       } finally {
         db.close();
       }
-      const relink = (baseRepository: string, number: number) => {
+      const relink = (
+        branch: string,
+        baseRepository: string,
+        number: number,
+      ) => {
         Effect.runSync(
-          livePrCacheService.setExplicit("/a", "master", {
+          livePrCacheService.setExplicit("/a", branch, {
             baseRepository,
             number,
           }),
         );
         return Effect.runSync(
-          livePrCacheService.getHydration("/a", ["master"], false),
+          livePrCacheService.getHydration("/a", [branch], false),
         ).workspaces[0]?.cached;
       };
-      expect(relink("owner/repo", 43)).toBeNull();
-      expect(relink("other/repo", 42)).toBeNull();
-      expect(relink("Owner/Repo", 42)?.pr?.number).toBe(42);
+      for (const branch of ["master", "feature"]) {
+        expect(relink(branch, "owner/repo", 43)).toBeNull();
+        expect(relink(branch, "other/repo", 42)).toBeNull();
+        expect(relink(branch, "Owner/Repo", 42)).toMatchObject({
+          explicit: true,
+          pr: { number: 42 },
+        });
+      }
+      expect(
+        Effect.runSync(
+          livePrCacheService.getHydration("/a", ["unresolved"], false),
+        ).workspaces[0]?.cached,
+      ).toMatchObject({
+        explicit: true,
+        pr: null,
+        candidates: [{ number: 43 }],
+        lastError: "offline",
+      });
     } finally {
       process.env.HOME = originalHome;
       rmSync(home, { recursive: true, force: true });

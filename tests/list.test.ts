@@ -46,9 +46,9 @@ function getAheadBehind(
   );
 }
 
-function getDefaultBranch(repoPath: string) {
+function getBranchRefs(repoPath: string) {
   return withTestServices(
-    WorktreeService.use((service) => service.getDefaultBranch(repoPath)),
+    WorktreeService.use((service) => service.getBranchRefs(repoPath)),
   );
 }
 
@@ -198,7 +198,7 @@ describe("getAheadBehind", { concurrent: false }, () => {
   });
 });
 
-describe("getDefaultBranch", () => {
+describe("getBranchRefs", () => {
   let repoDir: string;
 
   beforeAll(async () => {
@@ -217,8 +217,33 @@ describe("getDefaultBranch", () => {
   });
 
   test("detects main branch via fallback", async () => {
-    const branch = await runBunPromise(getDefaultBranch(repoDir));
-    expect(branch).toBe("main");
+    const branch = await runBunPromise(getBranchRefs(repoDir));
+    expect(branch).toEqual({ syncRef: "main" });
+  });
+
+  test("only origin HEAD identifies the default branch for PR matching", async () => {
+    await $`git update-ref refs/remotes/origin/main HEAD`.quiet().cwd(repoDir);
+    try {
+      expect(await runBunPromise(getBranchRefs(repoDir))).toEqual({
+        syncRef: "origin/main",
+      });
+      await $`git update-ref refs/remotes/origin/trunk HEAD`
+        .quiet()
+        .cwd(repoDir);
+      await $`git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk`
+        .quiet()
+        .cwd(repoDir);
+      expect(await runBunPromise(getBranchRefs(repoDir))).toEqual({
+        syncRef: "origin/trunk",
+        defaultBranch: "trunk",
+      });
+    } finally {
+      await $`git update-ref --no-deref -d refs/remotes/origin/HEAD`
+        .quiet()
+        .cwd(repoDir);
+      await $`git update-ref -d refs/remotes/origin/main`.quiet().cwd(repoDir);
+      await $`git update-ref -d refs/remotes/origin/trunk`.quiet().cwd(repoDir);
+    }
   });
 
   test("detects master branch via fallback", async () => {
@@ -233,8 +258,8 @@ describe("getDefaultBranch", () => {
       .quiet()
       .cwd(masterRepoDir);
 
-    const branch = await runBunPromise(getDefaultBranch(masterRepoDir));
-    expect(branch).toBe("master");
+    const branch = await runBunPromise(getBranchRefs(masterRepoDir));
+    expect(branch).toEqual({ syncRef: "master" });
 
     await rm(masterRepoDir, { recursive: true, force: true });
   });
@@ -251,8 +276,8 @@ describe("getDefaultBranch", () => {
       .quiet()
       .cwd(trunkRepoDir);
 
-    const branch = await runBunPromise(getDefaultBranch(trunkRepoDir));
-    expect(branch).toBeNull();
+    const branch = await runBunPromise(getBranchRefs(trunkRepoDir));
+    expect(branch).toEqual({ syncRef: null });
 
     await rm(trunkRepoDir, { recursive: true, force: true });
   });

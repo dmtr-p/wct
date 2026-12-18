@@ -50,7 +50,8 @@ function deps(
     pathExists: () => true,
     getConfig: () => Effect.succeed({}),
     listWorktrees: () => Effect.succeed([worktreeOf("/repo", "main")]),
-    getDefaultBranch: () => Effect.succeed("origin/main"),
+    getBranchRefs: () =>
+      Effect.succeed({ syncRef: "origin/main", defaultBranch: "main" }),
     getChangedFileCount: () => Effect.succeed(2),
     getAheadBehind: () => Effect.succeed({ ahead: 1, behind: 0 }),
     ...overrides,
@@ -207,7 +208,7 @@ describe("LocalObservationService repositories", () => {
           const worktree = yield* makeWorktreeService({
             ...liveWorktreeService,
             listWorktrees: () => Effect.succeed(worktrees),
-            getDefaultBranch: () => Effect.succeed("main"),
+            getBranchRefs: () => Effect.succeed({ syncRef: "main" }),
             getChangedFileCount: (path, options) =>
               Effect.sync(() => {
                 statusCalls.push([path, options]);

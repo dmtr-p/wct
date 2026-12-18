@@ -579,17 +579,15 @@ export const livePrCacheService: PrCacheServiceApi = PrCacheService.of({
         .transaction(() => ({
           workspaces: branches.map((branch) => {
             const cached = sqlGetWorkspace(db, repoPath, branch);
+            if (!cached) return { branch, cached: null };
             // A refresh can write stale facts after a link changes or is cleared.
-            if (cached?.explicit) {
-              const link = sqlGetExplicit(db, repoPath, branch);
-              if (
-                !link ||
-                !cached.pr ||
-                prIdentity(cached.pr) !== prIdentity(link)
-              )
-                return { branch, cached: null };
-            }
-            return { branch, cached };
+            const link = sqlGetExplicit(db, repoPath, branch);
+            if (!link)
+              return { branch, cached: cached.explicit ? null : cached };
+            if (cached.pr && prIdentity(cached.pr) !== prIdentity(link))
+              return { branch, cached: null };
+            // Discovery can succeed even when the linked PR lookup fails.
+            return { branch, cached: { ...cached, explicit: true } };
           }),
           openPrs: includeOpenPrs ? sqlGetOpenPrs(db, repoPath) : null,
         }))

@@ -803,6 +803,40 @@ describe("PrHub discovery", () => {
     expect((await hub.prData()).get(master)?.number).toBe(1);
   });
 
+  test("keeps an explicit default branch link through online refreshes", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const branch = key(project.repoPath, "second");
+    history = [rawPr(1, "CLOSED", "second"), rawPr(2, "OPEN", "second")];
+    explicitCache.set(branch, { baseRepository: base, number: 1 });
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    await hub.refresh("manual");
+    expect((await hub.state()).associations.get(branch)).toMatchObject({
+      explicit: true,
+      pr: { number: 1, state: "CLOSED" },
+    });
+  });
+
+  test("rehydrates the previous default branch when it changes offline", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const branch = key(project.repoPath, "second");
+    workspaceCache.set(branch, cachedWorkspace(1, "second"));
+    baseError = "offline";
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    await hub.update([project]);
+    expect(hydrationRead).toHaveBeenCalledTimes(1);
+    expect((await hub.state()).associations.has(branch)).toBe(false);
+
+    await hub.update([{ ...project, defaultBranch: "feature" }]);
+    expect(hydrationRead).toHaveBeenLastCalledWith(
+      project.repoPath,
+      ["second"],
+      false,
+    );
+    expect((await hub.prData()).get(branch)?.number).toBe(1);
+  });
+
   test("only restores explicit default branch links while offline", async () => {
     const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
     const branch = key(project.repoPath, "second");

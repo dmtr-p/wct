@@ -233,6 +233,7 @@ export const PrHub = Context.Service<PrHubApi>("wct/tui/PrHub");
 interface HydratedRegistration {
   id: RegistrationId;
   branches: Set<string>;
+  defaultBranch?: string;
   openPrs: boolean;
   base?: string;
   cachedChoices?: { baseRepository: string; payload: OpenPrChoice[] };
@@ -347,6 +348,13 @@ export const PrHubLayer = Layer.effect(
               : { id: repo.id, branches: new Set<string>(), openPrs: false };
           if (previous && previous !== registration) reset.add(repo.repoPath);
           processed.set(repo.repoPath, registration);
+          // Recheck suppressed matches only when the branch becomes eligible again.
+          if (
+            registration.defaultBranch &&
+            registration.defaultBranch !== repo.defaultBranch
+          )
+            registration.branches.delete(registration.defaultBranch);
+          registration.defaultBranch = repo.defaultBranch;
           const presentBranches = new Set(
             repo.worktrees.map((wt) => wt.branch),
           );

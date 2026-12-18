@@ -367,6 +367,8 @@ function mount(repos: RepoInfo[], prCache: PrCacheServiceApi = cache) {
   const hub = {
     update: (next: RepoInfo[]) =>
       run(PrHub.use((h) => h.updateRepositories(next))),
+    forkUpdate: (next: RepoInfo[]) =>
+      runtime.runFork(PrHub.use((h) => h.updateRepositories(next))),
     refresh: (kind: RefreshKind = "manual", repoPath?: string) =>
       run(PrHub.use((h) => h.refresh(kind, repoPath))),
     forkRefresh: (kind: RefreshKind, repoPath?: string) =>
@@ -679,6 +681,36 @@ describe("PrHub hydration", () => {
     void hub.update([repo("/tmp/repo", ["feature"])]);
     await hub.waitForIdle();
     expect(hydrationRead).toHaveBeenCalledTimes(3);
+  });
+
+  test("a cancelled registry update retries cache reads that never reached the tree", async () => {
+    const project = repo("/tmp/repo", ["feature"]);
+    const entry = cachedWorkspace(7);
+    workspaceCache.set(key(project.repoPath, "feature"), entry);
+    baseError = "offline";
+    const hub = mount([]);
+    await hub.waitForIdle();
+    hydrationRead
+      .mockReturnValueOnce(
+        Effect.succeed({
+          workspaces: [{ branch: "feature", cached: entry }],
+          openPrs: null,
+        }),
+      )
+      .mockReturnValueOnce(Effect.never);
+    const pending = hub.forkUpdate([project, repo("/tmp/other")]);
+    try {
+      await vi.waitFor(() => expect(hydrationRead).toHaveBeenCalledTimes(2));
+      expect((await hub.state()).associations.size).toBe(0);
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(pending));
+    }
+
+    await hub.update([project]);
+    expect(hydrationRead).toHaveBeenCalledTimes(3);
+    expect(
+      (await hub.prData()).get(key(project.repoPath, "feature"))?.number,
+    ).toBe(7);
   });
 
   test("a hydration retry cannot restore choices after a base change during another cache read", async () => {

@@ -11,6 +11,7 @@ import {
   Exit,
   Fiber,
   Option,
+  Schema,
   Scope,
   Semaphore,
 } from "effect";
@@ -49,8 +50,15 @@ export interface PrRefreshRepository {
     isMainWorktree: boolean;
   }[];
 }
-export type RefreshKind =
-  "poll" | "manual" | "action" | "picker" | "pickerMore" | "pickerRefresh";
+const pickerKinds = ["picker", "pickerMore", "pickerRefresh"] as const;
+const isPickerRefresh = Schema.is(Schema.Literals(pickerKinds));
+export const RefreshKind = Schema.Literals([
+  "poll",
+  "manual",
+  "action",
+  ...pickerKinds,
+]);
+export type RefreshKind = typeof RefreshKind.Type;
 type Update<A> = (update: (previous: A) => A) => void;
 export interface PrRefreshObserver {
   baseResolved?: (
@@ -686,10 +694,7 @@ export const makePrRefreshService = Effect.gen(function* () {
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             let shareDiscovery = false;
-            const picker =
-              requested === "picker" ||
-              requested === "pickerMore" ||
-              requested === "pickerRefresh";
+            const picker = isPickerRefresh(requested);
             const slots = picker ? pickerFlights : inFlight;
             let running = slots.get(repoPath);
             while (running) {

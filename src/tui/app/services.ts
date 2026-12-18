@@ -8,7 +8,6 @@ import {
   Schema,
   Stream,
 } from "effect";
-import type { WctError } from "../../errors";
 import { reconcileAgent } from "../../services/agent-model";
 import {
   AgentService,
@@ -16,7 +15,6 @@ import {
   emptyAgentSnapshot,
 } from "../../services/agent-service";
 import {
-  type RegistrationId,
   type WorkspaceIdentityKey,
   WorkspaceIdentityKeySchema,
 } from "../../services/identities";
@@ -25,24 +23,22 @@ import {
   RepoInfo,
 } from "../../services/local-observation-service";
 import {
-  type ClearPrTarget,
   PrCacheService,
   WorkspacePrEntry,
 } from "../../services/pr-cache-service";
-import { defaultBranchCandidates } from "../../services/pr-discovery";
-import { OpenPrChoice, type PrFacts } from "../../services/pr-model";
+import { OpenPrChoice } from "../../services/pr-model";
 import {
   PrRefreshService,
-  type RefreshKind,
+  type PrRefreshSession,
 } from "../../services/pr-refresh-service";
 import {
   findWorkspaceSession,
   workspaceSessionTarget,
 } from "../../services/session-identity";
 import { TmuxPaneInfo, TmuxService } from "../../services/tmux";
-import { workspaceIdentityKey } from "../lifecycle";
 import { compareWorktreeOrder } from "../tree-helpers";
 import { TmuxClientDiscovery, TmuxSessionInfo } from "../types";
+import { makePrHydration } from "./pr-hydration";
 
 /**
  * Scans publish in request order. Each scan takes its sequence number when it
@@ -210,59 +206,16 @@ export const emptyPrState = (): PrState => ({
   refreshing: new Set(),
 });
 
-export interface PrHubApi {
+export interface PrHubApi extends Readonly<
+  Pick<PrRefreshSession, "refresh" | "setExplicit" | "clearExplicit">
+> {
   /** The latest state first, then every change. */
   readonly state: Stream.Stream<PrState>;
   readonly updateRepositories: (
     repos: readonly RepoInfo[],
   ) => Effect.Effect<void>;
-  readonly refresh: (
-    kind: RefreshKind,
-    repoPath?: string,
-  ) => Effect.Effect<void>;
-  readonly setExplicit: (
-    repoPath: string,
-    branch: string,
-    pr: PrFacts,
-  ) => Effect.Effect<void, WctError>;
-  readonly clearExplicit: (
-    repoPath: string,
-    branch: string,
-    target: ClearPrTarget,
-  ) => Effect.Effect<void, WctError>;
 }
 export const PrHub = Context.Service<PrHubApi>("wct/tui/PrHub");
-
-interface HydratedRegistration {
-  id: RegistrationId;
-  branches: Map<string, "hydrated" | "suppressed">;
-  openPrs: boolean;
-  base?: string;
-  cachedChoices?: { baseRepository: string; payload: OpenPrChoice[] };
-}
-
-function associationForBase(entry: WorkspacePrEntry, base: string | undefined) {
-  if (!base) return entry;
-  if (
-    !entry.explicit &&
-    entry.pr &&
-    entry.pr.baseRepository.toLowerCase() !== base
-  )
-    return null;
-  const candidates = entry.candidates.filter(
-    (pr) => pr.baseRepository.toLowerCase() === base,
-  );
-  if (candidates.length === entry.candidates.length) return entry;
-  return {
-    ...entry,
-    candidates,
-    newerOpenPr: candidates.some(
-      (pr) => pr.number === entry.newerOpenPr && pr.state === "OPEN",
-    )
-      ? entry.newerOpenPr
-      : null,
-  };
-}
 
 export const PrHubLayer = Layer.effect(
   PrHub,
@@ -280,33 +233,13 @@ export const PrHubLayer = Layer.effect(
       <K extends keyof PrState>(field: K) =>
       (update: (previous: PrState[K]) => PrState[K]) =>
         publish({ ...current, [field]: update(current[field]) });
-    const processed = new Map<string, HydratedRegistration>();
+    const { baseResolved, hydrate } = makePrHydration(
+      cache,
+      () => current,
+      publish,
+    );
     const session = yield* refreshService.openSession({
-      baseResolved: (path, id, base) => {
-        const registration = processed.get(path);
-        if (
-          !registration ||
-          registration.id !== id ||
-          registration.base === base
-        )
-          return;
-        registration.base = base;
-        const choices = registration.cachedChoices;
-        registration.cachedChoices = undefined;
-        const openPrs = new Map(current.openPrs);
-        if (choices?.baseRepository === base)
-          openPrs.set(path, choices.payload);
-        else openPrs.delete(path);
-        const associations = new Map(current.associations);
-        const prefix = workspaceIdentityKey(path, "");
-        for (const [key, entry] of current.associations) {
-          if (!key.startsWith(prefix)) continue;
-          const scoped = associationForBase(entry, base);
-          if (scoped) associations.set(key, scoped);
-          else associations.delete(key);
-        }
-        publish({ ...current, openPrs, associations });
-      },
+      baseResolved,
       associations: observe("associations"),
       picker: (update) =>
         publish({
@@ -318,169 +251,6 @@ export const PrHubLayer = Layer.effect(
       refreshing: observe("refreshing"),
     });
 
-    const hydrate = (repos: readonly RepoInfo[]) =>
-      Effect.gen(function* () {
-        const reset = new Set<string>();
-        const excluded = new Set<WorkspaceIdentityKey>();
-        const formerDefaults = new Map<
-          WorkspaceIdentityKey,
-          WorkspacePrEntry
-        >();
-        const associations = new Map<WorkspaceIdentityKey, WorkspacePrEntry>();
-        const openPrs = new Map<
-          string,
-          {
-            registration: HydratedRegistration;
-            baseRepository: string;
-            payload: OpenPrChoice[];
-          }
-        >();
-        const present = new Set(repos.map((repo) => repo.repoPath));
-        for (const path of processed.keys()) {
-          if (present.has(path)) continue;
-          processed.delete(path);
-          reset.add(path);
-        }
-        for (const repo of repos) {
-          const previous = processed.get(repo.repoPath);
-          const registration: HydratedRegistration =
-            previous?.id === repo.id
-              ? previous
-              : { id: repo.id, branches: new Map(), openPrs: false };
-          if (previous && previous !== registration) reset.add(repo.repoPath);
-          processed.set(repo.repoPath, registration);
-          const paths = new Map(
-            repo.worktrees.map((wt) => [wt.branch, wt.path]),
-          );
-          // Refreshes can evict absent Workspaces while their persisted cache survives.
-          for (const branch of registration.branches.keys())
-            if (!paths.has(branch)) registration.branches.delete(branch);
-          const branches: string[] = [];
-          for (const branch of paths.keys()) {
-            const status = registration.branches.get(branch);
-            if (!status) {
-              branches.push(branch);
-            } else if (branch === repo.defaultBranch) {
-              // Suppression applies even if another branch's cache read fails.
-              registration.branches.set(branch, "suppressed");
-            } else if (status === "suppressed") {
-              branches.push(branch);
-              const key = workspaceIdentityKey(repo.repoPath, branch);
-              const entry = current.associations.get(key);
-              if (entry && !entry.explicit && !entry.pr)
-                formerDefaults.set(key, entry);
-            }
-          }
-          const includeOpenPrs = !registration.openPrs;
-          if (!includeOpenPrs && branches.length === 0) continue;
-          const cached = yield* cache
-            .getHydration(repo.repoPath, branches, includeOpenPrs)
-            .pipe(Effect.option);
-          if (cached._tag === "None") continue;
-          if (includeOpenPrs && cached.value.openPrs) {
-            const { baseRepository, payload } = cached.value.openPrs;
-            const choices = {
-              baseRepository,
-              payload: payload.map((pr) => ({ ...pr, baseRepository })),
-            };
-            if (!registration.base) registration.cachedChoices = choices;
-            else if (registration.base === choices.baseRepository)
-              openPrs.set(repo.repoPath, { registration, ...choices });
-          }
-          for (const { branch, cached: saved } of cached.value.workspaces) {
-            if (!saved) continue;
-            if (
-              registration.branches.get(branch) === "suppressed" &&
-              !saved.explicit &&
-              saved.pr
-            ) {
-              const path = paths.get(branch);
-              if (!path) continue;
-              const matches = yield* session.matchesPushDestination(
-                path,
-                branch,
-                saved.pr,
-              );
-              if (!matches) continue;
-            }
-            const entry =
-              branch === repo.defaultBranch
-                ? defaultBranchCandidates(saved)
-                : saved;
-            if (
-              branch === repo.defaultBranch &&
-              !entry.explicit &&
-              !entry.candidates.length
-            )
-              continue;
-            associations.set(
-              workspaceIdentityKey(repo.repoPath, branch),
-              entry,
-            );
-          }
-          registration.openPrs = true;
-          for (const branch of branches)
-            registration.branches.set(
-              branch,
-              branch === repo.defaultBranch ? "suppressed" : "hydrated",
-            );
-        }
-        for (const repo of repos) {
-          if (repo.defaultBranch) {
-            const key = workspaceIdentityKey(repo.repoPath, repo.defaultBranch);
-            const entry = current.associations.get(key);
-            if (!entry || entry.explicit || reset.has(repo.repoPath)) continue;
-            const choices = defaultBranchCandidates(entry);
-            if (choices === entry) continue;
-            excluded.add(key);
-            if (choices.candidates.length) associations.set(key, choices);
-          }
-        }
-        if (
-          reset.size === 0 &&
-          excluded.size === 0 &&
-          associations.size === 0 &&
-          openPrs.size === 0
-        )
-          return;
-        const nextAssociations = new Map(
-          [...current.associations].filter(
-            ([key]) =>
-              !excluded.has(key) && !reset.has(key.slice(0, key.indexOf("\0"))),
-          ),
-        );
-        for (const [key, entry] of associations) {
-          const existing = nextAssociations.get(key);
-          // A refresh or explicit selection can supersede the former default's
-          // candidate list while the cache read is pending.
-          if (
-            existing &&
-            (existing !== formerDefaults.get(key) ||
-              !entry.pr ||
-              entry.fetchedAt < existing.fetchedAt)
-          )
-            continue;
-          const path = key.slice(0, key.indexOf("\0"));
-          const scoped = associationForBase(entry, processed.get(path)?.base);
-          if (scoped) nextAssociations.set(key, scoped);
-        }
-        const nextOpenPrs = new Map(current.openPrs);
-        for (const path of reset) nextOpenPrs.delete(path);
-        // Later hydration reads can yield while the picker changes repositories.
-        for (const [key, { registration, baseRepository, payload }] of openPrs)
-          if (
-            processed.get(key) === registration &&
-            registration.base === baseRepository &&
-            !nextOpenPrs.has(key)
-          )
-            nextOpenPrs.set(key, payload);
-        publish({
-          ...current,
-          associations: nextAssociations,
-          openPrs: nextOpenPrs,
-        });
-      });
-
     return PrHub.of({
       state: Stream.fromPubSub(pubsub),
       updateRepositories: (repos) => {
@@ -489,15 +259,13 @@ export const PrHubLayer = Layer.effect(
           worktrees: repo.worktrees.filter((wt) => !wt.isDetached),
         }));
         return Effect.andThen(
-          hydrate(branches),
+          hydrate(branches, session.matchesPushDestination),
           session.updateRepositories(branches),
         );
       },
-      refresh: (kind, repoPath) => session.refresh(kind, repoPath),
-      setExplicit: (repoPath, branch, pr) =>
-        session.setExplicit(repoPath, branch, pr),
-      clearExplicit: (repoPath, branch, target) =>
-        session.clearExplicit(repoPath, branch, target),
+      refresh: session.refresh,
+      setExplicit: session.setExplicit,
+      clearExplicit: session.clearExplicit,
     });
   }),
 );

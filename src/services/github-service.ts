@@ -146,7 +146,8 @@ export function findMatchingRemote(
   return bestMatch;
 }
 
-// ssh -G resolves Host aliases without opening a connection.
+// Only consult OpenSSH for matching repository paths. Even a local
+// `ssh -G` can run commands from the user's Match exec configuration.
 function findSshAliasRemote(
   output: string,
   owner: string,

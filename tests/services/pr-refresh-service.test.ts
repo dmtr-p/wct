@@ -710,6 +710,56 @@ it.effect(
 );
 
 it.effect(
+  "a timed-out former-default lookup leaves the cached automatic match unselected",
+  () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const git = vi
+        .spyOn(processService, "execProcess")
+        .mockReturnValue(
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+          ),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => git.mockRestore()));
+      const project = {
+        ...repo,
+        worktrees: [
+          {
+            branch: "feature",
+            path: "/worktrees/feature",
+            isMainWorktree: false,
+          },
+        ],
+      };
+      const f = yield* fixture(false, {
+        repository: { ...project, defaultBranch: "feature" },
+        waitForStart: false,
+        resolveBaseRepo: () => commandError("pr_error", "offline"),
+        prCache: { setWorkspaceError: () => Effect.void },
+      });
+      yield* Fiber.join(f.initial);
+      const key = workspaceIdentityKey(repo.repoPath, "feature");
+      const saved = {
+        pr: prFacts(),
+        candidates: [],
+        newerOpenPr: null,
+        fetchedAt: 1,
+        lastError: "offline",
+      };
+      const update = yield* Effect.forkChild(
+        f.session.updateRepositories([project], new Map([[key, saved]])),
+      );
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(update);
+      expect(f.association("feature")).toBeUndefined();
+      expect(git).toHaveBeenCalledTimes(1);
+    }),
+  { concurrent: false },
+);
+
+it.effect(
   "a Git timeout keeps only valid automatic associations stale until the next completed lookup",
   () =>
     Effect.gen(function* () {

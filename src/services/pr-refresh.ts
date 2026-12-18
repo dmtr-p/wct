@@ -443,6 +443,7 @@ export function refreshWorkspacePrs(
               : resolved.newerOpenPr,
           lastError,
           candidates,
+          // A closed PR can reopen or move to another head between polls.
           pr:
             !force &&
             resolved.pr &&

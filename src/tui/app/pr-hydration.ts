@@ -10,10 +10,7 @@ import type {
 } from "../../services/pr-cache-service";
 import { defaultBranchCandidates } from "../../services/pr-discovery";
 import type { OpenPrChoice } from "../../services/pr-model";
-import type {
-  PrRefreshRepository,
-  PrRefreshSession,
-} from "../../services/pr-refresh-service";
+import type { PrRefreshRepository } from "../../services/pr-refresh-service";
 import type { PrState } from "./services";
 
 interface HydratedRegistration {
@@ -51,12 +48,11 @@ function readRepository(
   repo: PrRefreshRepository,
   registration: HydratedRegistration,
   cache: PrCacheServiceApi,
-  matchesPushDestination: PrRefreshSession["matchesPushDestination"],
 ) {
   return Effect.gen(function* () {
     const branches: HydratedRegistration["branches"] = new Map();
-    const requested = new Map<string, string>();
-    for (const { branch, path } of repo.worktrees) {
+    const requested = new Set<string>();
+    for (const { branch } of repo.worktrees) {
       const status = registration.branches.get(branch);
       if (status) {
         // Suppression applies even if another branch's cache read fails.
@@ -66,7 +62,7 @@ function readRepository(
         );
         if (branch === repo.defaultBranch || status === "hydrated") continue;
       }
-      requested.set(branch, path);
+      requested.add(branch);
     }
 
     const entries = new Map<string, WorkspacePrEntry>();
@@ -80,7 +76,7 @@ function readRepository(
     };
     if (!includeOpenPrs && !requested.size) return result;
     const cached = yield* cache
-      .getHydration(repo.repoPath, [...requested.keys()], includeOpenPrs)
+      .getHydration(repo.repoPath, [...requested], includeOpenPrs)
       .pipe(Effect.orElseSucceed(() => null));
     if (!cached) return result;
 
@@ -92,18 +88,9 @@ function readRepository(
           entries.set(branch, entry);
         continue;
       }
-      if (
-        registration.branches.get(branch) === "suppressed" &&
-        !saved.explicit &&
-        saved.pr
-      ) {
-        const path = requested.get(branch);
-        if (!path || !(yield* matchesPushDestination(path, branch, saved.pr)))
-          continue;
-      }
       entries.set(branch, saved);
     }
-    for (const branch of requested.keys())
+    for (const branch of requested)
       branches.set(
         branch,
         branch === repo.defaultBranch ? "suppressed" : "hydrated",
@@ -141,12 +128,9 @@ export function makePrHydration(
     publish({ ...state, openPrs, associations });
   }
 
-  const hydrate = (
-    repos: readonly PrRefreshRepository[],
-    matchesPushDestination: PrRefreshSession["matchesPushDestination"],
-  ) =>
+  const hydrate = (repos: readonly PrRefreshRepository[]) =>
     Effect.gen(function* () {
-      const before = current().associations;
+      const restores = new Map<WorkspaceIdentityKey, WorkspacePrEntry>();
       const next = new Map<string, HydratedRegistration>();
       const reads = yield* Effect.forEach(
         repos,
@@ -157,12 +141,7 @@ export function makePrHydration(
               ? previous
               : { id: repo.id, branches: new Map(), openPrs: false };
           next.set(repo.repoPath, registration);
-          return readRepository(
-            repo,
-            registration,
-            cache,
-            matchesPushDestination,
-          );
+          return readRepository(repo, registration, cache);
         },
         { concurrency: 1 },
       );
@@ -204,19 +183,22 @@ export function makePrHydration(
         for (const [branch, entry] of entries) {
           const key = workspaceIdentityKey(repoPath, branch);
           const existing = (associations ?? state.associations).get(key);
+          const formerDefault =
+            registration.branches.get(branch) === "suppressed";
           if (
             existing &&
-            (registration.branches.get(branch) !== "suppressed" ||
-              existing !== before.get(key) ||
+            (!formerDefault ||
               existing.explicit ||
               existing.pr ||
-              !entry.pr ||
+              (!entry.pr && !entry.explicit) ||
               entry.fetchedAt < existing.fetchedAt)
           )
             continue;
           const scoped = associationForBase(entry, registration.base);
-          if (scoped)
-            (associations ??= new Map(state.associations)).set(key, scoped);
+          if (!scoped) continue;
+          if (formerDefault && !scoped.explicit && scoped.pr)
+            restores.set(key, scoped);
+          else (associations ??= new Map(state.associations)).set(key, scoped);
         }
         registration.branches = branches;
         if (read.choices === undefined) continue;
@@ -238,6 +220,7 @@ export function makePrHydration(
           associations: associations ?? state.associations,
           openPrs: openPrs ?? state.openPrs,
         });
+      return restores;
     });
 
   return { baseResolved, hydrate };

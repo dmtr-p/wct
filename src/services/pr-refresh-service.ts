@@ -75,13 +75,9 @@ export interface PrRefreshObserver {
   refreshing: Update<ReadonlySet<string>>;
 }
 export interface PrRefreshSession {
-  matchesPushDestination: (
-    path: string,
-    branch: string,
-    pr: PrFacts,
-  ) => Effect.Effect<boolean>;
   updateRepositories: (
     repos: readonly PrRefreshRepository[],
+    restores?: ReadonlyMap<WorkspaceIdentityKey, WorkspacePrEntry>,
   ) => Effect.Effect<void>;
   refresh: (kind: RefreshKind, repoPath?: string) => Effect.Effect<void>;
   setExplicit: (
@@ -165,6 +161,13 @@ interface RefreshCacheState {
   loaded: Set<string>;
   discoveryRetries: Map<string, number>;
 }
+interface PendingRestore {
+  repoPath: string;
+  registrationId: RegistrationId;
+  branch: string;
+  path: string;
+  entry: WorkspacePrEntry;
+}
 interface RefreshTask {
   gitReads: Semaphore.Semaphore;
   githubReads: Semaphore.Semaphore;
@@ -234,6 +237,7 @@ function prepareDiscovery(
       }
       loaded.add(repoPath);
     }
+    // Explicit actions must still work during automatic discovery backoff.
     if (
       requested === "poll" &&
       (yield* Clock.currentTimeMillis) < (discoveryRetries.get(repoPath) ?? 0)
@@ -597,6 +601,11 @@ export const makePrRefreshService = Effect.gen(function* () {
       const currentRepo = (path: string) =>
         repos.find((repo) => repo.repoPath === path);
       const observed = new Map<string, PrRefreshRepository>();
+      const restoring = new Map<WorkspaceIdentityKey, PendingRestore>();
+      const discardRestores = (path: string) => {
+        for (const [key, pending] of restoring)
+          if (pending.repoPath === path) restoring.delete(key);
+      };
       const discovery = new Map<string, PrDiscoverySnapshot>();
       const persisted = new Map<string, PrDiscoverySnapshot>();
       const loaded = new Set<string>();
@@ -805,6 +814,7 @@ export const makePrRefreshService = Effect.gen(function* () {
                 prepared,
                 observer,
               );
+              if (flight.published) discardRestores(repoPath);
             }).pipe(
               Effect.catchCause((cause) =>
                 recoverRefreshFailure(
@@ -892,24 +902,88 @@ export const makePrRefreshService = Effect.gen(function* () {
           if (pickerFlight?.fiber) yield* Fiber.interrupt(pickerFlight.fiber);
           if (flight?.fiber) yield* Fiber.interrupt(flight.fiber);
         });
-      return {
-        matchesPushDestination: (path, branch, pr) =>
-          readPushDestination(gitReads, path, branch).pipe(
-            Effect.provideContext(context),
-            Effect.map((result) => {
-              const destination = Option.getOrNull(result);
-              return (
-                destination !== null &&
-                matchesWorkspaceHead(pr, branch, destination)
-              );
+      const restoreMatch = (key: WorkspaceIdentityKey, job: PendingRestore) =>
+        Effect.gen(function* () {
+          const { path, branch, entry, repoPath, registrationId } = job;
+          if (restoring.get(key) !== job || !entry.pr) return;
+          const destination = Option.getOrNull(
+            yield* readPushDestination(gitReads, path, branch),
+          );
+          if (
+            !destination ||
+            !matchesWorkspaceHead(entry.pr, branch, destination)
+          )
+            return;
+          const base = yield* Cache.getSuccess(
+            baseRepositories,
+            baseRepositoryKey(repoPath, registrationId),
+          );
+          if (
+            closed ||
+            restoring.get(key) !== job ||
+            (Option.isSome(base) &&
+              base.value.toLowerCase() !==
+                entry.pr.baseRepository.toLowerCase())
+          )
+            return;
+          observer.associations((previous) => {
+            const current = previous.get(key);
+            if (
+              current &&
+              (current.pr ||
+                current.explicit ||
+                current.fetchedAt > entry.fetchedAt)
+            )
+              return previous;
+            return new Map(previous).set(key, {
+              ...entry,
+              lastError: current?.lastError ?? entry.lastError,
+            });
+          });
+        }).pipe(
+          Effect.provideContext(context),
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (restoring.get(key) === job) restoring.delete(key);
             }),
           ),
-        updateRepositories: (next) =>
+        );
+      const queueRestores = (
+        repo: PrRefreshRepository,
+        restores?: ReadonlyMap<WorkspaceIdentityKey, WorkspacePrEntry>,
+      ) => {
+        const jobs: Effect.Effect<void>[] = [];
+        if (!restores?.size) return jobs;
+        const { repoPath, id: registrationId, defaultBranch } = repo;
+        for (const { branch, path } of repo.worktrees) {
+          const key = workspaceIdentityKey(repoPath, branch);
+          const entry = restores.get(key);
+          if (!entry?.pr || entry.explicit || branch === defaultBranch)
+            continue;
+          const job = { repoPath, registrationId, branch, path, entry };
+          restoring.set(key, job);
+          jobs.push(restoreMatch(key, job));
+        }
+        return jobs;
+      };
+      return {
+        updateRepositories: (next, restores) =>
           transitions
             .withPermits(1)(
               Effect.gen(function* () {
                 if (closed) return [];
                 repos = next.map(snapshotInputs);
+                for (const [key, job] of restoring) {
+                  const repo = currentRepo(job.repoPath);
+                  if (
+                    repo?.id !== job.registrationId ||
+                    repo.defaultBranch === job.branch ||
+                    !repo.worktrees.some(
+                      (wt) => wt.branch === job.branch && wt.path === job.path,
+                    )
+                  )
+                    restoring.delete(key);
+                }
                 for (const [path, previous] of observed) {
                   if (currentRepo(path)?.id !== previous.id)
                     yield* forget(path, previous.id);
@@ -918,11 +992,25 @@ export const makePrRefreshService = Effect.gen(function* () {
                 const pending: Fiber.Fiber<void>[] = [];
                 for (const repo of repos) {
                   const previous = observed.get(repo.repoPath);
-                  if (previous && sameRefreshInputs(previous, repo)) continue;
-                  observed.set(repo.repoPath, repo);
+                  const changed =
+                    !previous || !sameRefreshInputs(previous, repo);
+                  if (changed) observed.set(repo.repoPath, repo);
+                  const jobs = queueRestores(repo, restores);
+                  if (!changed && !jobs.length) continue;
+                  // A successful poll supersedes cached matches. Offline checks
+                  // outlive the scan waiter and never hold the transition lock.
+                  const poll = changed
+                    ? refreshOne(repo.repoPath, "poll")
+                    : Effect.void;
                   pending.push(
                     yield* Effect.forkIn(
-                      refreshOne(repo.repoPath, "poll"),
+                      Effect.andThen(
+                        poll,
+                        Effect.all(jobs, {
+                          concurrency: GIT_READ_LIMIT,
+                          discard: true,
+                        }),
+                      ),
                       scope,
                     ),
                   );
@@ -947,6 +1035,11 @@ export const makePrRefreshService = Effect.gen(function* () {
             }),
           ).pipe(
             Effect.provideContext(context),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                restoring.delete(workspaceIdentityKey(path, branch));
+              }),
+            ),
             Effect.andThen(() => refresh("action", path)),
           ),
         clearExplicit: (path, branch, target) =>
@@ -959,6 +1052,7 @@ export const makePrRefreshService = Effect.gen(function* () {
                 const running = inFlight.get(path);
                 if (running) running.cancelled = true;
                 const key = workspaceIdentityKey(path, branch);
+                restoring.delete(key);
                 observer.associations((previous) => {
                   const entry = previous.get(key);
                   if (!entry?.explicit) return previous;

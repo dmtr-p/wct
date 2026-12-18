@@ -130,7 +130,7 @@ const workspaceCache = new Map<WorkspaceIdentityKey, WorkspacePrEntry>();
 const explicitCache = new Map<WorkspaceIdentityKey, ExplicitPrAssociation>();
 const key = workspaceIdentityKey;
 
-const baseRead = vi.fn(() =>
+const baseRead = vi.fn<GitHubService["resolveBaseRepo"]>(() =>
   Effect.suspend(() =>
     baseError
       ? Effect.fail(commandError("pr_error", baseError))
@@ -966,6 +966,146 @@ describe("PrHub discovery", () => {
       expect(list).not.toHaveBeenCalled();
     },
   );
+
+  test("a slow former-default check survives an interrupted scan without delaying other repositories", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const branch = key(project.repoPath, "second");
+    workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
+    baseError = "offline";
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    const held = gate();
+    destinationGate = held.promise;
+    const updated = { ...project, defaultBranch: "feature" };
+    const first = hub.forkUpdate([updated]);
+    try {
+      await vi.waitFor(() => expect(activeDestinations).toBe(1));
+      await Effect.runPromise(Fiber.interrupt(first));
+      const other = repo("/tmp/other", ["new"]);
+      workspaceCache.set(key(other.repoPath, "new"), cachedWorkspace(8, "new"));
+      void hub.update([updated, other]);
+      await vi.waitFor(() =>
+        expect(baseRead).toHaveBeenCalledWith(other.repoPath),
+      );
+      expect((await hub.prData()).get(key(other.repoPath, "new"))?.number).toBe(
+        8,
+      );
+      expect((await hub.prData()).has(branch)).toBe(false);
+      expect(activeDestinations).toBe(1);
+      expect(hydrationRead).toHaveBeenCalledTimes(3);
+    } finally {
+      held.release();
+    }
+    await vi.waitFor(async () =>
+      expect((await hub.prData()).get(branch)?.number).toBe(7),
+    );
+  });
+
+  test.each(["republished", "default again", "re-registered", "linked"])(
+    "a pending offline match respects the current Workspace when %s",
+    async (change) => {
+      const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+      const branch = key(project.repoPath, "second");
+      workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
+      baseError = "offline";
+      const hub = mount([project]);
+      await hub.waitForIdle();
+      const held = gate();
+      destinationGate = held.promise;
+      const updated = { ...project, defaultBranch: "feature" };
+      const pending = hub.update([updated]);
+      try {
+        await vi.waitFor(() => expect(activeDestinations).toBe(1));
+        if (change === "default again") await hub.update([project]);
+        else if (change === "re-registered") {
+          workspaceCache.clear();
+          await hub.update([{ ...updated, id: RegistrationId("new") }]);
+        } else if (change === "linked") {
+          const pr = cachedWorkspace(9, "second").pr;
+          if (!pr) throw new Error("Invalid fixture");
+          await hub.setExplicit(project.repoPath, "second", pr);
+        } else {
+          const before = (await hub.state()).associations.get(branch);
+          await hub.refresh("manual", project.repoPath);
+          const after = (await hub.state()).associations.get(branch);
+          expect(after).not.toBe(before);
+          expect(after).toEqual(before);
+        }
+      } finally {
+        held.release();
+        await pending;
+      }
+      expect((await hub.prData()).get(branch)?.number).toBe(
+        change === "republished" ? 7 : undefined,
+      );
+    },
+  );
+
+  test("a live refresh can rule out a match while its offline validation is pending", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const branch = key(project.repoPath, "second");
+    workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
+    baseError = "offline";
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    const held = gate();
+    destinationGate = held.promise;
+    const pending = hub.update([{ ...project, defaultBranch: "feature" }]);
+    try {
+      await vi.waitFor(() => expect(activeDestinations).toBe(1));
+      destinationGate = null;
+      baseError = null;
+      history = [rawPr(8, "OPEN", "second"), rawPr(9, "OPEN", "second")];
+      await hub.refresh("manual", project.repoPath);
+      expect((await hub.state()).associations.get(branch)?.pr).toBeNull();
+    } finally {
+      held.release();
+      await pending;
+    }
+    const entry = (await hub.state()).associations.get(branch);
+    expect(entry?.pr).toBeNull();
+    expect(entry?.candidates.map((pr) => pr.number)).toEqual([9, 8]);
+  });
+
+  test("newer candidates take precedence over an older cached automatic match", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const branch = key(project.repoPath, "second");
+    workspaceCache.set(branch, {
+      ...cachedWorkspace(7, "second", "OPEN"),
+      fetchedAt: 10,
+    });
+    baseError = "offline";
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    workspaceCache.set(branch, cachedWorkspace(4, "second", "OPEN"));
+    await hub.update([{ ...project, defaultBranch: "feature" }]);
+    expect((await hub.state()).associations.get(branch)).toMatchObject({
+      pr: null,
+      candidates: [{ number: 7 }],
+      fetchedAt: 10,
+    });
+    expect(peakDestinations).toBe(0);
+  });
+
+  test("a former default can hydrate an explicit link without cached PR facts", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const branch = key(project.repoPath, "second");
+    const saved = cachedWorkspace(7, "second", "OPEN");
+    workspaceCache.set(branch, saved);
+    baseError = "offline";
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    const link = { baseRepository: base, number: 8 };
+    workspaceCache.set(branch, { ...saved, explicit: true, link, pr: null });
+    await hub.update([{ ...project, defaultBranch: "feature" }]);
+    expect((await hub.state()).associations.get(branch)).toMatchObject({
+      pr: null,
+      explicit: true,
+      link,
+      candidates: [{ number: 7 }],
+    });
+    expect(peakDestinations).toBe(0);
+  });
 
   test("restores the intervening default's merged PR after a failed offline cache read", async () => {
     const project = { ...repoWithMainWorktree(), defaultBranch: "feature" };

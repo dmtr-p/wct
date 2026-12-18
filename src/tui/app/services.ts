@@ -258,9 +258,8 @@ export const PrHubLayer = Layer.effect(
           ...repo,
           worktrees: repo.worktrees.filter((wt) => !wt.isDetached),
         }));
-        return Effect.andThen(
-          hydrate(branches, session.matchesPushDestination),
-          session.updateRepositories(branches),
+        return Effect.flatMap(hydrate(branches), (restores) =>
+          session.updateRepositories(branches, restores),
         );
       },
       refresh: session.refresh,

@@ -79,6 +79,28 @@ YAML default has changed. Successfully storing the push remote clears the intent
 so later opens preserve manual changes. Creation failure before the branch
 exists also clears the intent.
 
+### PR checkout
+
+`wct open --pr <number-or-url>` uses the PR number in the repository selected
+by `gh`. The [TUI picker](pr-refresh.md#open-modal) supplies both the PR number
+and the base repository from the selected page. Open resolves the head branch
+before acquiring Workspace custody and verifies it again after acquisition.
+If it changed while waiting, retry Open.
+
+Open fetches the PR branch from a remote whose fetch URL matches the head
+repository. It prefers the local branch's tracking remote when verified.
+For SSH aliases with a matching repository path, Open checks the effective
+hostname with `ssh -G` and accepts `github.com` or `ssh.github.com`. If no remote
+matches, Open can add a fork remote. For a same-repository PR, add a matching
+remote before retrying.
+
+To reuse an existing local branch, both the local and fetched refs must exist.
+Any saved PR link must match the selected repository and number, and any
+configured upstream must match the fetched ref. A matching link or upstream
+allows local commits. With neither, both tips must match. Once the worktree
+is available, Open attempts to save the Explicit PR Association. A failure
+to save it leaves the checkout usable and setup continues.
+
 ## Copying local files
 
 CLI and TUI Open copy files from the main repository before running setup. When

@@ -422,6 +422,40 @@ it.effect("closing before task startup settles every external waiter", () =>
   }),
 );
 
+it.effect(
+  "an interrupted replacement leaves the staged cache read uncommitted for retry",
+  () =>
+    Effect.gen(function* () {
+      const stopping = yield* Deferred.make<void>();
+      const cleanup = yield* Deferred.make<void>();
+      const f = yield* fixture(false, { stopping, cleanup });
+      const replacement = [{ ...repo, id: RegistrationId("two") }];
+      let reads = 0;
+      let commits = 0;
+      const prepare = Effect.sync(() => {
+        reads++;
+        return () => {
+          commits++;
+          return new Map<WorkspaceIdentityKey, WorkspacePrEntry>();
+        };
+      });
+      const scan = yield* Effect.forkChild(
+        f.session.updateRepositories(replacement, prepare),
+      );
+      yield* Deferred.await(stopping);
+      const interrupted = yield* Effect.forkChild(Fiber.interrupt(scan), {
+        startImmediately: true,
+      });
+      yield* Deferred.succeed(cleanup, undefined);
+      yield* Fiber.join(interrupted);
+      expect(reads).toBe(1);
+      expect(commits).toBe(0);
+      yield* f.session.updateRepositories(replacement, prepare);
+      expect(reads).toBe(2);
+      expect(commits).toBe(1);
+    }),
+);
+
 it.effect("overlapping replacements cannot erase a newer registration", () =>
   Effect.gen(function* () {
     const stopping = yield* Deferred.make<void>();
@@ -617,7 +651,7 @@ it.effect(
 );
 
 it.effect(
-  "changed base repository starts complete discovery after expiry",
+  "discovery uses the new base repository after the cached resolution expires",
   () =>
     Effect.gen(function* () {
       let base = "owner/repo";
@@ -705,6 +739,59 @@ it.effect(
         pr: null,
         lastError: "Push destination lookup timed out",
       });
+    }),
+  { concurrent: false },
+);
+
+it.effect(
+  "a timed-out former-default lookup leaves the cached automatic match unselected",
+  () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const git = vi
+        .spyOn(processService, "execProcess")
+        .mockReturnValue(
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+          ),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => git.mockRestore()));
+      const project = {
+        ...repo,
+        worktrees: [
+          {
+            branch: "feature",
+            path: "/worktrees/feature",
+            isMainWorktree: false,
+          },
+        ],
+      };
+      const f = yield* fixture(false, {
+        repository: { ...project, defaultBranch: "feature" },
+        waitForStart: false,
+        resolveBaseRepo: () => commandError("pr_error", "offline"),
+        prCache: { setWorkspaceError: () => Effect.void },
+      });
+      yield* Fiber.join(f.initial);
+      const key = workspaceIdentityKey(repo.repoPath, "feature");
+      const saved = {
+        pr: prFacts(),
+        candidates: [],
+        newerOpenPr: null,
+        fetchedAt: 1,
+        lastError: "offline",
+      };
+      const update = yield* Effect.forkChild(
+        f.session.updateRepositories(
+          [project],
+          Effect.succeed(() => new Map([[key, saved]])),
+        ),
+      );
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(update);
+      expect(f.association("feature")).toBeUndefined();
+      expect(git).toHaveBeenCalledTimes(1);
     }),
   { concurrent: false },
 );

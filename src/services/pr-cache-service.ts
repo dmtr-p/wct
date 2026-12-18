@@ -7,7 +7,13 @@ import {
   type RegistrationId,
   RegistrationIdSchema,
 } from "./identities";
-import { hydratePrFacts, OpenPrChoice, PrFacts, prIdentity } from "./pr-model";
+import {
+  hydratePrFacts,
+  isOpenPrChoice,
+  type OpenPrChoice,
+  PrFacts,
+  prIdentity,
+} from "./pr-model";
 
 export interface CachedPrEntry {
   baseRepository: string;
@@ -422,7 +428,7 @@ export function sqlSetWorkspaceError(
   );
 }
 
-/** Called only after a complete, non-aborted repository scan. */
+/** A failed local inspection can omit live branches and their explicit links. */
 export function sqlPruneWorkspaces(
   db: Database,
   repoPath: string,
@@ -510,7 +516,8 @@ export function workspaceWithLink(
   if (!link && !cached?.explicit) return cached;
   if (link && cached?.pr && prIdentity(cached.pr) === prIdentity(link))
     return { ...cached, explicit: true, link };
-  // Branch choices and the saved link are usable without selected PR facts.
+  // The saved link can change while GitHub is offline. Only the branch
+  // candidates survive a mismatch with the cached selection.
   if (!link && !cached?.candidates.length) return null;
   return {
     pr: null,
@@ -522,8 +529,6 @@ export function workspaceWithLink(
     lastError: cached?.lastError ?? null,
   };
 }
-
-const isOpenPrChoice = Schema.is(OpenPrChoice);
 
 export function sqlGetOpenPrs(
   db: Database,
@@ -549,12 +554,9 @@ export function sqlGetOpenPrs(
       !Array.isArray(parsed.choices)
     )
       return null;
-    const payload = parsed.choices
-      .filter(isOpenPrChoice)
-      .filter((pr) => pr.state === "OPEN");
     return {
       baseRepository: parsed.baseRepository.toLowerCase(),
-      payload,
+      payload: parsed.choices.filter(isOpenPrChoice),
       fetchedAt: row.fetched_at,
       lastError: row.last_error,
     };

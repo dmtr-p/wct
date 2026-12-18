@@ -44,7 +44,6 @@ function withMenu(
   { token }: { token?: number } = {},
 ): AppModel {
   const previous = model.prMenu;
-  // A new screen starts at its first enabled option.
   const selected =
     previous && previous.state.screen === state.screen
       ? Math.min(previous.selected, prMenuOptions(state).length - 1)
@@ -102,7 +101,6 @@ function openPrMenu(model: AppModel, target: PrActionTarget): Transition {
     : to(opened);
 }
 
-/** Resolve the PR actions target for a selected PR or candidate row. */
 export function openPrActionsForItem(
   model: AppModel,
   item: Extract<TreeItem, { type: "detail" }>,

@@ -41,6 +41,13 @@ clears the session and pane snapshot.
 
 Native client selection excludes verified [terminal attachments and observers](terminal-attachments.md#native-discovery).
 
+## Branch inspection
+
+Repository inspection uses the full ref behind `origin/HEAD` for sync
+counts. If unavailable, it tries `origin/main`, `origin/master`, `main` and
+`master` in order. Only `origin/HEAD` identifies the Git default branch for
+[PR matching](pr-refresh.md#matching-and-explicit-links).
+
 ## Other observation loops
 
 [GitHub PR refresh](pr-refresh.md) owns discovery, cache hydration, and

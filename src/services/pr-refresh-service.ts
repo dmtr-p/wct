@@ -33,9 +33,10 @@ import {
 } from "./pr-cache-service";
 import {
   defaultBranchCandidates,
+  matchesWorkspaceHead,
   resolvePushDestination,
 } from "./pr-discovery";
-import { OpenPrChoice, type PrFacts } from "./pr-model";
+import { isOpenPrChoice, type OpenPrChoice, type PrFacts } from "./pr-model";
 import { refreshWorkspacePrs } from "./pr-refresh";
 
 export interface PrRefreshRepository {
@@ -49,8 +50,15 @@ export interface PrRefreshRepository {
     isMainWorktree: boolean;
   }[];
 }
-export type RefreshKind =
-  "poll" | "manual" | "action" | "picker" | "pickerMore" | "pickerRefresh";
+const pickerKinds = ["picker", "pickerMore", "pickerRefresh"] as const;
+const isPickerRefresh = Schema.is(Schema.Literals(pickerKinds));
+export const RefreshKind = Schema.Literals([
+  "poll",
+  "manual",
+  "action",
+  ...pickerKinds,
+]);
+export type RefreshKind = typeof RefreshKind.Type;
 type Update<A> = (update: (previous: A) => A) => void;
 export interface PrRefreshObserver {
   baseResolved?: (
@@ -66,9 +74,14 @@ export interface PrRefreshObserver {
   errors: Update<ReadonlyMap<string, string>>;
   refreshing: Update<ReadonlySet<string>>;
 }
+type CommitHydration = (
+  linkWrites: ReadonlySet<WorkspaceIdentityKey>,
+) => ReadonlyMap<WorkspaceIdentityKey, WorkspacePrEntry>;
+
 export interface PrRefreshSession {
   updateRepositories: (
     repos: readonly PrRefreshRepository[],
+    prepareHydration?: Effect.Effect<CommitHydration>,
   ) => Effect.Effect<void>;
   refresh: (kind: RefreshKind, repoPath?: string) => Effect.Effect<void>;
   setExplicit: (
@@ -152,6 +165,13 @@ interface RefreshCacheState {
   loaded: Set<string>;
   discoveryRetries: Map<string, number>;
 }
+interface PendingRestore {
+  repoPath: string;
+  registrationId: RegistrationId;
+  branch: string;
+  path: string;
+  entry: WorkspacePrEntry;
+}
 interface RefreshTask {
   gitReads: Semaphore.Semaphore;
   githubReads: Semaphore.Semaphore;
@@ -221,7 +241,7 @@ function prepareDiscovery(
       }
       loaded.add(repoPath);
     }
-    // Backoff belongs to automatic discovery, not user actions or live data.
+    // Explicit actions must still work during automatic discovery backoff.
     if (
       requested === "poll" &&
       (yield* Clock.currentTimeMillis) < (discoveryRetries.get(repoPath) ?? 0)
@@ -309,6 +329,16 @@ function publishWorkspaceEntries(
   });
 }
 
+function readPushDestination(
+  gitReads: Semaphore.Semaphore,
+  path: string,
+  branch: string,
+) {
+  return gitReads.withPermit(
+    Effect.timeoutOption(resolvePushDestination(path, branch), "10 seconds"),
+  );
+}
+
 function reconcileWorkspaces(
   task: RefreshTask,
   state: RefreshCacheState,
@@ -347,29 +377,22 @@ function reconcileWorkspaces(
         ({ path, branch }) => {
           const { explicit = null, cached = null } = byBranch.get(branch) ?? {};
           const candidatesOnly = branch === repo.defaultBranch && !explicit;
-          return task.gitReads
-            .withPermit(
-              Effect.timeoutOption(
-                resolvePushDestination(path, branch),
-                "10 seconds",
-              ),
-            )
-            .pipe(
-              Effect.map((destination) => ({
-                branch,
-                destination: Option.getOrNull(destination),
-                explicit,
-                candidatesOnly,
-                cached:
-                  candidatesOnly && cached
-                    ? defaultBranchCandidates({ ...cached, explicit: false })
-                    : cached,
-                destinationError:
-                  Option.isNone(destination) && !explicit
-                    ? DESTINATION_TIMEOUT
-                    : null,
-              })),
-            );
+          return readPushDestination(task.gitReads, path, branch).pipe(
+            Effect.map((destination) => ({
+              branch,
+              destination: Option.getOrNull(destination),
+              explicit,
+              candidatesOnly,
+              cached:
+                candidatesOnly && cached
+                  ? defaultBranchCandidates({ ...cached, explicit: false })
+                  : cached,
+              destinationError:
+                Option.isNone(destination) && !explicit
+                  ? DESTINATION_TIMEOUT
+                  : null,
+            })),
+          );
         },
         { concurrency: GIT_READ_LIMIT },
       );
@@ -379,9 +402,7 @@ function reconcileWorkspaces(
         currentSnapshot,
         workspaces,
         task.githubReads,
-        requested !== "poll",
-        reuseFresh,
-        scan,
+        { force: requested !== "poll", reuseFresh, scan },
       );
       scan = false;
       flight.discovered = true;
@@ -584,6 +605,17 @@ export const makePrRefreshService = Effect.gen(function* () {
       const currentRepo = (path: string) =>
         repos.find((repo) => repo.repoPath === path);
       const observed = new Map<string, PrRefreshRepository>();
+      const restoring = new Map<WorkspaceIdentityKey, PendingRestore>();
+      // Link writes can invalidate cached facts before a restore job exists.
+      const linkWrites = new Set<WorkspaceIdentityKey>();
+      const linkWritten = (key: WorkspaceIdentityKey) => {
+        linkWrites.add(key);
+        restoring.delete(key);
+      };
+      const discardRestores = (path: string) => {
+        for (const [key, pending] of restoring)
+          if (pending.repoPath === path) restoring.delete(key);
+      };
       const discovery = new Map<string, PrDiscoverySnapshot>();
       const persisted = new Map<string, PrDiscoverySnapshot>();
       const loaded = new Set<string>();
@@ -629,8 +661,7 @@ export const makePrRefreshService = Effect.gen(function* () {
           const treeBase =
             tree?.base ?? discovery.get(repoPath)?.baseRepository.toLowerCase();
           if (treeBase !== undefined && treeBase !== base) {
-            // Fence the old scan before publishing the replacement base. The
-            // poll waits for its writes to finish and bypasses snapshot reuse.
+            // Wait for old writes to finish before polling the new base.
             if (tree) tree.cancelled = true;
             discovery.delete(repoPath);
             discoveryRetries.delete(repoPath);
@@ -640,31 +671,26 @@ export const makePrRefreshService = Effect.gen(function* () {
           }
           if (!active()) return;
           observer.baseResolved?.(repoPath, flight.registrationId, base);
-          if (pages.get(repoPath)?.base !== base) pages.delete(repoPath);
-          const previous = pages.get(repoPath);
-          const now = yield* Clock.currentTimeMillis;
+          const saved = pages.get(repoPath);
+          const previous = saved?.base === base ? saved : undefined;
+          if (!previous) pages.delete(repoPath);
           if (
             flight.kind === "picker" &&
             previous &&
-            now - previous.fetchedAt < CACHE_FRESH_WINDOW
+            (yield* Clock.currentTimeMillis) - previous.fetchedAt <
+              CACHE_FRESH_WINDOW
           )
             return;
-          const append =
-            flight.kind === "pickerMore" && previous?.base === base;
-          if (append && !previous.cursor) return;
+          const append = flight.kind === "pickerMore" ? previous : undefined;
+          if (append && !append.cursor) return;
           const page = yield* githubReads.withPermit(
-            github.listOpenPrs(
-              repoPath,
-              base,
-              append ? previous.cursor : undefined,
-            ),
+            github.listOpenPrs(repoPath, base, append?.cursor),
           );
+          const fetchedAt = yield* Clock.currentTimeMillis;
           if (!active()) return;
-          const items = new Map(
-            (append ? previous.choices : []).map((pr) => [pr.number, pr]),
-          );
+          const items = new Map(append?.choices.map((pr) => [pr.number, pr]));
           for (const node of page.nodes) {
-            if (!Schema.is(OpenPrChoice)(node) || node.state !== "OPEN")
+            if (!isOpenPrChoice(node))
               return yield* commandError("pr_error", "Incomplete open PR data");
             items.set(node.number, { ...node, baseRepository: base });
           }
@@ -673,7 +699,7 @@ export const makePrRefreshService = Effect.gen(function* () {
             base,
             choices,
             cursor: page.cursor,
-            fetchedAt: now,
+            fetchedAt,
           });
           publishOpenPrs(observer, repoPath, choices);
           yield* PrCacheService.use((s) =>
@@ -687,10 +713,7 @@ export const makePrRefreshService = Effect.gen(function* () {
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             let shareDiscovery = false;
-            const picker =
-              requested === "picker" ||
-              requested === "pickerMore" ||
-              requested === "pickerRefresh";
+            const picker = isPickerRefresh(requested);
             const slots = picker ? pickerFlights : inFlight;
             let running = slots.get(repoPath);
             while (running) {
@@ -789,7 +812,7 @@ export const makePrRefreshService = Effect.gen(function* () {
                 if (changed || stale) pickerStatus(repoPath, Boolean(pending));
                 if (changed) {
                   if (pending.fiber) yield* Fiber.interrupt(pending.fiber);
-                  // Resume the user's pending request from the new base's first page.
+                  // A page cursor belongs to the old base.
                   if (active())
                     yield* Effect.forkIn(refreshOne(repoPath, "picker"), scope);
                 }
@@ -801,6 +824,7 @@ export const makePrRefreshService = Effect.gen(function* () {
                 prepared,
                 observer,
               );
+              if (flight.published) discardRestores(repoPath);
             }).pipe(
               Effect.catchCause((cause) =>
                 recoverRefreshFailure(
@@ -888,11 +912,130 @@ export const makePrRefreshService = Effect.gen(function* () {
           if (pickerFlight?.fiber) yield* Fiber.interrupt(pickerFlight.fiber);
           if (flight?.fiber) yield* Fiber.interrupt(flight.fiber);
         });
+      const restoreMatch = (key: WorkspaceIdentityKey, job: PendingRestore) =>
+        Effect.gen(function* () {
+          const { path, branch, entry, repoPath, registrationId } = job;
+          if (restoring.get(key) !== job || !entry.pr) return;
+          const destination = Option.getOrNull(
+            yield* readPushDestination(gitReads, path, branch),
+          );
+          if (
+            !destination ||
+            !matchesWorkspaceHead(entry.pr, branch, destination)
+          )
+            return;
+          const base = yield* Cache.getSuccess(
+            baseRepositories,
+            baseRepositoryKey(repoPath, registrationId),
+          );
+          if (
+            closed ||
+            restoring.get(key) !== job ||
+            (Option.isSome(base) &&
+              base.value.toLowerCase() !==
+                entry.pr.baseRepository.toLowerCase())
+          )
+            return;
+          observer.associations((previous) => {
+            const current = previous.get(key);
+            if (
+              current &&
+              (current.pr ||
+                current.explicit ||
+                current.fetchedAt > entry.fetchedAt)
+            )
+              return previous;
+            return new Map(previous).set(key, {
+              ...entry,
+              lastError: current?.lastError ?? entry.lastError,
+            });
+          });
+        }).pipe(
+          Effect.provideContext(context),
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (restoring.get(key) === job) restoring.delete(key);
+            }),
+          ),
+        );
+      const queueRestores = (
+        repo: PrRefreshRepository,
+        restores?: ReadonlyMap<WorkspaceIdentityKey, WorkspacePrEntry>,
+      ) => {
+        const jobs: Effect.Effect<void>[] = [];
+        if (!restores?.size) return jobs;
+        const { repoPath, id: registrationId, defaultBranch } = repo;
+        for (const { branch, path } of repo.worktrees) {
+          const key = workspaceIdentityKey(repoPath, branch);
+          const entry = restores.get(key);
+          if (!entry?.pr || entry.explicit || branch === defaultBranch)
+            continue;
+          const job = { repoPath, registrationId, branch, path, entry };
+          restoring.set(key, job);
+          jobs.push(restoreMatch(key, job));
+        }
+        return jobs;
+      };
+      const invalidateRestores = (next: readonly PrRefreshRepository[]) => {
+        for (const [key, job] of restoring) {
+          const repo = next.find((repo) => repo.repoPath === job.repoPath);
+          if (
+            repo?.id !== job.registrationId ||
+            repo.defaultBranch === job.branch ||
+            !repo.worktrees.some(
+              (wt) => wt.branch === job.branch && wt.path === job.path,
+            )
+          )
+            restoring.delete(key);
+        }
+      };
+      const startRefreshes = (commit?: CommitHydration) =>
+        Effect.gen(function* () {
+          const restores = commit?.(linkWrites);
+          const pending: Fiber.Fiber<void>[] = [];
+          for (const repo of repos) {
+            const previous = observed.get(repo.repoPath);
+            const changed = !previous || !sameRefreshInputs(previous, repo);
+            if (changed) observed.set(repo.repoPath, repo);
+            const jobs = queueRestores(repo, restores);
+            if (!changed && !jobs.length) continue;
+            // A successful poll supersedes cached matches. Offline checks
+            // outlive the scan waiter and never hold the transition lock.
+            const poll = changed
+              ? refreshOne(repo.repoPath, "poll")
+              : Effect.void;
+            pending.push(
+              yield* Effect.forkIn(
+                Effect.interruptible(
+                  Effect.andThen(
+                    poll,
+                    Effect.all(jobs, {
+                      concurrency: GIT_READ_LIMIT,
+                      discard: true,
+                    }),
+                  ),
+                ),
+                scope,
+              ),
+            );
+          }
+          return pending;
+        });
       return {
-        updateRepositories: (next) =>
-          transitions
-            .withPermits(1)(
+        updateRepositories: (next, prepareHydration) =>
+          Effect.gen(function* () {
+            // The displayed tree already belongs to this scan, even while
+            // another transition is draining or SQLite is still reading.
+            invalidateRestores(next);
+            const pending = yield* transitions.withPermit(
               Effect.gen(function* () {
+                if (closed) return [];
+                // A preceding transition may have accepted jobs while we waited.
+                if (restoring.size) invalidateRestores(next);
+                linkWrites.clear();
+                const commit = prepareHydration
+                  ? yield* prepareHydration
+                  : undefined;
                 if (closed) return [];
                 repos = next.map(snapshotInputs);
                 for (const [path, previous] of observed) {
@@ -900,29 +1043,13 @@ export const makePrRefreshService = Effect.gen(function* () {
                     yield* forget(path, previous.id);
                 }
                 if (closed) return [];
-                const pending: Fiber.Fiber<void>[] = [];
-                for (const repo of repos) {
-                  const previous = observed.get(repo.repoPath);
-                  if (previous && sameRefreshInputs(previous, repo)) continue;
-                  observed.set(repo.repoPath, repo);
-                  pending.push(
-                    yield* Effect.forkIn(
-                      refreshOne(repo.repoPath, "poll"),
-                      scope,
-                    ),
-                  );
-                }
-                return pending;
+                // Publish hydration markers only when the session can also
+                // accept every restore. Waiting for their results is cancellable.
+                return yield* Effect.uninterruptible(startRefreshes(commit));
               }),
-            )
-            .pipe(
-              Effect.flatMap((pending) =>
-                Effect.forEach(pending, (fiber) => Fiber.await(fiber), {
-                  concurrency: 1,
-                  discard: true,
-                }),
-              ),
-            ),
+            );
+            for (const fiber of pending) yield* Fiber.await(fiber);
+          }),
         refresh,
         setExplicit: (path, branch, pr) =>
           PrCacheService.use((s) =>
@@ -932,6 +1059,11 @@ export const makePrRefreshService = Effect.gen(function* () {
             }),
           ).pipe(
             Effect.provideContext(context),
+            Effect.tap(() =>
+              Effect.sync(() =>
+                linkWritten(workspaceIdentityKey(path, branch)),
+              ),
+            ),
             Effect.andThen(() => refresh("action", path)),
           ),
         clearExplicit: (path, branch, target) =>
@@ -944,6 +1076,7 @@ export const makePrRefreshService = Effect.gen(function* () {
                 const running = inFlight.get(path);
                 if (running) running.cancelled = true;
                 const key = workspaceIdentityKey(path, branch);
+                linkWritten(key);
                 observer.associations((previous) => {
                   const entry = previous.get(key);
                   if (!entry?.explicit) return previous;

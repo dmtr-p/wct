@@ -13,6 +13,7 @@ import {
 } from "../src/services/github-service";
 import { RegistrationId } from "../src/services/identities";
 import {
+  type ExplicitPrAssociation,
   livePrCacheService,
   type PrCacheServiceApi,
 } from "../src/services/pr-cache-service";
@@ -719,6 +720,15 @@ describe("WorkspaceService open", () => {
     if (ahead) await commit();
   }
 
+  function prBranchCache(explicit: ExplicitPrAssociation | null) {
+    return {
+      ...livePrCacheService,
+      getWorkspaceInputs: () =>
+        Effect.succeed([{ branch: "existing-local", explicit, cached: null }]),
+      setExplicit: vi.fn<PrCacheServiceApi["setExplicit"]>(() => Effect.void),
+    };
+  }
+
   test.each([
     [
       "a different linked repository",
@@ -733,13 +743,19 @@ describe("WorkspaceService open", () => {
       false,
     ],
     ["another fork's upstream", "other", null, false],
+    [
+      "a matching link but a conflicting upstream",
+      "other",
+      { baseRepository: "acme/wct", number: 42 },
+      false,
+    ],
     ["an untracked branch with unrelated changes", undefined, null, true],
   ] as const)(
     "rejects PR reuse with %s before opening or relinking",
     async (_case, upstream, explicit, ahead) => {
       await preparePrBranch(upstream, ahead);
       const createWorktree = vi.fn(() => Effect.die("unexpected worktree"));
-      const setExplicit = vi.fn(() => Effect.void);
+      const prCache = prBranchCache(explicit);
       await expect(
         runBunPromise(
           withTestServices(
@@ -765,14 +781,7 @@ describe("WorkspaceService open", () => {
                 fetchBranch: () => Effect.void,
               },
               worktree: makeWorktreeService({ createWorktree }),
-              prCache: {
-                ...livePrCacheService,
-                getWorkspaceInputs: () =>
-                  Effect.succeed([
-                    { branch: "existing-local", explicit, cached: null },
-                  ]),
-                setExplicit,
-              },
+              prCache,
             },
           ),
         ),
@@ -781,23 +790,31 @@ describe("WorkspaceService open", () => {
         message: expect.stringContaining("existing-local"),
       });
       expect(createWorktree).not.toHaveBeenCalled();
-      expect(setExplicit).not.toHaveBeenCalled();
+      expect(prCache.setExplicit).not.toHaveBeenCalled();
     },
   );
 
   test.each([
-    ["matching upstream with local commits", "origin", true],
-    ["equivalent fetch remotes", "upstream", true],
-    ["matching untracked tip", undefined, false],
+    ["matching upstream with local commits", "origin", true, null],
+    ["equivalent fetch remotes", "upstream", true, null],
+    ["matching untracked tip", undefined, false, null],
+    [
+      "a matching link and untracked local commits",
+      undefined,
+      true,
+      { baseRepository: "Acme/WCT", number: 42 },
+    ],
   ] as const)(
     "resolves PR URLs and reuses an existing local branch with %s",
-    async (_case, upstream, ahead) => {
+    async (_case, upstream, ahead, explicit) => {
       await preparePrBranch(upstream, ahead);
       const calls: string[] = [];
+      const resolveBaseRepo = vi.fn(() => Effect.succeed("acme/wct"));
+      const prCache = prBranchCache(explicit);
       const github: GitHubService = {
         ...liveGitHubService,
         isGhInstalled: Effect.succeed(true),
-        resolveBaseRepo: () => Effect.succeed("acme/wct"),
+        resolveBaseRepo,
         resolvePr: (prNumber) =>
           Effect.sync(() => {
             calls.push(`resolve:${prNumber}`);
@@ -836,11 +853,20 @@ describe("WorkspaceService open", () => {
               cwd: repoDir,
             }),
           ),
-          { github, worktree },
+          { github, worktree, prCache },
         ),
       );
 
       expect(result.branch).toBe("existing-local");
+      expect(resolveBaseRepo).toHaveBeenCalledTimes(1);
+      expect(prCache.setExplicit).toHaveBeenCalledWith(
+        repoDir,
+        "existing-local",
+        {
+          baseRepository: explicit?.baseRepository ?? "acme/wct",
+          number: 42,
+        },
+      );
       expect(calls).toEqual([
         "resolve:42",
         "resolve:42",

@@ -652,7 +652,6 @@ function resolveWorkspaceProfile(
   });
 }
 
-/** A PR that `coordinatedOpen` validated and resolved before taking custody. */
 interface OpenPr {
   number: number;
   branch: string;
@@ -709,8 +708,8 @@ function verifyPrBranch(
     const refs = result.stdout.split("\n").map((row) => row.split("\t"));
     const [, tip, upstream] = refs.find(([ref]) => ref === local) ?? [];
     const fetchedTip = refs.find(([ref]) => ref === fetched)?.[1];
-    // Tracking or an explicit link permits local commits. An unlinked,
-    // untracked branch needs the same tip as the fetched PR.
+    // Local commits can move the tip away from the PR. Without a link or
+    // upstream, equal tips are the only evidence the branches belong together.
     if (
       !tip ||
       !fetchedTip ||

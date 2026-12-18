@@ -126,6 +126,13 @@ export const OpenPrChoice = Schema.Struct({
   headRefName: PrFacts.fields.headRefName,
 });
 export type OpenPrChoice = typeof OpenPrChoice.Type;
+const isPrChoice = Schema.is(OpenPrChoice);
+
+export function isOpenPrChoice(
+  value: unknown,
+): value is OpenPrChoice & { state: "OPEN" } {
+  return isPrChoice(value) && value.state === "OPEN";
+}
 
 export interface CheckCounts {
   passed: number;

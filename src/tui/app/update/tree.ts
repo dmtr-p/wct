@@ -63,7 +63,6 @@ function prNodeKey(item: Extract<TreeItem, { type: "detail" }>) {
   return null;
 }
 
-/** PR rows expand in place; their children collapse back to the PR. */
 function handleDetailKey(model: AppModel, key: string): Transition | null {
   const { treeItems } = derive(model);
   const selectedIndex = model.nav.selectedIndex;

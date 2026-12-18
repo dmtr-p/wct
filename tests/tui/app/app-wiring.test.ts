@@ -181,18 +181,17 @@ describe("periodic and secondary messages", () => {
   test("the Open modal's PR refresh targets its repository", () => {
     const opened = send(loaded(), ...keys("down", "down"), key("o")).model;
     expect(opened.mode.type).toBe("OpenModal");
-    expect(
-      commandArgs(
-        send(opened, AppMessage.RequestedOpenModalPrRefresh({ full: true })),
-        "wct/tui/RefreshPrs",
-      ),
-    ).toEqual({ kind: "pickerRefresh", repoPath: REPO });
-    expect(
-      commandArgs(
-        send(opened, AppMessage.RequestedOpenModalPrRefresh({ full: false })),
-        "wct/tui/RefreshPrs",
-      ),
-    ).toEqual({ kind: "picker", repoPath: REPO });
+    for (const [request, kind] of [
+      [{ full: false }, "picker"],
+      [{ full: false, more: true }, "pickerMore"],
+      [{ full: true }, "pickerRefresh"],
+    ] as const)
+      expect(
+        commandArgs(
+          send(opened, AppMessage.RequestedOpenModalPrRefresh(request)),
+          "wct/tui/RefreshPrs",
+        ),
+      ).toEqual({ kind, repoPath: REPO });
     // Outside the modal there is nothing to refresh.
     expect(
       send(loaded(), AppMessage.RequestedOpenModalPrRefresh({ full: true }))

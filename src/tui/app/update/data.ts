@@ -8,6 +8,7 @@ import {
   UpdatePrRepositories,
 } from "../commands";
 import type { AppModel } from "../model";
+import { prStateForRepositories } from "../pr-hydration";
 import type {
   AgentObservation,
   ObservedClients,
@@ -39,6 +40,7 @@ function receivedRepos(model: AppModel, observed: ObservedRepos): Transition {
       ...model,
       loading: false,
       repos,
+      pr: prStateForRepositories(model.pr, repos),
       reposSeq: observed.seq,
       expandedWorkspaceKeys: reconcileExpandedWorkspaceKeys(
         model.expandedWorkspaceKeys,
@@ -93,7 +95,10 @@ export const dataHandlers = {
     seq < model.clientSeq
       ? model
       : { ...model, client, clientSeq: seq, tmuxError: null },
-  ChangedPrState: (model, { state }) => ({ ...model, pr: state }),
+  ChangedPrState: (model, { state }) => ({
+    ...model,
+    pr: prStateForRepositories(state, model.repos),
+  }),
   ObservedAgents: (model, { observation }) =>
     observedAgents(model, observation),
   // Re-present the last snapshot when an observation outlives freshness.

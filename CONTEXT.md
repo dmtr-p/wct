@@ -113,8 +113,10 @@ unambiguously, the Push Destination is unknown.
 ### Automatic PR Association
 
 An Automatic PR Association selects a PR using the branch's verified Push
-Destination. An unknown destination or multiple matching open PRs leaves the
-choice unresolved until the user chooses an Explicit PR Association.
+Destination. The local Git default branch requires an Explicit PR Association.
+An unknown destination, multiple matching open PRs or incomplete open results
+leave a new automatic choice unresolved. See
+[matching and explicit links](docs/pr-refresh.md#matching-and-explicit-links).
 
 ### PR Candidate
 

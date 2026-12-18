@@ -21,8 +21,9 @@ wct projects list                      # List registered projects
 
 `open`, `up`, `down`, and `close` accept `--profile <name>` / `-P <name>` to select a named config profile (see [Config Profiles](#config-profiles)).
 
-`wct open --pr <number-or-url>` opens a worktree for a GitHub PR without requiring
-a branch argument. `up` and `down` accept `--path <path>` or `--branch <name>`
+`wct open --pr <number-or-url>` opens a worktree for a GitHub PR. See
+[PR checkout](docs/workspace-operations.md#pr-checkout) for remote selection
+and local branch reuse. `up` and `down` accept `--path <path>` or `--branch <name>`
 to target another checkout. `wct list --short` prints branch names only.
 
 ### JSON and terminal output
@@ -256,7 +257,10 @@ Click **Agents** before **+Add**, or press `g`, to see agents across projects wi
 Repository and tmux state refresh every five seconds and on database changes.
 See [TUI refresh](docs/tui-refresh.md) for publication and failure behavior.
 
-The TUI looks up PRs by Workspace branch or linked PR number. Only **From PR** in the Open dialog loads repository-wide pages of open PRs. See [PR discovery and refresh](docs/pr-refresh.md) for polling, cache reuse, and failure behavior.
+The TUI looks up PRs by Workspace branch or linked PR number. On the Git
+default branch, [choose a PR explicitly](docs/tui.md#pull-requests).
+Use **Open from PR** to browse open PRs across the repository. See
+[PR discovery and refresh](docs/pr-refresh.md) for polling and cache behavior.
 
 Claude Code and Codex foreground agents are detected automatically in Workspace
 panes, including agents started manually. See [agent detection](docs/agent-detection.md)

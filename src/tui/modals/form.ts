@@ -16,10 +16,10 @@ export interface ListItem {
   readonly description?: string | undefined;
 }
 
-export function filterItems(
-  items: readonly ListItem[],
+export function filterItems<T extends ListItem>(
+  items: readonly T[],
   query: string,
-): readonly ListItem[] {
+): readonly T[] {
   if (!query) return items;
   const lower = query.toLowerCase();
   return items.filter((item) => item.label.toLowerCase().includes(lower));

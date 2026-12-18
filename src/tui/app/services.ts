@@ -265,11 +265,6 @@ function associationForBase(entry: WorkspacePrEntry, base: string | undefined) {
   };
 }
 
-/**
- * One PR refresh session for the life of the TUI. Cached associations and
- * open PR lists hydrate from the PR cache as repositories appear; session
- * updates take precedence over cached entries.
- */
 export const PrHubLayer = Layer.effect(
   PrHub,
   Effect.gen(function* () {
@@ -328,6 +323,10 @@ export const PrHubLayer = Layer.effect(
       Effect.gen(function* () {
         const reset = new Set<string>();
         const excluded = new Set<WorkspaceIdentityKey>();
+        const formerDefaults = new Map<
+          WorkspaceIdentityKey,
+          WorkspacePrEntry
+        >();
         const associations = new Map<WorkspaceIdentityKey, WorkspacePrEntry>();
         const openPrs = new Map<
           string,
@@ -351,13 +350,19 @@ export const PrHubLayer = Layer.effect(
               : { id: repo.id, branches: new Set<string>(), openPrs: false };
           if (previous && previous !== registration) reset.add(repo.repoPath);
           processed.set(repo.repoPath, registration);
-          // Recheck suppressed matches only when the branch becomes eligible again.
           if (
             registration.defaultBranch &&
             registration.defaultBranch !== repo.defaultBranch
-          )
+          ) {
             registration.branches.delete(registration.defaultBranch);
-          registration.defaultBranch = repo.defaultBranch;
+            const key = workspaceIdentityKey(
+              repo.repoPath,
+              registration.defaultBranch,
+            );
+            const entry = current.associations.get(key);
+            if (entry && !entry.explicit && !entry.pr)
+              formerDefaults.set(key, entry);
+          }
           const presentBranches = new Set(
             repo.worktrees.map((wt) => wt.branch),
           );
@@ -369,12 +374,16 @@ export const PrHubLayer = Layer.effect(
             (branch) => !registration.branches.has(branch),
           );
           const includeOpenPrs = !registration.openPrs;
-          if (!includeOpenPrs && branches.length === 0) continue;
+          if (!includeOpenPrs && branches.length === 0) {
+            registration.defaultBranch = repo.defaultBranch;
+            continue;
+          }
           const cached = yield* cache
             .getHydration(repo.repoPath, branches, includeOpenPrs)
             .pipe(Effect.option);
-          // Cache errors leave unknown data; the next update retries.
+          // Keep the previous default until its suppressed match can be read.
           if (cached._tag === "None") continue;
+          registration.defaultBranch = repo.defaultBranch;
           if (includeOpenPrs && cached.value.openPrs) {
             const { baseRepository, payload } = cached.value.openPrs;
             const choices = {
@@ -430,7 +439,16 @@ export const PrHubLayer = Layer.effect(
           ),
         );
         for (const [key, entry] of associations) {
-          if (nextAssociations.has(key)) continue;
+          const existing = nextAssociations.get(key);
+          // A refresh or explicit selection can supersede the former default's
+          // candidate list while the cache read is pending.
+          if (
+            existing &&
+            (existing !== formerDefaults.get(key) ||
+              !entry.pr ||
+              entry.fetchedAt < existing.fetchedAt)
+          )
+            continue;
           const path = key.slice(0, key.indexOf("\0"));
           const scoped = associationForBase(entry, processed.get(path)?.base);
           if (scoped) nextAssociations.set(key, scoped);

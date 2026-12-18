@@ -617,7 +617,7 @@ it.effect(
 );
 
 it.effect(
-  "changed base repository starts complete discovery after expiry",
+  "discovery uses the new base repository after the cached resolution expires",
   () =>
     Effect.gen(function* () {
       let base = "owner/repo";

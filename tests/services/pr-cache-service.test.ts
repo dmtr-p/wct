@@ -463,7 +463,7 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
     }
   });
 
-  it("persists complete discovery across connections and invalidates it by repository", () => {
+  it("persists branch coverage and external PRs across connections and invalidates them by repository", () => {
     const path = join(tmpdir(), `wct-discovery-${Date.now()}.db`);
     let first: Database | null = null;
     let second: Database | null = null;
@@ -479,9 +479,9 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
       const snapshot = {
         baseRepository: "base/repo",
         prs: [pr],
-        explicitPrs: [],
-        queriedBranches: [],
-        openOnlyBranches: [],
+        explicitPrs: [{ ...pr, baseRepository: "external/repo" }],
+        queriedBranches: ["feature"],
+        openOnlyBranches: ["main"],
         fetchedAt: 1,
       };
       sqlSetDiscovery(first, "/a", snapshot);

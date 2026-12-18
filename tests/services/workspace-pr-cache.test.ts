@@ -250,6 +250,13 @@ describe("Workspace PR cache", () => {
       },
     ]);
     expect(
+      database
+        .query(
+          "SELECT json_array_length(payload, '$.choices') AS count FROM open_pr_cache WHERE repo_path = ?",
+        )
+        .get("/a"),
+    ).toEqual({ count: 1 });
+    expect(
       sqlGetOpenPrs(database, "/a")?.payload.map((pr) => pr.number),
     ).toEqual([1]);
     database.close();

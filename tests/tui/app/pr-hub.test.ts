@@ -338,10 +338,6 @@ function prData(state: PrState) {
 
 const runtimes = new Set<ManagedRuntime.ManagedRuntime<PrHubApi, never>>();
 
-/**
- * One PrHub, as `wct tui` owns it for its lifetime, started with `repos`
- * the way the first registry scan starts it.
- */
 function mount(repos: RepoInfo[], prCache: PrCacheServiceApi = cache) {
   const runtime = ManagedRuntime.make(
     PrHubLayer.pipe(
@@ -373,7 +369,6 @@ function mount(repos: RepoInfo[], prCache: PrCacheServiceApi = cache) {
       run(PrHub.use((h) => h.updateRepositories(next))),
     refresh: (kind: RefreshKind = "manual", repoPath?: string) =>
       run(PrHub.use((h) => h.refresh(kind, repoPath))),
-    /** A refresh whose caller can stop waiting, like an interrupted Command. */
     forkRefresh: (kind: RefreshKind, repoPath?: string) =>
       runtime.runFork(PrHub.use((h) => h.refresh(kind, repoPath))),
     setExplicit: (repoPath: string, branch: string, pr: PrFacts) =>
@@ -903,6 +898,44 @@ describe("PrHub discovery", () => {
     expect((await hub.prData()).get(branch)?.number).toBe(1);
   });
 
+  test.each([false, true])(
+    "restores the cached open match after a default change offline (retry hydration: %s)",
+    async (retry) => {
+      const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+      const branch = key(project.repoPath, "second");
+      const pr = normalizeGhPr(rawPr(7, "OPEN", "second"), base, 1);
+      if (!pr) throw new Error("Invalid fixture");
+      workspaceCache.set(branch, {
+        ...cachedWorkspace(7, "second"),
+        pr,
+        candidates: [pr],
+        explicit: false,
+      });
+      baseError = "offline";
+      const hub = mount([project]);
+      await hub.waitForIdle();
+      expect((await hub.state()).associations.get(branch)).toMatchObject({
+        pr: null,
+        candidates: [{ number: 7 }],
+      });
+
+      const updated = { ...project, defaultBranch: "feature" };
+      if (retry) {
+        hydrationRead.mockReturnValueOnce(
+          Effect.fail(commandError("pr_cache_error", "busy")),
+        );
+        await hub.update([updated]);
+        expect((await hub.prData()).has(branch)).toBe(false);
+      }
+      await hub.update([updated]);
+      expect((await hub.prData()).get(branch)).toMatchObject({
+        number: 7,
+        lastError: "offline",
+      });
+      expect(list).not.toHaveBeenCalled();
+    },
+  );
+
   test("only restores explicit default branch links while offline", async () => {
     const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
     const branch = key(project.repoPath, "second");
@@ -1034,6 +1067,89 @@ describe("PrHub discovery", () => {
     await hub.waitForIdle();
     expect(branchHistory).toHaveBeenCalledTimes(2);
   });
+
+  test.each(["main", "local"])(
+    "a shared remote head gets history with %s first while the default stays unselected",
+    async (first) => {
+      const path = "/tmp/repo";
+      destinations.set("main", { repository: "fork/repo", branch: "shared" });
+      destinations.set("local", { repository: "Other/Repo", branch: "shared" });
+      history = [
+        rawPr(1, "OPEN", "shared"),
+        rawPr(2, "CLOSED", "shared"),
+        rawPr(3, "MERGED", "shared", "other/repo"),
+      ];
+      const branches = first === "main" ? ["main", "local"] : ["local", "main"];
+      const hub = mount([{ ...repo(path, branches), defaultBranch: "main" }]);
+      await hub.waitForIdle();
+      expect(list).toHaveBeenCalledExactlyOnceWith(
+        path,
+        base,
+        ["shared"],
+        new Set(),
+      );
+      const { associations } = await hub.state();
+      expect(associations.get(key(path, "main"))).toMatchObject({
+        pr: null,
+        candidates: [{ number: 1 }],
+      });
+      expect(associations.get(key(path, "local"))).toMatchObject({
+        pr: { number: 3 },
+        candidates: [{ number: 3 }],
+      });
+      expect(reviewCalls).toEqual([]);
+    },
+  );
+
+  test("a mismatched head invalidates only its branch and retries within the fresh window", async () => {
+    const path = "/tmp/repo";
+    history = [rawPr(1), rawPr(2, "OPEN", "second")];
+    branchHistory.mockReturnValueOnce(
+      Effect.succeed([rawPr(3), rawPr(4, "OPEN", "other")]),
+    );
+    const hub = mount([repoWithMainWorktree()]);
+    await hub.waitForIdle();
+    expect(
+      (await hub.state()).associations.get(key(path, "feature")),
+    ).toMatchObject({
+      pr: null,
+      candidates: [],
+      lastError: "Incomplete branch PR data",
+    });
+    expect(discoveryCache.get(path)?.queriedBranches).toEqual(["second"]);
+    expect((await hub.prData()).get(key(path, "second"))?.number).toBe(2);
+    await hub.refresh("poll");
+    expect(list).toHaveBeenLastCalledWith(path, base, ["feature"], new Set());
+    expect((await hub.prData()).get(key(path, "feature"))?.number).toBe(1);
+    expect((await hub.state()).errors.size).toBe(0);
+  });
+
+  test.each([
+    { repository: "other/repo", branch: "feature" },
+    { repository: "fork/repo", branch: "renamed" },
+  ])(
+    "a failed lookup after pushing to $repository/$branch drops the old match and candidates",
+    async (destination) => {
+      const path = "/tmp/repo";
+      history = [rawPr(1), rawPr(2, "MERGED")];
+      const hub = mount([repo(path, ["feature"])]);
+      await hub.waitForIdle();
+      expect((await hub.prData()).get(key(path, "feature"))?.number).toBe(1);
+      destinations.set("feature", destination);
+      branchHistory.mockReturnValueOnce(
+        Effect.fail(commandError("pr_error", "unavailable")),
+      );
+      await poll(hub);
+      expect(
+        (await hub.state()).associations.get(key(path, "feature")),
+      ).toMatchObject({
+        pr: null,
+        candidates: [],
+        lastError: "unavailable",
+      });
+      expect(batchGet).not.toHaveBeenCalled();
+    },
+  );
 
   test("a failed history read keeps the cached match stale and leaves other branches healthy", async () => {
     history = [rawPr(1, "MERGED"), rawPr(2, "OPEN", "second")];
@@ -1320,6 +1436,58 @@ describe("PrHub discovery", () => {
     expect(state.picker?.get(path)?.error).toBeUndefined();
   });
 
+  test("picker freshness lasts thirty seconds from page completion", async () => {
+    const hub = mount([repo()]);
+    await hub.waitForIdle();
+    picker.mockReturnValueOnce(
+      Effect.sync(() => {
+        vi.advanceTimersByTime(45_000);
+        return { nodes: [cachedChoice(1)] };
+      }),
+    );
+    await hub.refresh("picker");
+    vi.advanceTimersByTime(29_999);
+    await hub.refresh("picker");
+    expect(picker).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    await hub.refresh("picker");
+    expect(picker).toHaveBeenCalledTimes(2);
+    expect(openCache.get("/tmp/repo")).toEqual([]);
+  });
+
+  test("a malformed next page leaves choices and cursor intact for retry", async () => {
+    const path = "/tmp/repo";
+    const hub = mount([repo(path)]);
+    await hub.waitForIdle();
+    picker
+      .mockReturnValueOnce(
+        Effect.succeed({ nodes: [cachedChoice(1)], cursor: "next" }),
+      )
+      .mockReturnValueOnce(
+        Effect.succeed({
+          nodes: [cachedChoice(2), { ...cachedChoice(3), state: "CLOSED" }],
+          cursor: "skip",
+        }),
+      )
+      .mockReturnValueOnce(Effect.succeed({ nodes: [cachedChoice(4)] }));
+    await hub.refresh("picker");
+    await hub.refresh("pickerMore");
+    const state = await hub.state();
+    expect(state.picker?.get(path)).toMatchObject({
+      loading: false,
+      hasMore: true,
+      error: "Incomplete open PR data",
+    });
+    expect(state.openPrs.get(path)).toEqual([cachedChoice(1)]);
+    expect(openCache.get(path)).toEqual([cachedChoice(1)]);
+    await hub.refresh("pickerMore");
+    expect(picker).toHaveBeenLastCalledWith(path, base, "next");
+    expect(openCache.get(path)).toEqual([cachedChoice(1), cachedChoice(4)]);
+    expect((await hub.state()).picker?.get(path)?.error).toBeUndefined();
+    await hub.refresh("pickerMore");
+    expect(picker).toHaveBeenCalledTimes(3);
+  });
+
   test("appends picker pages, deduplicates results, and resets on refresh", async () => {
     const hub = mount([repo()]);
     await hub.waitForIdle();
@@ -1536,7 +1704,7 @@ describe("PrHub discovery", () => {
     expect(batchGet).not.toHaveBeenCalled();
   });
 
-  test("refreshes closed associations and known open PRs that disappear without fetching unrelated history", async () => {
+  test("looks up an automatic match by number when it disappears from open results", async () => {
     history = [
       rawPr(1, "OPEN"),
       rawPr(2, "MERGED"),
@@ -1789,7 +1957,7 @@ describe("PrHub discovery", () => {
     expect(picker).not.toHaveBeenCalled();
   });
 
-  test("new sessions reuse persistent discovery, skip fresh reads, then poll only open PRs", async () => {
+  test("a new session reuses a fresh merged match and then polls for open PRs", async () => {
     history = [rawPr(1, "MERGED")];
     const first = mount([repo("/tmp/repo", ["feature"])]);
     await first.waitForIdle();
@@ -1807,7 +1975,12 @@ describe("PrHub discovery", () => {
       (await second.prData()).get(key("/tmp/repo", "feature"))?.number,
     ).toBe(1);
     await poll(second);
-    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledExactlyOnceWith(
+      "/tmp/repo",
+      base,
+      ["feature"],
+      new Set(["feature"]),
+    );
   });
 
   test("branch discovery finds PRs closed while the TUI was not running", async () => {
@@ -1824,7 +1997,7 @@ describe("PrHub discovery", () => {
     expect(list).toHaveBeenCalledTimes(2);
   });
 
-  test("new Workspaces fetch their own history even with fresh open discovery", async () => {
+  test("new Workspaces query missing branches even with a fresh discovery snapshot", async () => {
     history = [rawPr(1, "MERGED", "old")];
     const hub = mount([repo()]);
     await hub.waitForIdle();
@@ -1894,7 +2067,7 @@ describe("PrHub discovery", () => {
     expect(list).toHaveBeenCalledTimes(2);
   });
 
-  test("re-registration while idle rebuilds open discovery even when the UI never observed removal", async () => {
+  test("a replacement registration discards branch results even when the UI missed removal", async () => {
     history = [rawPr(1)];
     const hub = mount([repo("/tmp/repo", ["feature"])]);
     await hub.waitForIdle();
@@ -1943,7 +2116,7 @@ describe("PrHub discovery", () => {
 });
 
 describe("PrHub refresh requests", () => {
-  test("concurrent manual refresh shares a full discovery already in progress", async () => {
+  test("a manual refresh shares the initial branch scan", async () => {
     const held = gate();
     holdList = held.promise;
     const hub = mount([repo()]);
@@ -1956,7 +2129,7 @@ describe("PrHub refresh requests", () => {
     expect(list).toHaveBeenCalledTimes(1);
   });
 
-  test("manual discovery waits for an in-flight poll then performs a complete request", async () => {
+  test("a manual refresh waits for a routine poll and then requests a new scan", async () => {
     const hub = mount([repo()]);
     await hub.waitForIdle();
     const held = gate();
@@ -1973,17 +2146,17 @@ describe("PrHub refresh requests", () => {
     expect(list).toHaveBeenCalledTimes(3);
   });
 
-  test("a poll joining an interrupted Open modal refresh still receives fresh data", async () => {
+  test("interrupting the first poll caller leaves discovery running for a second caller", async () => {
     history = [rawPr(1)];
     const hub = mount([repo("/tmp/repo", ["feature"])]);
     await hub.waitForIdle();
     vi.advanceTimersByTime(31_000);
     const held = gate();
     holdList = held.promise;
-    const modal = hub.forkRefresh("poll", "/tmp/repo");
+    const firstPoll = hub.forkRefresh("poll", "/tmp/repo");
     await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     const waitingPoll = hub.refresh("poll", "/tmp/repo");
-    await Effect.runPromise(Fiber.interrupt(modal));
+    await Effect.runPromise(Fiber.interrupt(firstPoll));
     history[0] = rawPr(1, "MERGED");
     holdList = null;
     held.release();
@@ -2104,7 +2277,7 @@ describe("PrHub refresh requests", () => {
     expect(list).not.toHaveBeenCalled();
   });
 
-  test("a shared full scan still performs forced external and terminal reads for a manual request", async () => {
+  test("a manual refresh sharing a branch scan still refreshes external and terminal PRs", async () => {
     history = [rawPr(1, "MERGED")];
     explicitCache.set(key("/tmp/repo", "feature"), {
       baseRepository: "external/repo",

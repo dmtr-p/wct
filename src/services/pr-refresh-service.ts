@@ -11,7 +11,6 @@ import {
   Exit,
   Fiber,
   Option,
-  Schema,
   Scope,
   Semaphore,
 } from "effect";
@@ -35,7 +34,7 @@ import {
   defaultBranchCandidates,
   resolvePushDestination,
 } from "./pr-discovery";
-import { OpenPrChoice, type PrFacts } from "./pr-model";
+import { isOpenPrChoice, type OpenPrChoice, type PrFacts } from "./pr-model";
 import { refreshWorkspacePrs } from "./pr-refresh";
 
 export interface PrRefreshRepository {
@@ -221,7 +220,6 @@ function prepareDiscovery(
       }
       loaded.add(repoPath);
     }
-    // Backoff belongs to automatic discovery, not user actions or live data.
     if (
       requested === "poll" &&
       (yield* Clock.currentTimeMillis) < (discoveryRetries.get(repoPath) ?? 0)
@@ -379,9 +377,7 @@ function reconcileWorkspaces(
         currentSnapshot,
         workspaces,
         task.githubReads,
-        requested !== "poll",
-        reuseFresh,
-        scan,
+        { force: requested !== "poll", reuseFresh, scan },
       );
       scan = false;
       flight.discovered = true;
@@ -629,8 +625,7 @@ export const makePrRefreshService = Effect.gen(function* () {
           const treeBase =
             tree?.base ?? discovery.get(repoPath)?.baseRepository.toLowerCase();
           if (treeBase !== undefined && treeBase !== base) {
-            // Fence the old scan before publishing the replacement base. The
-            // poll waits for its writes to finish and bypasses snapshot reuse.
+            // Wait for old writes to finish before polling the new base.
             if (tree) tree.cancelled = true;
             discovery.delete(repoPath);
             discoveryRetries.delete(repoPath);
@@ -640,31 +635,26 @@ export const makePrRefreshService = Effect.gen(function* () {
           }
           if (!active()) return;
           observer.baseResolved?.(repoPath, flight.registrationId, base);
-          if (pages.get(repoPath)?.base !== base) pages.delete(repoPath);
-          const previous = pages.get(repoPath);
-          const now = yield* Clock.currentTimeMillis;
+          const saved = pages.get(repoPath);
+          const previous = saved?.base === base ? saved : undefined;
+          if (!previous) pages.delete(repoPath);
           if (
             flight.kind === "picker" &&
             previous &&
-            now - previous.fetchedAt < CACHE_FRESH_WINDOW
+            (yield* Clock.currentTimeMillis) - previous.fetchedAt <
+              CACHE_FRESH_WINDOW
           )
             return;
-          const append =
-            flight.kind === "pickerMore" && previous?.base === base;
-          if (append && !previous.cursor) return;
+          const append = flight.kind === "pickerMore" ? previous : undefined;
+          if (append && !append.cursor) return;
           const page = yield* githubReads.withPermit(
-            github.listOpenPrs(
-              repoPath,
-              base,
-              append ? previous.cursor : undefined,
-            ),
+            github.listOpenPrs(repoPath, base, append?.cursor),
           );
+          const fetchedAt = yield* Clock.currentTimeMillis;
           if (!active()) return;
-          const items = new Map(
-            (append ? previous.choices : []).map((pr) => [pr.number, pr]),
-          );
+          const items = new Map(append?.choices.map((pr) => [pr.number, pr]));
           for (const node of page.nodes) {
-            if (!Schema.is(OpenPrChoice)(node) || node.state !== "OPEN")
+            if (!isOpenPrChoice(node))
               return yield* commandError("pr_error", "Incomplete open PR data");
             items.set(node.number, { ...node, baseRepository: base });
           }
@@ -673,7 +663,7 @@ export const makePrRefreshService = Effect.gen(function* () {
             base,
             choices,
             cursor: page.cursor,
-            fetchedAt: now,
+            fetchedAt,
           });
           publishOpenPrs(observer, repoPath, choices);
           yield* PrCacheService.use((s) =>
@@ -789,7 +779,7 @@ export const makePrRefreshService = Effect.gen(function* () {
                 if (changed || stale) pickerStatus(repoPath, Boolean(pending));
                 if (changed) {
                   if (pending.fiber) yield* Fiber.interrupt(pending.fiber);
-                  // Resume the user's pending request from the new base's first page.
+                  // A page cursor belongs to the old base.
                   if (active())
                     yield* Effect.forkIn(refreshOne(repoPath, "picker"), scope);
                 }

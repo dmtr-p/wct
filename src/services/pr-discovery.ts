@@ -214,7 +214,6 @@ export function normalizeGhPr(
   };
 }
 
-/** Keep open choices for deliberate linking without surfacing historical PRs. */
 export function defaultBranchCandidates(
   entry: WorkspacePrEntry,
 ): WorkspacePrEntry {
@@ -229,7 +228,18 @@ export function defaultBranchCandidates(
   return { ...entry, pr: null, newerOpenPr: null, candidates };
 }
 
-/** An Explicit PR Association wins; uncertain heads never associate automatically. */
+export function matchesWorkspaceHead(
+  pr: PrFacts,
+  branch: string,
+  destination: PushDestination | null,
+) {
+  return (
+    pr.headRefName === (destination?.branch ?? branch) &&
+    (!destination ||
+      pr.headRepository?.toLowerCase() === destination.repository.toLowerCase())
+  );
+}
+
 export function resolveWorkspacePr(
   pool: readonly PrFacts[],
   branch: string,
@@ -238,55 +248,37 @@ export function resolveWorkspacePr(
   fetchedAt: number,
   explicitCandidate: PrFacts | null = null,
 ): WorkspacePrEntry {
-  const sameBranch = pool.filter((pr) => pr.headRefName === branch);
-  const matching = destination
-    ? pool.filter(
-        (pr) =>
-          pr.headRefName === destination.branch &&
-          pr.headRepository?.toLowerCase() ===
-            destination.repository.toLowerCase(),
-      )
-    : sameBranch;
-  const sorted = [...matching].sort((a, b) => {
+  const candidates = pool.filter((pr) =>
+    matchesWorkspaceHead(pr, branch, destination),
+  );
+  candidates.sort((a, b) => {
     const open = Number(b.state === "OPEN") - Number(a.state === "OPEN");
     return open || (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
   });
-  const selected = explicit
-    ? ([...pool, ...(explicitCandidate ? [explicitCandidate] : [])].find(
-        (pr) => prIdentity(pr) === prIdentity(explicit),
-      ) ?? null)
-    : null;
-  const newerOpenPr =
-    selected?.state !== "OPEN"
-      ? (sorted.find(
-          (pr) =>
-            pr.state === "OPEN" &&
-            (!selected || prIdentity(pr) !== prIdentity(selected)),
-        )?.number ?? null)
-      : null;
-  if (explicit)
-    return {
-      pr: selected,
-      candidates: sorted,
-      newerOpenPr,
-      explicit: true,
-      fetchedAt,
-      lastError: null,
-    };
-  if (!destination || sorted.filter((pr) => pr.state === "OPEN").length > 1)
-    return {
-      pr: null,
-      candidates: sorted,
-      newerOpenPr: null,
-      explicit: false,
-      fetchedAt,
-      lastError: null,
-    };
+  let pr: PrFacts | null = null;
+  let newerOpenPr: number | null = null;
+  if (explicit) {
+    const identity = prIdentity(explicit);
+    pr =
+      pool.find((candidate) => prIdentity(candidate) === identity) ??
+      (explicitCandidate && prIdentity(explicitCandidate) === identity
+        ? explicitCandidate
+        : null);
+    if (pr?.state !== "OPEN")
+      newerOpenPr =
+        candidates.find(
+          (candidate) =>
+            candidate.state === "OPEN" && prIdentity(candidate) !== identity,
+        )?.number ?? null;
+  } else if (destination && candidates[1]?.state !== "OPEN") {
+    // Open PRs sort first, so a second open result makes the choice ambiguous.
+    pr = candidates[0] ?? null;
+  }
   return {
-    pr: sorted[0] ?? null,
-    candidates: sorted,
-    newerOpenPr: null,
-    explicit: false,
+    pr,
+    candidates,
+    newerOpenPr,
+    explicit: explicit !== null,
     fetchedAt,
     lastError: null,
   };

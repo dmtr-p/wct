@@ -36,7 +36,7 @@
   },
   "dependencies": {
     "@effect/platform-bun": "4.2.1",
-    "@effect/ui-opentui": "4.2.0",
+    "@effect/ui-opentui": "4.2.1",
     "@opentui/core": "0.9.13",
     "effect": "4.2.1"
   }

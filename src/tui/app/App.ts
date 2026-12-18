@@ -35,6 +35,7 @@ const modals = AppDef.fragment((h, model: AppModel) => {
   if (mode.type === "OpenModal") {
     const context = model.openModal;
     if (!context) return null;
+    const picker = model.pr.picker?.get(context.repoPath);
     return OpenModal(h, {
       key: `open-${context.instance}`,
       props: {
@@ -42,14 +43,16 @@ const modals = AppDef.fragment((h, model: AppModel) => {
         defaultBase: context.base,
         profileNames: context.profileNames,
         repoPath: context.repoPath,
+        hasMore: picker?.hasMore ?? false,
+        pickerError: picker?.error,
         prList: model.pr.openPrs.get(context.repoPath) ?? [],
-        isRefreshing: model.pr.refreshing.has(context.repoPath),
+        isRefreshing: picker?.loading ?? false,
       },
       onEmit: {
         Submitted: ({ result }) => AppMessage.SubmittedOpenModal({ result }),
         Cancelled: () => AppMessage.CancelledOpenModal(),
-        RequestedPrRefresh: ({ full }) =>
-          AppMessage.RequestedOpenModalPrRefresh({ full }),
+        RequestedPrRefresh: ({ full, more }) =>
+          AppMessage.RequestedOpenModalPrRefresh({ full, more }),
       },
     });
   }

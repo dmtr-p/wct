@@ -184,6 +184,16 @@ export const PrState = Schema.Struct({
     WorkspaceIdentityKeySchema,
     WorkspacePrEntry,
   ),
+  picker: Schema.optional(
+    Schema.ReadonlyMap(
+      Schema.String,
+      Schema.Struct({
+        loading: Schema.Boolean,
+        hasMore: Schema.Boolean,
+        error: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
   openPrs: Schema.ReadonlyMap(Schema.String, Schema.Array(OpenPrChoice)),
   errors: Schema.ReadonlyMap(Schema.String, Schema.String),
   refreshing: Schema.ReadonlySet(Schema.String),
@@ -192,6 +202,7 @@ export type PrState = typeof PrState.Type;
 
 export const emptyPrState = (): PrState => ({
   associations: new Map(),
+  picker: new Map(),
   openPrs: new Map(),
   errors: new Map(),
   refreshing: new Set(),
@@ -223,6 +234,31 @@ interface HydratedRegistration {
   id: RegistrationId;
   branches: Set<string>;
   openPrs: boolean;
+  base?: string;
+  cachedChoices?: { baseRepository: string; payload: OpenPrChoice[] };
+}
+
+function associationForBase(entry: WorkspacePrEntry, base: string | undefined) {
+  if (!base) return entry;
+  if (
+    !entry.explicit &&
+    entry.pr &&
+    entry.pr.baseRepository.toLowerCase() !== base
+  )
+    return null;
+  const candidates = entry.candidates.filter(
+    (pr) => pr.baseRepository.toLowerCase() === base,
+  );
+  if (candidates.length === entry.candidates.length) return entry;
+  return {
+    ...entry,
+    candidates,
+    newerOpenPr: candidates.some(
+      (pr) => pr.number === entry.newerOpenPr && pr.state === "OPEN",
+    )
+      ? entry.newerOpenPr
+      : null,
+  };
 }
 
 /**
@@ -246,19 +282,56 @@ export const PrHubLayer = Layer.effect(
       <K extends keyof PrState>(field: K) =>
       (update: (previous: PrState[K]) => PrState[K]) =>
         publish({ ...current, [field]: update(current[field]) });
+    const processed = new Map<string, HydratedRegistration>();
     const session = yield* refreshService.openSession({
+      baseResolved: (path, id, base) => {
+        const registration = processed.get(path);
+        if (
+          !registration ||
+          registration.id !== id ||
+          registration.base === base
+        )
+          return;
+        registration.base = base;
+        const choices = registration.cachedChoices;
+        registration.cachedChoices = undefined;
+        const openPrs = new Map(current.openPrs);
+        if (choices?.baseRepository === base)
+          openPrs.set(path, choices.payload);
+        else openPrs.delete(path);
+        const associations = new Map(current.associations);
+        const prefix = workspaceIdentityKey(path, "");
+        for (const [key, entry] of current.associations) {
+          if (!key.startsWith(prefix)) continue;
+          const scoped = associationForBase(entry, base);
+          if (scoped) associations.set(key, scoped);
+          else associations.delete(key);
+        }
+        publish({ ...current, openPrs, associations });
+      },
       associations: observe("associations"),
+      picker: (update) =>
+        publish({
+          ...current,
+          picker: update(current.picker ?? new Map()),
+        }),
       openPrs: observe("openPrs"),
       errors: observe("errors"),
       refreshing: observe("refreshing"),
     });
-    const processed = new Map<string, HydratedRegistration>();
 
     const hydrate = (repos: readonly RepoInfo[]) =>
       Effect.gen(function* () {
         const reset = new Set<string>();
         const associations = new Map<WorkspaceIdentityKey, WorkspacePrEntry>();
-        const openPrs = new Map<string, OpenPrChoice[]>();
+        const openPrs = new Map<
+          string,
+          {
+            registration: HydratedRegistration;
+            baseRepository: string;
+            payload: OpenPrChoice[];
+          }
+        >();
         const present = new Set(repos.map((repo) => repo.repoPath));
         for (const path of processed.keys()) {
           if (present.has(path)) continue;
@@ -267,7 +340,7 @@ export const PrHubLayer = Layer.effect(
         }
         for (const repo of repos) {
           const previous = processed.get(repo.repoPath);
-          const registration =
+          const registration: HydratedRegistration =
             previous?.id === repo.id
               ? previous
               : { id: repo.id, branches: new Set<string>(), openPrs: false };
@@ -290,11 +363,16 @@ export const PrHubLayer = Layer.effect(
             .pipe(Effect.option);
           // Cache errors leave unknown data; the next update retries.
           if (cached._tag === "None") continue;
-          if (includeOpenPrs && cached.value.openPrs)
-            openPrs.set(
-              repo.repoPath,
-              cached.value.openPrs.payload.filter((pr) => pr.state === "OPEN"),
-            );
+          if (includeOpenPrs && cached.value.openPrs) {
+            const { baseRepository, payload } = cached.value.openPrs;
+            const choices = {
+              baseRepository,
+              payload: payload.map((pr) => ({ ...pr, baseRepository })),
+            };
+            if (!registration.base) registration.cachedChoices = choices;
+            else if (registration.base === choices.baseRepository)
+              openPrs.set(repo.repoPath, { registration, ...choices });
+          }
           for (const workspace of cached.value.workspaces)
             if (workspace.cached)
               associations.set(
@@ -311,12 +389,22 @@ export const PrHubLayer = Layer.effect(
             ([key]) => !reset.has(key.slice(0, key.indexOf("\0"))),
           ),
         );
-        for (const [key, entry] of associations)
-          if (!nextAssociations.has(key)) nextAssociations.set(key, entry);
+        for (const [key, entry] of associations) {
+          if (nextAssociations.has(key)) continue;
+          const path = key.slice(0, key.indexOf("\0"));
+          const scoped = associationForBase(entry, processed.get(path)?.base);
+          if (scoped) nextAssociations.set(key, scoped);
+        }
         const nextOpenPrs = new Map(current.openPrs);
         for (const path of reset) nextOpenPrs.delete(path);
-        for (const [key, prs] of openPrs)
-          if (!nextOpenPrs.has(key)) nextOpenPrs.set(key, prs);
+        // Later hydration reads can yield while the picker changes repositories.
+        for (const [key, { registration, baseRepository, payload }] of openPrs)
+          if (
+            processed.get(key) === registration &&
+            registration.base === baseRepository &&
+            !nextOpenPrs.has(key)
+          )
+            nextOpenPrs.set(key, payload);
         publish({
           ...current,
           associations: nextAssociations,

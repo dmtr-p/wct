@@ -612,8 +612,15 @@ describe("open", () => {
 
   test("a PR open leaves branch resolution to WorkspaceService", async () => {
     const w = world();
-    await run(w, open({ branch: "pr-branch", pr: "123" }));
-    expect(w.calls[0]?.options).toMatchObject({ branch: undefined, pr: "123" });
+    await run(
+      w,
+      open({ branch: "pr-branch", pr: "123", prBaseRepository: "owner/repo" }),
+    );
+    expect(w.calls[0]?.options).toMatchObject({
+      branch: undefined,
+      pr: "123",
+      prBaseRepository: "owner/repo",
+    });
   });
 
   test("an open without a known repository lets WorkspaceService use the cwd", async () => {

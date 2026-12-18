@@ -64,7 +64,12 @@ Left collapses the details.
 Press `p` to see PR actions. **Ready** describes the available PR facts.
 The menu checks branch rules before offering **Review merge…** or **Review
 queue submission…**. If the PR is blocked, the menu shows why. **Refresh**
-updates the repository incrementally. Press `r` in the tree for full discovery.
+refreshes Workspace PR facts. Press `r` in the tree to refresh the base repository
+and current Workspace branches.
+
+In the Open dialog, **From PR** loads a page of open PRs. Filter the loaded
+choices by typing. Select **Load more PRs** to extend the list or **Refresh PRs**
+to start again from the first page.
 
 The review screen shows the source, destination and commit. Use the arrow
 keys to change methods when several are available. Press `y` or click the

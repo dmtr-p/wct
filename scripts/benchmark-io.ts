@@ -135,7 +135,7 @@ if (mode && root) {
             }
           };
           try {
-            write((db) => sqlSetOpenPrs(db, "/repo", []));
+            write((db) => sqlSetOpenPrs(db, "/repo", "base/repo", []));
             for (const branch of branches)
               write((db) => sqlSetWorkspace(db, "/repo", branch, entry));
             write((db) => sqlPruneWorkspaces(db, "/repo", branches));

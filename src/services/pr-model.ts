@@ -119,6 +119,7 @@ export function normalizeMergeable(value: unknown): PrFacts["mergeable"] {
 }
 
 export const OpenPrChoice = Schema.Struct({
+  baseRepository: Schema.optional(Schema.String),
   number: PrFacts.fields.number,
   title: PrFacts.fields.title,
   state: PrFacts.fields.state,

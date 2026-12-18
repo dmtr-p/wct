@@ -269,6 +269,7 @@ const runRequest = (
           base: options.base,
           cwd: entry.repoPath || undefined,
           pr: options.pr,
+          prBaseRepository: options.prBaseRepository,
           profile: options.profile,
           existing: options.existing,
           reporter,

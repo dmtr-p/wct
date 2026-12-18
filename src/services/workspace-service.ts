@@ -25,6 +25,7 @@ import {
 } from "./github-service";
 import { getIncludeCopyState } from "./include-copy-state";
 import { PrCacheService, type PrCacheServiceApi } from "./pr-cache-service";
+import { execProcess } from "./process";
 import {
   assertProjectRegistration,
   type ProjectRegistration,
@@ -249,6 +250,7 @@ export interface WorkspaceOpenOptions {
   base?: string;
   cwd?: string;
   pr?: string;
+  prBaseRepository?: string;
   profile?: string;
   reporter?: WorkspaceReporter;
 }
@@ -656,6 +658,72 @@ interface OpenPr {
   branch: string;
 }
 
+function verifyPrBranch(
+  mainRepoPath: string,
+  branch: string,
+  remote: string,
+  number: number,
+  selectedBase?: string,
+) {
+  return Effect.gen(function* () {
+    const [input] = yield* PrCacheService.use((service) =>
+      service.getWorkspaceInputs(mainRepoPath, [branch]),
+    );
+    const link = input?.explicit;
+    if (link) {
+      const base =
+        selectedBase ??
+        (yield* GitHubService.use((service) =>
+          service.resolveBaseRepo(mainRepoPath),
+        ));
+      if (
+        link.number !== number ||
+        link.baseRepository.toLowerCase() !== base.toLowerCase()
+      )
+        return yield* commandError(
+          "pr_error",
+          `Local branch '${branch}' is linked to ${link.baseRepository}#${link.number}. Clear that link before opening another PR.`,
+        );
+    }
+
+    const local = `refs/heads/${branch}`;
+    const fetched = `refs/remotes/${remote}/${branch}`;
+    const result = yield* execProcess(
+      "git",
+      [
+        "for-each-ref",
+        "--format=%(refname)%09%(objectname)%09%(upstream)",
+        local,
+        fetched,
+      ],
+      { cwd: mainRepoPath },
+    ).pipe(
+      Effect.mapError((error) =>
+        commandError(
+          "pr_error",
+          `Cannot verify local branch '${branch}'`,
+          error,
+        ),
+      ),
+    );
+    const refs = result.stdout.split("\n").map((row) => row.split("\t"));
+    const [, tip, upstream] = refs.find(([ref]) => ref === local) ?? [];
+    const fetchedTip = refs.find(([ref]) => ref === fetched)?.[1];
+    // Tracking or an explicit link permits local commits. An unlinked,
+    // untracked branch needs the same tip as the fetched PR.
+    if (
+      !tip ||
+      !fetchedTip ||
+      (upstream ? upstream !== fetched : !link && tip !== fetchedTip)
+    )
+      return yield* commandError(
+        "pr_error",
+        `Cannot verify that local branch '${branch}' belongs to ${remote}/${branch}. Check its upstream or rename the local branch before retrying Open.`,
+      );
+    return link?.baseRepository;
+  });
+}
+
 function resolveOpenIntent(
   options: WorkspaceOpenOptions,
   pr?: OpenPr,
@@ -663,6 +731,7 @@ function resolveOpenIntent(
   Required<Pick<WorkspaceOpenOptions, "branch" | "existing">> &
     Omit<WorkspaceOpenOptions, "branch" | "existing" | "pr" | "reporter"> & {
       prNumber?: number;
+      prRemote?: string;
     },
   WctError,
   GitHubServiceApi | WorktreeServiceApi | BunServices.BunServices
@@ -673,7 +742,7 @@ function resolveOpenIntent(
     if (pr) {
       const prNumber = pr.number;
       const resolvedPr = yield* GitHubService.use((service) =>
-        service.resolvePr(prNumber, cwd),
+        service.resolvePr(prNumber, cwd, options.prBaseRepository),
       );
       const resolvedBranch = resolvedPr.branch;
       if (resolvedBranch !== pr.branch)
@@ -681,22 +750,25 @@ function resolveOpenIntent(
           "pr_error",
           "PR branch changed while waiting; retry Open",
         );
-      let remote = "origin";
-
-      if (resolvedPr.headOwner && resolvedPr.headRepo) {
-        const { headOwner, headRepo } = resolvedPr;
-        const existingRemote = yield* GitHubService.use((service) =>
-          service.findRemoteForRepo(headOwner, headRepo, cwd),
+      const { headOwner, headRepo } = resolvedPr;
+      if (!headOwner || !headRepo)
+        return yield* commandError(
+          "pr_error",
+          "Cannot verify the PR head repository. Check that the repository is accessible.",
         );
-
-        if (existingRemote) {
-          remote = existingRemote;
-        } else if (resolvedPr.isCrossRepository) {
-          remote = headOwner;
-          yield* GitHubService.use((service) =>
-            service.addForkRemote(remote, headOwner, headRepo, cwd),
+      const existingRemote = yield* GitHubService.use((service) =>
+        service.findRemoteForRepo(headOwner, headRepo, cwd, resolvedBranch),
+      );
+      const remote = existingRemote ?? headOwner;
+      if (!existingRemote) {
+        if (!resolvedPr.isCrossRepository)
+          return yield* commandError(
+            "pr_error",
+            `No fetch remote matches ${headOwner}/${headRepo}. Add a matching remote and retry Open.`,
           );
-        }
+        yield* GitHubService.use((service) =>
+          service.addForkRemote(remote, headOwner, headRepo, cwd),
+        );
       }
 
       yield* GitHubService.use((service) =>
@@ -710,6 +782,7 @@ function resolveOpenIntent(
       return {
         branch: resolvedBranch,
         prNumber,
+        prRemote: remote,
         existing: localExists,
         base: localExists ? undefined : `${remote}/${resolvedBranch}`,
         cwd,
@@ -762,6 +835,18 @@ function openImpl(
       );
     }
 
+    const linkedBase =
+      existing &&
+      resolvedOptions.prRemote &&
+      resolvedOptions.prNumber !== undefined
+        ? yield* verifyPrBranch(
+            mainRepoPath,
+            branch,
+            resolvedOptions.prRemote,
+            resolvedOptions.prNumber,
+            options.prBaseRepository,
+          )
+        : undefined;
     const { config, projectDefinesCopy } = yield* Effect.mapError(
       loadWorkspaceConfig(mainRepoPath),
       (error) => commandError("config_error", error.message, error),
@@ -868,9 +953,12 @@ function openImpl(
       // timeout outside command supervision while retaining the operation lease.
       yield* Effect.ignore(
         Effect.gen(function* () {
-          const baseRepository = yield* GitHubService.use((service) =>
-            service.resolveBaseRepo(mainRepoPath),
-          );
+          const baseRepository =
+            options.prBaseRepository ??
+            linkedBase ??
+            (yield* GitHubService.use((service) =>
+              service.resolveBaseRepo(mainRepoPath),
+            ));
           yield* PrCacheService.use((service) =>
             service.setExplicit(mainRepoPath, branch, {
               baseRepository,
@@ -1625,7 +1713,7 @@ function coordinatedOpen(options: WorkspaceOpenOptions) {
             "GitHub CLI (gh) is not installed.\n\nInstall it from https://cli.github.com/ and run 'gh auth login'",
           );
         branch = (yield* GitHubService.use((service) =>
-          service.resolvePr(number, options.cwd),
+          service.resolvePr(number, options.cwd, options.prBaseRepository),
         )).branch;
         pr = { number, branch };
       }

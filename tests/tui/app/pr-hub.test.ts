@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Fiber, Layer, ManagedRuntime, Option, Stream } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { commandError } from "../../../src/errors";
+import { commandError, type WctError } from "../../../src/errors";
 import { runMigrations } from "../../../src/services/db";
 import { GitHubService } from "../../../src/services/github-service";
 import {
@@ -54,7 +54,12 @@ vi.mock("../../../src/services/pr-discovery", async () => ({
         failWorkspaceReads
           ? Effect.fail(commandError("pr_error", "workspace unavailable"))
           : Effect.succeed(
-              branch === "unknown" ? null : { repository: "fork/repo", branch },
+              branch === "unknown"
+                ? null
+                : (destinations.get(branch) ?? {
+                    repository: "fork/repo",
+                    branch,
+                  }),
             ),
       ),
     ),
@@ -113,6 +118,7 @@ let failWorkspaceReads: boolean;
 let discoveryWrites: number;
 let baseError: string | null;
 let destinationGate: Promise<void> | null;
+const destinations = new Map<string, { repository: string; branch: string }>();
 let activeDestinations: number;
 let peakDestinations: number;
 const detailErrors = new Map<number, string>();
@@ -154,24 +160,52 @@ const batchGet = vi.fn(
       { concurrency: 1 },
     ),
 );
-const list = vi.fn(
-  (cwd: string, state: "all" | "updated", _base: string, since?: number) =>
-    Effect.promise(async () => {
-      if (holdList && (!heldRepo || heldRepo === cwd)) await holdList;
-    }).pipe(
-      Effect.flatMap(() =>
-        listError
-          ? Effect.fail(commandError("pr_error", listError))
-          : Effect.succeed(
-              history
-                .filter(
-                  (pr) =>
-                    state === "all" || Date.parse(pr.updatedAt) >= (since ?? 0),
-                )
-                .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-            ),
-      ),
+const branchHistory = vi.fn(
+  (branch: string): Effect.Effect<unknown[], WctError> =>
+    Effect.succeed(
+      history
+        .filter((pr) => pr.headRefName === branch)
+        .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, 20),
     ),
+);
+const list = vi.fn<GitHubService["listBranchPrs"]>(
+  (cwd, _base, branches, openOnly) =>
+    Effect.gen(function* () {
+      if (holdList && (!heldRepo || heldRepo === cwd))
+        yield* Effect.promise(() => holdList ?? Promise.resolve());
+      if (listError) return yield* commandError("pr_error", listError);
+      const results = new Map<string, { nodes: unknown[]; error?: string }>();
+      for (const head of branches)
+        results.set(
+          head,
+          yield* branchHistory(head).pipe(
+            Effect.match({
+              onSuccess: (nodes) => ({
+                nodes: openOnly?.has(head)
+                  ? nodes.filter(
+                      (node) => (node as { state: string }).state === "OPEN",
+                    )
+                  : nodes,
+              }),
+              onFailure: (error) => ({ nodes: [], error: error.message }),
+            }),
+          ),
+        );
+      return results;
+    }),
+);
+const picker = vi.fn<GitHubService["listOpenPrs"]>(() =>
+  Effect.succeed({
+    nodes: history
+      .filter((pr) => pr.state === "OPEN")
+      .map(({ number, title, state, headRefName }) => ({
+        number,
+        title,
+        state,
+        headRefName,
+      })),
+  }),
 );
 const github = GitHubService.of({
   isGhInstalled: Effect.succeed(true),
@@ -186,7 +220,8 @@ const github = GitHubService.of({
   openPrInBrowser: () => Effect.void,
   findRemoteForRepo: () => Effect.succeed(null),
   resolveBaseRepo: baseRead,
-  listRawPrs: list,
+  listBranchPrs: list,
+  listOpenPrs: picker,
   getRawPrs: batchGet,
 });
 
@@ -200,7 +235,12 @@ const hydrationRead = vi.fn<PrCacheServiceApi["getHydration"]>(
           cached: workspaceCache.get(key(path, branch)) ?? null,
         })),
         openPrs: choices
-          ? { payload: choices, fetchedAt: 1, lastError: null }
+          ? {
+              baseRepository: "base/repo",
+              payload: choices,
+              fetchedAt: 1,
+              lastError: null,
+            }
           : null,
       };
     }),
@@ -379,6 +419,7 @@ function cachedWorkspace(number: number, branch = "feature"): WorkspacePrEntry {
 
 function cachedChoice(number: number): OpenPrChoice {
   return {
+    baseRepository: "base/repo",
     number,
     title: `Cached PR ${number}`,
     state: "OPEN",
@@ -394,13 +435,12 @@ function gate() {
   return { promise, release };
 }
 
-const modes = () => list.mock.calls.map((call) => call[1]);
-
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   history = [];
   listError = detailError = getError = baseError = null;
   destinationGate = null;
+  destinations.clear();
   activeDestinations = peakDestinations = 0;
   base = "base/repo";
   holdList = null;
@@ -414,7 +454,15 @@ beforeEach(() => {
   openCache.clear();
   workspaceCache.clear();
   explicitCache.clear();
-  for (const mock of [baseRead, batchGet, hydrationRead, list, get])
+  for (const mock of [
+    baseRead,
+    batchGet,
+    hydrationRead,
+    list,
+    branchHistory,
+    picker,
+    get,
+  ])
     mock.mockClear();
 });
 
@@ -622,6 +670,44 @@ describe("PrHub hydration", () => {
     expect(hydrationRead).toHaveBeenCalledTimes(3);
   });
 
+  test("a hydration retry cannot restore choices after a base change during another cache read", async () => {
+    const path = "/tmp/repo";
+    const held = gate();
+    hydrationRead.mockReturnValueOnce(
+      Effect.fail(commandError("pr_cache_error", "unavailable")),
+    );
+    const hub = mount([repo(path)]);
+    await hub.waitForIdle();
+    hydrationRead
+      .mockReturnValueOnce(
+        Effect.succeed({
+          workspaces: [],
+          openPrs: {
+            baseRepository: "base/repo",
+            payload: [cachedChoice(1)],
+            fetchedAt: 1,
+            lastError: null,
+          },
+        }),
+      )
+      .mockReturnValueOnce(
+        Effect.promise(async () => {
+          await held.promise;
+          return { workspaces: [], openPrs: null };
+        }),
+      );
+    const pending = hub.update([repo(path), repo("/tmp/other")]);
+    try {
+      await vi.waitFor(() => expect(hydrationRead).toHaveBeenCalledTimes(3));
+      base = "different/repo";
+      await hub.refresh("manual", path);
+    } finally {
+      held.release();
+    }
+    await pending;
+    expect((await hub.state()).openPrs.has(path)).toBe(false);
+  });
+
   test("a hydration retry cannot overwrite newer GitHub facts already in memory", async () => {
     hydrationRead.mockReturnValueOnce(
       Effect.fail(commandError("pr_cache_error", "unavailable")),
@@ -631,6 +717,7 @@ describe("PrHub hydration", () => {
     const hub = mount([repo(path, ["feature"])]);
     await hub.waitForIdle();
     expect((await hub.prData()).get(key(path, "feature"))?.number).toBe(1);
+    await hub.refresh("picker", path);
     const before = await hub.state();
     const association = before.associations.get(key(path, "feature"));
     const choices = before.openPrs.get(path);
@@ -649,9 +736,15 @@ describe("PrHub hydration", () => {
     runMigrations(database);
     const repoPath = "/tmp/repo";
     const choices: OpenPrChoice[] = [
-      { number: 7, title: "Cached PR", state: "OPEN", headRefName: "feature" },
+      {
+        number: 7,
+        title: "Cached PR",
+        state: "OPEN",
+        headRefName: "feature",
+        baseRepository: "base/repo",
+      },
     ];
-    sqlSetOpenPrs(database, repoPath, choices);
+    sqlSetOpenPrs(database, repoPath, "base/repo", choices);
     const held = gate();
     holdList = held.promise;
     listError = "offline";
@@ -777,22 +870,377 @@ describe("PrHub discovery", () => {
     expect(get).not.toHaveBeenCalled();
   });
 
-  test("derives the Open list from complete discovery then polls updates with a cached base", async () => {
+  test("batches branch lookups and keeps fork identities separate", async () => {
+    history = [
+      rawPr(1, "OPEN", "feature", "other/repo"),
+      rawPr(2, "MERGED", "feature"),
+      rawPr(3, "CLOSED", "feature", "other/repo"),
+      rawPr(4, "OPEN", "second"),
+      rawPr(5, "MERGED", "unrelated"),
+    ];
+    const hub = mount([repo("/tmp/repo", ["feature", "second"])]);
+    await hub.waitForIdle();
+    expect(list).toHaveBeenCalledExactlyOnceWith(
+      "/tmp/repo",
+      "base/repo",
+      ["feature", "second"],
+      new Set(),
+    );
+    expect((await hub.prData()).get(key("/tmp/repo", "feature"))?.number).toBe(
+      2,
+    );
+    expect(
+      discoveryCache.get("/tmp/repo")?.prs.map((pr) => pr.number),
+    ).not.toContain(5);
+    await hub.refresh("poll");
+    await hub.waitForIdle();
+    expect(branchHistory).toHaveBeenCalledTimes(2);
+  });
+
+  test("a failed history read keeps the cached match stale and leaves other branches healthy", async () => {
+    history = [rawPr(1, "MERGED"), rawPr(2, "OPEN", "second")];
+    const hub = mount([repo("/tmp/repo", ["feature", "second"])]);
+    await hub.waitForIdle();
+    branchHistory.mockReturnValueOnce(
+      Effect.fail(commandError("pr_error", "history unavailable")),
+    );
+    await poll(hub);
+    const { associations } = await hub.state();
+    expect(associations.get(key("/tmp/repo", "feature"))).toMatchObject({
+      pr: { number: 1 },
+      lastError: "history unavailable",
+    });
+    expect(associations.get(key("/tmp/repo", "second"))).toMatchObject({
+      pr: { number: 2 },
+      lastError: null,
+    });
+    expect(workspaceCache.get(key("/tmp/repo", "feature"))?.lastError).toBe(
+      "history unavailable",
+    );
+  });
+
+  test("a failed poll preserves explicit hints and ambiguous open candidates in the cache", async () => {
+    const path = "/tmp/repo";
+    const linked = key(path, "feature");
+    const ambiguous = key(path, "second");
+    history = [
+      rawPr(1, "MERGED"),
+      rawPr(2),
+      rawPr(3, "OPEN", "second"),
+      rawPr(4, "OPEN", "second"),
+    ];
+    explicitCache.set(linked, { baseRepository: "base/repo", number: 1 });
+    const hub = mount([repo(path, ["feature", "second"])]);
+    await hub.waitForIdle();
+    const failure = Effect.fail(
+      commandError("pr_error", "history unavailable"),
+    );
+    branchHistory.mockReturnValueOnce(failure).mockReturnValueOnce(failure);
+    await poll(hub);
+    for (const entries of [(await hub.state()).associations, workspaceCache]) {
+      expect(entries.get(linked)).toMatchObject({
+        pr: { number: 1 },
+        newerOpenPr: 2,
+        lastError: "history unavailable",
+      });
+      expect(
+        entries
+          .get(linked)
+          ?.candidates.map((pr) => pr.number)
+          .sort((a, b) => a - b),
+      ).toEqual([1, 2]);
+      expect(entries.get(ambiguous)).toMatchObject({
+        pr: null,
+        candidates: [{ number: 4 }, { number: 3 }],
+        lastError: "history unavailable",
+      });
+    }
+    history = [rawPr(1, "MERGED")];
+    await poll(hub);
+    expect(workspaceCache.get(linked)).toMatchObject({
+      newerOpenPr: null,
+      lastError: null,
+    });
+    expect(workspaceCache.get(ambiguous)?.candidates).toEqual([]);
+  });
+
+  test("only lists repository PRs when the picker requests a page", async () => {
     history = [rawPr(1), rawPr(2, "MERGED")];
     const hub = mount([repo()]);
     await hub.waitForIdle();
-    expect(modes()).toEqual(["all"]);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(branchHistory).not.toHaveBeenCalled();
+    expect(picker).not.toHaveBeenCalled();
+    await hub.refresh("picker", "/tmp/repo");
     expect(baseRead).toHaveBeenCalledTimes(1);
     const { openPrs } = await hub.state();
     expect(openPrs.get("/tmp/repo")).toEqual([
-      { number: 1, title: "PR 1", state: "OPEN", headRefName: "feature" },
+      {
+        number: 1,
+        title: "PR 1",
+        state: "OPEN",
+        headRefName: "feature",
+        baseRepository: "base/repo",
+      },
     ]);
     expect(openCache.get("/tmp/repo")).toEqual(openPrs.get("/tmp/repo"));
     await poll(hub);
     await poll(hub);
-    expect(modes()).toEqual(["all", "updated", "updated"]);
+    expect(list).toHaveBeenCalledTimes(3);
     expect(get).not.toHaveBeenCalled();
+    expect(picker).toHaveBeenCalledTimes(1);
     expect(baseRead).toHaveBeenCalledTimes(1);
+  });
+
+  test("a busy tree does not block the picker and repeated page requests share one read", async () => {
+    const tree = gate();
+    const page = gate();
+    holdList = tree.promise;
+    picker.mockReturnValueOnce(
+      Effect.promise(async () => {
+        await page.promise;
+        return { nodes: [cachedChoice(7)] };
+      }),
+    );
+    const path = "/tmp/repo";
+    const hub = mount([repo(path, ["feature"])]);
+    try {
+      await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+      const first = hub.refresh("picker", path);
+      await vi.waitFor(() => expect(picker).toHaveBeenCalledTimes(1));
+      const refresh = hub.refresh("pickerRefresh", path);
+      const repeat = hub.refresh("pickerRefresh", path);
+      expect((await hub.state()).picker?.get(path)?.loading).toBe(true);
+      page.release();
+      await Promise.all([first, refresh, repeat]);
+      expect(picker).toHaveBeenCalledTimes(1);
+      expect((await hub.state()).openPrs.get(path)).toEqual([cachedChoice(7)]);
+      expect((await hub.state()).refreshing.has(path)).toBe(true);
+    } finally {
+      page.release();
+      tree.release();
+      await hub.waitForIdle();
+    }
+  });
+
+  test.each(["tree", "picker"])(
+    "an older tree lookup cannot override picker revalidation when %s finishes first",
+    async (first) => {
+      const path = "/tmp/repo";
+      const tree = gate();
+      const page = gate();
+      history = [rawPr(1)];
+      baseRead
+        .mockReturnValueOnce(
+          Effect.promise(async () => {
+            await tree.promise;
+            return "old/repo";
+          }),
+        )
+        .mockReturnValueOnce(
+          Effect.promise(async () => {
+            await page.promise;
+            return "new/repo";
+          }),
+        );
+      const hub = mount([repo(path, ["feature"])]);
+      try {
+        await vi.waitFor(() => expect(baseRead).toHaveBeenCalledTimes(1));
+        const refresh = hub.refresh("pickerRefresh", path);
+        await vi.waitFor(() => expect(baseRead).toHaveBeenCalledTimes(2));
+        if (first === "tree") {
+          tree.release();
+          await Bun.sleep(0);
+          expect(list).not.toHaveBeenCalled();
+          page.release();
+        } else {
+          page.release();
+          await refresh;
+          tree.release();
+        }
+        await hub.waitForIdle();
+        expect(picker).toHaveBeenCalledExactlyOnceWith(
+          path,
+          "new/repo",
+          undefined,
+        );
+        expect(list.mock.calls[0]?.[1]).toBe("new/repo");
+        expect((await hub.state()).openPrs.get(path)?.[0]?.baseRepository).toBe(
+          "new/repo",
+        );
+      } finally {
+        tree.release();
+        page.release();
+      }
+    },
+  );
+
+  test("picker base changes immediately remove automatic matches and keep explicit links while the tree is blocked", async () => {
+    const path = "/tmp/repo";
+    const automatic = key(path, "feature");
+    const linked = key(path, "second");
+    history = [
+      rawPr(7),
+      rawPr(8, "MERGED", "second"),
+      rawPr(9, "OPEN", "second"),
+    ];
+    explicitCache.set(linked, { baseRepository: base, number: 8 });
+    const hub = mount([repo(path, ["feature", "second"])]);
+    await hub.waitForIdle();
+    const before = (await hub.state()).associations;
+    expect(before.get(automatic)?.pr?.number).toBe(7);
+    expect(before.get(linked)?.newerOpenPr).toBe(9);
+    base = "different/repo";
+    list.mockReturnValueOnce(Effect.never);
+    await hub.refresh("pickerRefresh", path);
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    const state = await hub.state();
+    expect(state.openPrs.get(path)?.[0]?.baseRepository).toBe(base);
+    expect(state.associations.has(automatic)).toBe(false);
+    expect(state.associations.get(linked)).toMatchObject({
+      explicit: true,
+      pr: { number: 8, baseRepository: "base/repo" },
+      candidates: [],
+      newerOpenPr: null,
+    });
+  });
+
+  test("picker revalidation replaces a tree scan already reading the old base", async () => {
+    const path = "/tmp/repo";
+    const identity = key(path, "feature");
+    history = [rawPr(7)];
+    list.mockReturnValueOnce(Effect.never);
+    const hub = mount([repo(path, ["feature"])]);
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    expect(list.mock.calls[0]?.[1]).toBe("base/repo");
+    base = "different/repo";
+    await hub.refresh("pickerRefresh", path);
+    await vi.waitFor(async () => {
+      expect((await hub.prData()).get(identity)?.baseRepository).toBe(base);
+    });
+    expect(list.mock.calls.map((call) => call[1])).toEqual(["base/repo", base]);
+    expect(discoveryCache.get(path)?.baseRepository).toBe(base);
+    expect(workspaceCache.get(identity)?.pr?.baseRepository).toBe(base);
+  });
+
+  test("a changed base restarts the pending picker on the new first page", async () => {
+    const path = "/tmp/repo";
+    const hub = mount([repo(path, ["feature"])]);
+    await hub.waitForIdle();
+    picker
+      .mockReturnValueOnce(
+        Effect.succeed({ nodes: [cachedChoice(1)], cursor: "old" }),
+      )
+      .mockReturnValueOnce(Effect.never)
+      .mockReturnValueOnce(Effect.succeed({ nodes: [cachedChoice(2)] }));
+    await hub.refresh("picker", path);
+    const pending = hub.refresh("pickerMore", path);
+    await vi.waitFor(() => expect(picker).toHaveBeenCalledTimes(2));
+    base = "different/repo";
+    await hub.refresh("manual", path);
+    await pending;
+    await vi.waitFor(async () =>
+      expect((await hub.state()).openPrs.get(path)).toEqual([
+        { ...cachedChoice(2), baseRepository: base },
+      ]),
+    );
+    const state = await hub.state();
+    expect(state.picker?.get(path)).toMatchObject({
+      loading: false,
+      hasMore: false,
+    });
+    expect(picker).toHaveBeenCalledTimes(3);
+    expect(picker).toHaveBeenLastCalledWith(path, base, undefined);
+  });
+
+  test("a previous base's saved choices stay hidden when the picker cannot load", async () => {
+    const path = "/tmp/repo";
+    openCache.set(path, [cachedChoice(99)]);
+    base = "different/repo";
+    const hub = mount([repo(path, ["feature"])]);
+    await hub.waitForIdle();
+    expect((await hub.state()).openPrs.has(path)).toBe(false);
+    picker.mockReturnValueOnce(
+      Effect.fail(commandError("pr_error", "offline")),
+    );
+    await hub.refresh("picker", path);
+    expect((await hub.state()).openPrs.has(path)).toBe(false);
+  });
+
+  test("a cache write error leaves the fetched page usable", async () => {
+    const path = "/tmp/repo";
+    history = [rawPr(1)];
+    const hub = mount([repo()], {
+      ...cache,
+      setOpenPrs: () =>
+        Effect.fail(commandError("pr_cache_error", "storage unavailable")),
+    });
+    await hub.waitForIdle();
+    await hub.refresh("picker", path);
+    const state = await hub.state();
+    expect(state.openPrs.get(path)?.[0]?.number).toBe(1);
+    expect(state.picker?.get(path)?.error).toBeUndefined();
+  });
+
+  test("appends picker pages, deduplicates results, and resets on refresh", async () => {
+    const hub = mount([repo()]);
+    await hub.waitForIdle();
+    picker
+      .mockReturnValueOnce(
+        Effect.succeed({ nodes: [cachedChoice(1)], cursor: "next" }),
+      )
+      .mockReturnValueOnce(
+        Effect.succeed({ nodes: [cachedChoice(1), cachedChoice(2)] }),
+      );
+    await hub.refresh("picker", "/tmp/repo");
+    expect((await hub.state()).picker?.get("/tmp/repo")?.hasMore).toBe(true);
+    await hub.refresh("pickerMore", "/tmp/repo");
+    expect(picker).toHaveBeenLastCalledWith("/tmp/repo", "base/repo", "next");
+    expect(openCache.get("/tmp/repo")).toEqual([
+      cachedChoice(1),
+      cachedChoice(2),
+    ]);
+    expect((await hub.state()).picker?.get("/tmp/repo")?.hasMore).toBe(false);
+    await hub.refresh("pickerRefresh", "/tmp/repo");
+    expect(openCache.get("/tmp/repo")).toEqual([]);
+  });
+
+  test("explicit picker refresh revalidates the base and scopes identical PR numbers", async () => {
+    const path = "/tmp/repo";
+    history = [rawPr(7)];
+    const hub = mount([repo(path)]);
+    await hub.waitForIdle();
+    await hub.refresh("picker", path);
+    const selected = (await hub.state()).openPrs.get(path)?.[0];
+    base = "different/repo";
+    await hub.refresh("pickerRefresh", path);
+    expect(picker).toHaveBeenLastCalledWith(path, base, undefined);
+    await vi.waitFor(() =>
+      expect(discoveryCache.get(path)?.baseRepository).toBe(base),
+    );
+    expect(selected).toMatchObject({ number: 7, baseRepository: "base/repo" });
+    expect((await hub.state()).openPrs.get(path)?.[0]).toMatchObject({
+      number: 7,
+      baseRepository: base,
+    });
+  });
+
+  test("picker errors preserve the page and leave Workspace state healthy", async () => {
+    history = [rawPr(1)];
+    const hub = mount([repo("/tmp/repo", ["feature"])]);
+    await hub.waitForIdle();
+    await hub.refresh("picker", "/tmp/repo");
+    picker.mockReturnValueOnce(
+      Effect.fail(commandError("pr_error", "offline")),
+    );
+    await hub.refresh("pickerRefresh", "/tmp/repo");
+    const state = await hub.state();
+    expect(state.picker?.get("/tmp/repo")?.error).toBe("offline");
+    expect(state.openPrs.get("/tmp/repo")).toHaveLength(1);
+    expect(state.errors.size).toBe(0);
+    expect(
+      state.associations.get(key("/tmp/repo", "feature"))?.lastError,
+    ).toBeNull();
   });
 
   test("routine polls make no summary or check calls for dozens of terminal candidates", async () => {
@@ -804,8 +1252,9 @@ describe("PrHub discovery", () => {
     detailCalls.length = 0;
     await poll(hub);
     await poll(hub);
-    expect(modes()).toEqual(["all", "updated", "updated"]);
+    expect(list).toHaveBeenCalledTimes(3);
     expect(batchGet).not.toHaveBeenCalled();
+    expect(list.mock.calls[1]?.[3]).toEqual(new Set(["feature"]));
     expect(detailCalls).toEqual([]);
     expect((await hub.prData()).get(key("/tmp/repo", "feature"))?.number).toBe(
       initiallyDetailed[0],
@@ -836,7 +1285,7 @@ describe("PrHub discovery", () => {
     const hub = mount(repos);
     try {
       await vi.waitFor(() => expect(activeDestinations).toBe(4));
-      await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(repos.length));
+      expect(list).not.toHaveBeenCalled();
     } finally {
       held.release();
       destinationGate = null;
@@ -933,7 +1382,7 @@ describe("PrHub discovery", () => {
     await first.close();
     const reopened = mount([repo("/tmp/repo", ["feature"])]);
     await reopened.waitForIdle();
-    expect(modes()).toEqual(["all", "updated"]);
+    expect(list).toHaveBeenCalledTimes(2);
     expect(detailCalls).toEqual([[1], [1], [1]]);
   });
 
@@ -945,7 +1394,7 @@ describe("PrHub discovery", () => {
     expect((await hub.prData()).get(key("/tmp/repo", "feature"))?.state).toBe(
       "MERGED",
     );
-    expect(modes()).toEqual(["all", "updated"]);
+    expect(list).toHaveBeenCalledTimes(2);
     expect(batchGet).not.toHaveBeenCalled();
   });
 
@@ -962,13 +1411,244 @@ describe("PrHub discovery", () => {
     );
     history[0] = rawPr(1, "MERGED");
     await poll(hub);
-    expect(modes()).toEqual(["all", "updated"]);
-    expect(get).not.toHaveBeenCalled();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(get).toHaveBeenCalledExactlyOnceWith("/tmp/repo", "base/repo", 1);
+    expect(branchHistory).toHaveBeenCalledTimes(2);
+    expect(list.mock.calls[1]?.[3]).toEqual(new Set(["feature"]));
     const state = await hub.state();
     expect(prData(state).get(key("/tmp/repo", "feature"))?.state).toBe(
       "MERGED",
     );
-    expect(state.openPrs.get("/tmp/repo")).toEqual([]);
+    expect(state.openPrs.has("/tmp/repo")).toBe(false);
+  });
+
+  test("a poll detects competing open PRs for an automatic match", async () => {
+    history = [rawPr(1)];
+    const hub = mount([repo("/tmp/repo", ["feature"])]);
+    await hub.waitForIdle();
+    history.push(rawPr(2));
+    await poll(hub);
+    expect(
+      (await hub.state()).associations.get(key("/tmp/repo", "feature")),
+    ).toMatchObject({
+      pr: null,
+      candidates: [{ number: 2 }, { number: 1 }],
+    });
+    expect(batchGet).not.toHaveBeenCalled();
+  });
+
+  test("a new fork sharing an open-only head gets all states within the fresh window", async () => {
+    const path = "/tmp/repo";
+    destinations.set("second", { repository: "other/repo", branch: "feature" });
+    history = [rawPr(1, "MERGED"), rawPr(2, "CLOSED", "feature", "other/repo")];
+    const hub = mount([repo(path, ["feature"])]);
+    await hub.waitForIdle();
+    await poll(hub);
+    expect(discoveryCache.get(path)?.openOnlyBranches).toEqual(["feature"]);
+    await hub.update([repo(path, ["feature", "second"])]);
+    await hub.waitForIdle();
+    expect(list).toHaveBeenLastCalledWith(
+      path,
+      "base/repo",
+      ["feature"],
+      new Set(),
+    );
+    expect((await hub.prData()).get(key(path, "second"))?.number).toBe(2);
+    expect(discoveryCache.get(path)?.openOnlyBranches).toEqual([]);
+  });
+
+  test("a failed head read still publishes and persists the by-number lifecycle", async () => {
+    const path = "/tmp/repo";
+    history = [rawPr(7)];
+    const hub = mount([repo(path, ["feature"])]);
+    await hub.waitForIdle();
+    history = [rawPr(7, "CLOSED")];
+    branchHistory.mockReturnValueOnce(
+      Effect.fail(commandError("pr_error", "head unavailable")),
+    );
+    await poll(hub);
+    for (const entries of [(await hub.state()).associations, workspaceCache])
+      expect(entries.get(key(path, "feature"))).toMatchObject({
+        pr: { number: 7, state: "CLOSED" },
+        lastError: "head unavailable",
+      });
+  });
+
+  test.each(["OPEN", "CLOSED"])(
+    "a failed explicit %s lookup retains only the same identity until retry",
+    async (state) => {
+      const path = "/tmp/repo";
+      const identity = key(path, "feature");
+      history = [rawPr(7, state)];
+      explicitCache.set(identity, { baseRepository: "base/repo", number: 7 });
+      const hub = mount([repo(path, ["feature"])]);
+      await hub.waitForIdle();
+      getError = "lookup failed";
+      await poll(hub);
+      for (const entries of [(await hub.state()).associations, workspaceCache])
+        expect(entries.get(identity)).toMatchObject({
+          pr: { number: 7, state },
+          lastError: getError,
+        });
+      getError = null;
+      history = [rawPr(7, "MERGED")];
+      await poll(hub);
+      expect(workspaceCache.get(identity)).toMatchObject({
+        pr: { number: 7, state: "MERGED" },
+        lastError: null,
+      });
+      explicitCache.set(identity, { baseRepository: "base/repo", number: 8 });
+      getError = "lookup failed";
+      await poll(hub);
+      expect(workspaceCache.get(identity)?.pr).toBeNull();
+    },
+  );
+
+  test.each(["feature", "review/feature"])(
+    "truncated open results keep candidates for %s without automatic selection",
+    async (head) => {
+      destinations.set("feature", { repository: "fork/repo", branch: head });
+      list.mockReturnValueOnce(
+        Effect.succeed(
+          new Map([
+            [
+              head,
+              {
+                nodes: [
+                  rawPr(1, "OPEN", head),
+                  rawPr(2, "OPEN", head, "other/repo"),
+                ],
+                truncated: true,
+              },
+            ],
+          ]),
+        ),
+      );
+      const hub = mount([repo("/tmp/repo", ["feature"])]);
+      await hub.waitForIdle();
+      expect(
+        (await hub.state()).associations.get(key("/tmp/repo", "feature")),
+      ).toMatchObject({
+        pr: null,
+        candidates: [{ number: 1 }],
+        lastError: expect.stringContaining("explicitly"),
+      });
+    },
+  );
+
+  test("reconciliation replaces an earlier open page when a new Workspace needs all states", async () => {
+    const path = "/tmp/repo";
+    destinations.set("second", { repository: "other/repo", branch: "feature" });
+    history = [rawPr(1, "MERGED")];
+    const hub = mount([repo(path, ["feature"])]);
+    await hub.waitForIdle();
+    const held = gate();
+    list.mockReturnValueOnce(
+      Effect.promise(async () => {
+        await held.promise;
+        return new Map([["feature", { nodes: [rawPr(7)] }]]);
+      }),
+    );
+    vi.advanceTimersByTime(120_000);
+    const pending = hub.refresh("poll");
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    const changed = hub.update([repo(path, ["feature", "second"])]);
+    try {
+      await vi.waitFor(() => expect(hydrationRead).toHaveBeenCalledTimes(2));
+    } finally {
+      held.release();
+    }
+    await Promise.all([pending, changed]);
+    await hub.waitForIdle();
+    expect(list).toHaveBeenLastCalledWith(
+      path,
+      "base/repo",
+      ["feature"],
+      new Set(),
+    );
+    expect(discoveryCache.get(path)?.prs.map((pr) => pr.number)).toEqual([1]);
+    expect(workspaceCache.get(key(path, "feature"))?.pr?.number).toBe(1);
+  });
+
+  test.each([false, true])(
+    "fresh branch candidates survive a failed explicit lookup (truncated: %s)",
+    async (truncated) => {
+      const identity = key("/tmp/repo", "feature");
+      history = [rawPr(7, "CLOSED")];
+      explicitCache.set(identity, { baseRepository: "base/repo", number: 7 });
+      const hub = mount([repo("/tmp/repo", ["feature"])]);
+      await hub.waitForIdle();
+      history.push(rawPr(8));
+      if (truncated)
+        list.mockReturnValueOnce(
+          Effect.succeed(
+            new Map([["feature", { nodes: [rawPr(8)], truncated: true }]]),
+          ),
+        );
+      getError = "lookup failed";
+      await poll(hub);
+      for (const entries of [(await hub.state()).associations, workspaceCache])
+        expect(entries.get(identity)).toMatchObject({
+          pr: { number: 7, state: "CLOSED" },
+          lastError: getError,
+          candidates: [{ number: 8 }, { number: 7 }],
+          newerOpenPr: 8,
+        });
+    },
+  );
+
+  test("polls keep an explicit open choice and recheck known alternatives", async () => {
+    const identity = key("/tmp/repo", "feature");
+    history = [rawPr(7), rawPr(8)];
+    explicitCache.set(identity, { baseRepository: "base/repo", number: 7 });
+    const hub = mount([repo("/tmp/repo", ["feature"])]);
+    await hub.waitForIdle();
+    await poll(hub);
+    expect(workspaceCache.get(identity)).toMatchObject({
+      pr: { number: 7 },
+      candidates: [{ number: 8 }, { number: 7 }],
+    });
+    history = [rawPr(7), rawPr(8, "CLOSED")];
+    await poll(hub);
+    expect(
+      workspaceCache.get(identity)?.candidates.map((pr) => pr.number),
+    ).toEqual([7]);
+  });
+
+  test("polling preserves a closed explicit link and its newer open PR hint", async () => {
+    history = [rawPr(1, "CLOSED"), rawPr(2)];
+    const identity = key("/tmp/repo", "feature");
+    explicitCache.set(identity, { baseRepository: "base/repo", number: 1 });
+    const hub = mount([repo("/tmp/repo", ["feature"])]);
+    await hub.waitForIdle();
+    await hub.refresh("manual");
+    await poll(hub);
+    expect((await hub.state()).associations.get(identity)).toMatchObject({
+      pr: { number: 1 },
+      newerOpenPr: 2,
+      candidates: [{ number: 2 }, { number: 1 }],
+    });
+  });
+
+  test("polls refresh a linked closed PR by number until it reopens", async () => {
+    history = [rawPr(1, "CLOSED")];
+    explicitCache.set(key("/tmp/repo", "feature"), {
+      baseRepository: "base/repo",
+      number: 1,
+    });
+    const hub = mount([repo("/tmp/repo", ["feature"])]);
+    await hub.waitForIdle();
+    await poll(hub);
+    expect((await hub.prData()).get(key("/tmp/repo", "feature"))?.state).toBe(
+      "CLOSED",
+    );
+    history = [rawPr(1)];
+    await poll(hub);
+    expect((await hub.prData()).get(key("/tmp/repo", "feature"))?.state).toBe(
+      "OPEN",
+    );
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(picker).not.toHaveBeenCalled();
   });
 
   test("new sessions reuse persistent discovery, skip fresh reads, then poll only open PRs", async () => {
@@ -989,10 +1669,10 @@ describe("PrHub discovery", () => {
       (await second.prData()).get(key("/tmp/repo", "feature"))?.number,
     ).toBe(1);
     await poll(second);
-    expect(modes()).toEqual(["updated"]);
+    expect(list).toHaveBeenCalledTimes(1);
   });
 
-  test("saved history discovers PRs closed while the TUI was not running", async () => {
+  test("branch discovery finds PRs closed while the TUI was not running", async () => {
     const first = mount([repo("/tmp/repo", ["feature"])]);
     await first.waitForIdle();
     await first.close();
@@ -1003,16 +1683,16 @@ describe("PrHub discovery", () => {
     expect(
       (await second.prData()).get(key("/tmp/repo", "feature"))?.number,
     ).toBe(2);
-    expect(modes()).toEqual(["all", "updated"]);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
-  test("new Workspaces use cached complete history and manual refresh discovers older missing matches", async () => {
+  test("new Workspaces fetch their own history even with fresh open discovery", async () => {
     history = [rawPr(1, "MERGED", "old")];
     const hub = mount([repo()]);
     await hub.waitForIdle();
     void hub.update([repo("/tmp/repo", ["old", "feature"])]);
     await hub.waitForIdle();
-    expect(modes()).toEqual(["all"]);
+    expect(list).toHaveBeenCalledTimes(2);
     expect((await hub.prData()).get(key("/tmp/repo", "old"))?.number).toBe(1);
     history.push(rawPr(2, "CLOSED"));
     await poll(hub);
@@ -1021,7 +1701,7 @@ describe("PrHub discovery", () => {
     );
     await hub.refresh("manual", "/tmp/repo");
     await hub.waitForIdle();
-    expect(modes()).toEqual(["all", "updated", "all"]);
+    expect(list).toHaveBeenCalledTimes(4);
     expect((await hub.prData()).get(key("/tmp/repo", "feature"))?.number).toBe(
       2,
     );
@@ -1073,19 +1753,24 @@ describe("PrHub discovery", () => {
     removedRegistration = false;
     void hub.update([{ ...repo(), id: RegistrationId("new-registration") }]);
     await hub.waitForIdle();
-    expect(modes()).toEqual(["all", "all"]);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
-  test("re-registration while idle rebuilds history even when the UI never observed removal", async () => {
-    history = [rawPr(1, "MERGED")];
-    const hub = mount([repo()]);
+  test("re-registration while idle rebuilds open discovery even when the UI never observed removal", async () => {
+    history = [rawPr(1)];
+    const hub = mount([repo("/tmp/repo", ["feature"])]);
     await hub.waitForIdle();
     discoveryCache.clear();
     workspaceCache.clear();
-    history.push(rawPr(2, "MERGED"));
-    void hub.update([{ ...repo(), id: RegistrationId("new-registration") }]);
+    history.push(rawPr(2));
+    void hub.update([
+      {
+        ...repo("/tmp/repo", ["feature"]),
+        id: RegistrationId("new-registration"),
+      },
+    ]);
     await hub.waitForIdle();
-    expect(modes()).toEqual(["all", "all"]);
+    expect(list).toHaveBeenCalledTimes(2);
     expect(
       discoveryCache
         .get("/tmp/repo")
@@ -1104,14 +1789,12 @@ describe("PrHub discovery", () => {
       expect((await hub.state()).refreshing.has("/tmp/b")).toBe(false);
     });
     const changed = hub.update([repo("/tmp/a"), repo("/tmp/b", ["feature"])]);
-    await vi.waitFor(async () =>
-      expect((await hub.state()).refreshing.has("/tmp/b")).toBe(false),
-    );
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(3));
     expect(list.mock.calls.filter((call) => call[0] === "/tmp/a")).toHaveLength(
       1,
     );
     expect(list.mock.calls.filter((call) => call[0] === "/tmp/b")).toHaveLength(
-      1,
+      2,
     );
     holdList = null;
     held.release();
@@ -1132,7 +1815,7 @@ describe("PrHub refresh requests", () => {
     held.release();
     await manual;
     await hub.waitForIdle();
-    expect(modes()).toEqual(["all"]);
+    expect(list).toHaveBeenCalledTimes(1);
   });
 
   test("manual discovery waits for an in-flight poll then performs a complete request", async () => {
@@ -1144,12 +1827,12 @@ describe("PrHub refresh requests", () => {
     void hub.refresh("poll");
     await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     const manual = hub.refresh("manual");
-    expect(modes()).toEqual(["all", "updated"]);
+    expect(list).toHaveBeenCalledTimes(2);
     holdList = null;
     held.release();
     await manual;
     await hub.waitForIdle();
-    expect(modes()).toEqual(["all", "updated", "all"]);
+    expect(list).toHaveBeenCalledTimes(3);
   });
 
   test("a poll joining an interrupted Open modal refresh still receives fresh data", async () => {
@@ -1171,7 +1854,7 @@ describe("PrHub refresh requests", () => {
     expect((await hub.prData()).get(key("/tmp/repo", "feature"))?.state).toBe(
       "MERGED",
     );
-    expect(modes()).toEqual(["all", "updated"]);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
   test.each(["history", "workspace"])(
@@ -1180,15 +1863,22 @@ describe("PrHub refresh requests", () => {
       const held = gate();
       holdList = held.promise;
       if (failure === "history") listError = "offline";
-      else failWorkspaceReads = true;
+      else {
+        failWorkspaceReads = true;
+        destinationGate = held.promise;
+      }
       const hub = mount([repo("/tmp/repo", ["feature"])]);
-      await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() =>
+        expect(
+          failure === "history" ? list.mock.calls.length : activeDestinations,
+        ).toBe(1),
+      );
       const waiting = [hub.refresh("poll"), hub.refresh("poll")];
       holdList = null;
       held.release();
       await Promise.all(waiting);
       await hub.waitForIdle();
-      expect(modes()).toEqual(["all"]);
+      expect(list).toHaveBeenCalledTimes(failure === "history" ? 1 : 0);
       expect((await hub.state()).errors.size).toBe(1);
     },
   );
@@ -1205,7 +1895,7 @@ describe("PrHub refresh requests", () => {
     await hub.refresh("manual");
     await hub.waitForIdle();
     expect(baseRead).toHaveBeenCalledTimes(2);
-    expect(modes()).toEqual(["all"]);
+    expect(list).toHaveBeenCalledTimes(1);
     expect((await hub.state()).errors.size).toBe(0);
   });
 
@@ -1216,7 +1906,7 @@ describe("PrHub refresh requests", () => {
     listError = null;
     await hub.refresh("manual");
     await poll(hub);
-    expect(modes()).toEqual(["all", "all", "updated"]);
+    expect(list).toHaveBeenCalledTimes(3);
     expect((await hub.state()).errors.size).toBe(0);
   });
 
@@ -1230,9 +1920,9 @@ describe("PrHub refresh requests", () => {
     expect(baseRead).toHaveBeenCalledTimes(1);
     await hub.refresh("manual");
     await hub.waitForIdle();
-    expect(list.mock.calls.map((call) => call.slice(1, 3))).toEqual([
-      ["all", "base/repo"],
-      ["all", "new/repo"],
+    expect(list.mock.calls.map((call) => call[1])).toEqual([
+      "base/repo",
+      "new/repo",
     ]);
     expect((await hub.state()).errors.size).toBe(0);
   });
@@ -1255,7 +1945,7 @@ describe("PrHub refresh requests", () => {
     expect(prData(stale).get(key("/tmp/repo", "feature"))?.number).toBe(1);
     listError = null;
     await poll(hub);
-    expect(modes()).toEqual(["all", "all", "updated"]);
+    expect(list).toHaveBeenCalledTimes(3);
     expect((await hub.state()).errors.size).toBe(0);
   });
 
@@ -1291,7 +1981,7 @@ describe("PrHub refresh requests", () => {
     held.release();
     await manual;
     await hub.waitForIdle();
-    expect(modes()).toEqual(["all"]);
+    expect(list).toHaveBeenCalledTimes(1);
     expect(batchGet).toHaveBeenCalledTimes(2);
     expect(detailCalls.flat().filter((number) => number === 8)).toHaveLength(2);
   });
@@ -1387,7 +2077,7 @@ describe("PrHub Explicit PR Associations", () => {
     expect((await hub.state()).errors.size).toBe(0);
   });
 
-  test("a newly linked local OPEN PR reaches the Open list and snapshot immediately", async () => {
+  test("a newly linked local OPEN PR updates the association without populating the picker", async () => {
     const hub = mount([repo("/tmp/repo", ["feature"])]);
     await hub.waitForIdle();
     get.mockReturnValueOnce(Effect.succeed(rawPr(99)));
@@ -1398,9 +2088,11 @@ describe("PrHub Explicit PR Associations", () => {
     await hub.waitForIdle();
     expect(
       (await hub.state()).openPrs.get("/tmp/repo")?.map((pr) => pr.number),
-    ).toEqual([99]);
-    expect(discoveryCache.get("/tmp/repo")?.openNumbers).toEqual([99]);
-    expect(openCache.get("/tmp/repo")?.map((pr) => pr.number)).toEqual([99]);
+    ).toBeUndefined();
+    expect(discoveryCache.get("/tmp/repo")?.prs.map((pr) => pr.number)).toEqual(
+      [99],
+    );
+    expect(picker).not.toHaveBeenCalled();
   });
 
   test("cleared external Explicit PR Associations are pruned from discovery", async () => {
@@ -1469,7 +2161,7 @@ describe("PrHub Explicit PR Associations", () => {
       state.associations.get(key("/tmp/repo", "second"))?.lastError,
     ).toContain(getError);
     await poll(hub);
-    expect(modes()).toEqual(["all", "updated"]);
+    expect(list).toHaveBeenCalledTimes(2);
     expect((await hub.prData()).get(key("/tmp/repo", "feature"))?.number).toBe(
       1,
     );
@@ -1537,7 +2229,7 @@ describe("PrHub Explicit PR Associations", () => {
         } as PrFacts);
       else await hub.clearExplicit("/tmp/repo", "feature");
       await hub.waitForIdle();
-      expect(modes()).toEqual(["all", "all"]);
+      expect(list).toHaveBeenCalledTimes(2);
     },
   );
 
@@ -1566,7 +2258,7 @@ describe("PrHub Explicit PR Associations", () => {
     history[0] = rawPr(1, "MERGED");
     await hub.refresh("action", "/tmp/repo");
     await hub.waitForIdle();
-    expect(modes()).toEqual(["all", "updated", "updated", "updated"]);
+    expect(list).toHaveBeenCalledTimes(4);
     expect((await hub.prData()).get(key("/tmp/repo", "feature"))?.state).toBe(
       "MERGED",
     );

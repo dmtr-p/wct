@@ -123,7 +123,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   // Modals
   SubmittedOpenModal: { result: OpenModalResult },
   CancelledOpenModal: {},
-  RequestedOpenModalPrRefresh: { full: Schema.Boolean },
+  RequestedOpenModalPrRefresh: {
+    full: Schema.Boolean,
+    more: Schema.optional(Schema.Boolean),
+  },
   SubmittedUpModal: {
     profile: Schema.optional(Schema.String),
     autoSwitch: Schema.Boolean,

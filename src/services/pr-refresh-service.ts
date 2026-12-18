@@ -11,11 +11,12 @@ import {
   Exit,
   Fiber,
   Option,
+  Schema,
   Scope,
   Semaphore,
 } from "effect";
 import { bunServiceKeys } from "../effect/service-context";
-import type { WctError } from "../errors";
+import { commandError, type WctError } from "../errors";
 import { GitHubService } from "./github-service";
 import {
   type RegistrationId,
@@ -29,8 +30,8 @@ import {
   type WorkspacePrEntry,
 } from "./pr-cache-service";
 import { resolvePushDestination } from "./pr-discovery";
-import type { OpenPrChoice, PrFacts } from "./pr-model";
-import { refreshPrDiscovery, refreshWorkspacePrs } from "./pr-refresh";
+import { OpenPrChoice, type PrFacts } from "./pr-model";
+import { refreshWorkspacePrs } from "./pr-refresh";
 
 export interface PrRefreshRepository {
   id: RegistrationId;
@@ -42,10 +43,19 @@ export interface PrRefreshRepository {
     isMainWorktree: boolean;
   }[];
 }
-export type RefreshKind = "poll" | "manual" | "action";
+export type RefreshKind =
+  "poll" | "manual" | "action" | "picker" | "pickerMore" | "pickerRefresh";
 type Update<A> = (update: (previous: A) => A) => void;
 export interface PrRefreshObserver {
+  baseResolved?: (
+    path: string,
+    registration: RegistrationId,
+    base: string,
+  ) => void;
   associations: Update<ReadonlyMap<WorkspaceIdentityKey, WorkspacePrEntry>>;
+  picker?: Update<
+    ReadonlyMap<string, { loading: boolean; hasMore: boolean; error?: string }>
+  >;
   openPrs: Update<ReadonlyMap<string, readonly OpenPrChoice[]>>;
   errors: Update<ReadonlyMap<string, string>>;
   refreshing: Update<ReadonlySet<string>>;
@@ -114,20 +124,13 @@ function snapshotInputs(repo: PrRefreshRepository): PrRefreshRepository {
     })),
   };
 }
-function openPrChoice(pr: PrFacts): OpenPrChoice {
-  return {
-    number: pr.number,
-    title: pr.title,
-    state: pr.state,
-    headRefName: pr.headRefName,
-  };
-}
 interface RefreshFlight {
   kind: RefreshKind;
   fiber?: Fiber.Fiber<void>;
   done: Deferred.Deferred<void>;
   cancelled: boolean;
-  history: boolean;
+  base?: string;
+  rebuilding: boolean;
   discovered: boolean;
   published?: PrRefreshRepository;
   failed: boolean;
@@ -147,13 +150,13 @@ interface RefreshTask {
   flight: RefreshFlight;
   active: () => boolean;
   showingRefresh: boolean;
-  historyPending: boolean;
+  discoveryPending: boolean;
   resolvingBase: boolean;
-  historyBase?: string;
   cacheError: string | null;
 }
 type CurrentRepository = (path: string) => PrRefreshRepository | undefined;
 interface PreparedDiscovery {
+  scan: boolean;
   snapshot: PrDiscoverySnapshot;
   reuseFresh: boolean;
 }
@@ -169,6 +172,24 @@ function writeRefreshCache<A, E, R>(
       return Effect.succeed(fallback);
     }),
   );
+}
+
+// Invalidating a cache entry leaves existing waiters on the old lookup. Join
+// the replacement before using a result that no longer belongs to the cache.
+function currentBase(
+  cache: Cache.Cache<string, string, WctError>,
+  key: string,
+  active: () => boolean,
+) {
+  return Effect.gen(function* () {
+    while (active()) {
+      const base = yield* Cache.get(cache, key);
+      const current = yield* Cache.getSuccess(cache, key);
+      if (Option.isSome(current) && current.value === base)
+        return base.toLowerCase();
+    }
+    return undefined;
+  });
 }
 
 function prepareDiscovery(
@@ -197,7 +218,16 @@ function prepareDiscovery(
       (yield* Clock.currentTimeMillis) < (discoveryRetries.get(repoPath) ?? 0)
     )
       return;
+    const baseKey = baseRepositoryKey(repoPath, registrationId);
+    const verified = yield* Cache.getSuccess(baseRepositories, baseKey);
     let snapshot = discovery.get(repoPath) ?? null;
+    if (
+      Option.isSome(verified) &&
+      snapshot?.baseRepository.toLowerCase() !== verified.value.toLowerCase()
+    ) {
+      snapshot = null;
+      shareDiscovery = false;
+    }
     const reuseFresh =
       requested === "poll" &&
       snapshot !== null &&
@@ -206,31 +236,32 @@ function prepareDiscovery(
     if (!reuseFresh && !shareDiscovery) {
       task.showingRefresh = true;
       observer.refreshing((previous) => new Set(previous).add(repoPath));
-      const baseKey = baseRepositoryKey(repoPath, registrationId);
       if (requested === "manual")
         yield* Cache.invalidate(baseRepositories, baseKey);
       task.resolvingBase = true;
-      const base = yield* Cache.get(baseRepositories, baseKey);
+      const base = yield* currentBase(baseRepositories, baseKey, active);
       task.resolvingBase = false;
-      if (!active()) return;
+      if (!base || !active()) return;
       const previous = requested === "manual" ? null : snapshot;
-      flight.history =
-        previous?.baseRepository.toLowerCase() !== base.toLowerCase();
-      task.historyPending = flight.history;
-      task.historyBase = base;
-      const fetched = yield* refreshPrDiscovery(repoPath, base, previous).pipe(
-        Effect.timeout("10 minutes"),
-        (read) => task.githubReads.withPermit(read),
-      );
-      if (!active()) return;
-      snapshot = fetched;
-      discovery.set(repoPath, fetched);
-      discoveryRetries.delete(repoPath);
-      task.historyPending = false;
-      flight.discovered = true;
+      flight.rebuilding = previous?.baseRepository.toLowerCase() !== base;
+      task.discoveryPending = flight.rebuilding;
+      flight.base = base;
+      snapshot = {
+        baseRepository: base,
+        prs: [],
+        queriedBranches: [],
+        openOnlyBranches: [],
+        explicitPrs: flight.rebuilding ? [] : (previous?.explicitPrs ?? []),
+        fetchedAt: yield* Clock.currentTimeMillis,
+      };
     }
     if (!snapshot || !active()) return;
-    return { snapshot, reuseFresh } satisfies PreparedDiscovery;
+    flight.base = snapshot.baseRepository.toLowerCase();
+    return {
+      snapshot,
+      reuseFresh,
+      scan: !reuseFresh && !shareDiscovery,
+    } satisfies PreparedDiscovery;
   });
 }
 
@@ -282,11 +313,7 @@ function reconcileWorkspaces(
     const { discovery, persisted, loaded } = state;
     const { snapshot, reuseFresh } = prepared;
     if (!active()) return;
-    const openNumbers = new Set(snapshot.openNumbers);
-    const open = snapshot.prs.filter(
-      (pr) => openNumbers.has(pr.number) && pr.state === "OPEN",
-    );
-    publishOpenPrs(observer, repoPath, open.map(openPrChoice));
+    let scan = prepared.scan;
     let currentSnapshot: PrDiscoverySnapshot = snapshot;
     // Worktree changes reconcile against the completed scan without restarting it.
     while (active()) {
@@ -340,21 +367,24 @@ function reconcileWorkspaces(
         task.githubReads,
         requested !== "poll",
         reuseFresh,
+        scan,
       );
+      scan = false;
+      flight.discovered = true;
+      task.discoveryPending = false;
+      state.discoveryRetries.delete(repoPath);
       if (!active()) return;
       currentSnapshot = refreshed.snapshot;
       discovery.set(repoPath, refreshed.snapshot);
       const latest = currentRepo(repoPath);
       if (!latest) return;
       if (!sameRefreshInputs(latest, repo)) continue;
-      const refreshedOpen = refreshed.snapshot.prs
-        .filter((pr) => pr.state === "OPEN")
-        .map(openPrChoice);
       const cache = yield* PrCacheService;
       const savedCurrent = yield* writeRefreshCache(
         task,
         cache.withWriteBatch(
           Effect.gen(function* () {
+            if (!isCurrent()) return false;
             if (persisted.get(repoPath) !== refreshed.snapshot) {
               const saved = yield* writeRefreshCache(
                 task,
@@ -378,31 +408,30 @@ function reconcileWorkspaces(
               if (saved) persisted.set(repoPath, refreshed.snapshot);
             }
             if (!isCurrent()) return false;
-            yield* writeRefreshCache(
-              task,
-              PrCacheService.use((s) =>
-                s.setOpenPrs(repoPath, refreshedOpen, registrationId),
-              ),
-              undefined,
-            );
-            if (!isCurrent()) return false;
             yield* Effect.forEach(
               [...refreshed.entries],
               ([branch, entry]) =>
-                writeRefreshCache(
-                  task,
-                  PrCacheService.use((s) =>
-                    refreshed.missingSummaries.has(branch)
-                      ? s.setWorkspaceError(
-                          repoPath,
-                          branch,
-                          DESTINATION_TIMEOUT,
-                          registrationId,
-                        )
-                      : s.setWorkspace(repoPath, branch, entry, registrationId),
-                  ),
-                  undefined,
-                ),
+                !active()
+                  ? Effect.void
+                  : writeRefreshCache(
+                      task,
+                      PrCacheService.use((s) =>
+                        refreshed.missingSummaries.has(branch)
+                          ? s.setWorkspaceError(
+                              repoPath,
+                              branch,
+                              entry.lastError ?? DESTINATION_TIMEOUT,
+                              registrationId,
+                            )
+                          : s.setWorkspace(
+                              repoPath,
+                              branch,
+                              entry,
+                              registrationId,
+                            ),
+                      ),
+                      undefined,
+                    ),
               { concurrency: 1, discard: true },
             );
             if (!isCurrent()) return false;
@@ -427,7 +456,7 @@ function reconcileWorkspaces(
       );
       if (!savedCurrent) continue;
       if (!isCurrent()) continue;
-      publishOpenPrs(observer, repoPath, refreshedOpen);
+
       const found = new Map(
         [...refreshed.entries].map(([branch, entry]) => [
           workspaceIdentityKey(repoPath, branch),
@@ -454,12 +483,12 @@ function recoverRefreshFailure<E>(
     const { discovery, discoveryRetries } = state;
     if (!active()) return;
     flight.failed = true;
-    // A failed associated PR cannot invalidate a completed history scan.
+    // A failed associated PR cannot invalidate completed branch discovery.
     if (
       task.resolvingBase ||
-      (task.historyPending &&
+      (task.discoveryPending &&
         discovery.get(repoPath)?.baseRepository.toLowerCase() !==
-          task.historyBase?.toLowerCase())
+          flight.base?.toLowerCase())
     )
       discoveryRetries.set(
         repoPath,
@@ -538,8 +567,91 @@ export const makePrRefreshService = Effect.gen(function* () {
         discoveryRetries,
       };
       const inFlight = new Map<string, RefreshFlight>();
+      const pickerFlights = new Map<string, RefreshFlight>();
       const setErrors = observer.errors;
       const setRefreshingProjects = observer.refreshing;
+      const pages = new Map<
+        string,
+        {
+          base: string;
+          choices: OpenPrChoice[];
+          cursor?: string;
+          fetchedAt: number;
+        }
+      >();
+      const pickerStatus = (path: string, loading: boolean, error?: string) =>
+        observer.picker?.((current) =>
+          new Map(current).set(path, {
+            loading,
+            hasMore: Boolean(pages.get(path)?.cursor),
+            error,
+          }),
+        );
+      const loadPicker = (task: RefreshTask) =>
+        Effect.gen(function* () {
+          const { repoPath, flight, active } = task;
+          pickerStatus(repoPath, true);
+          const key = baseRepositoryKey(repoPath, flight.registrationId);
+          if (flight.kind === "pickerRefresh")
+            yield* Cache.invalidate(baseRepositories, key);
+          const base = yield* currentBase(baseRepositories, key, active);
+          if (!base || !active()) return;
+          flight.base = base;
+          const tree = inFlight.get(repoPath);
+          const treeBase =
+            tree?.base ?? discovery.get(repoPath)?.baseRepository.toLowerCase();
+          if (treeBase !== undefined && treeBase !== base) {
+            // Fence the old scan before publishing the replacement base. The
+            // poll waits for its writes to finish and bypasses snapshot reuse.
+            if (tree) tree.cancelled = true;
+            discovery.delete(repoPath);
+            discoveryRetries.delete(repoPath);
+            if (tree?.fiber) yield* Fiber.interrupt(tree.fiber);
+            if (!active()) return;
+            yield* Effect.forkIn(refreshOne(repoPath, "poll"), scope);
+          }
+          if (!active()) return;
+          observer.baseResolved?.(repoPath, flight.registrationId, base);
+          if (pages.get(repoPath)?.base !== base) pages.delete(repoPath);
+          const previous = pages.get(repoPath);
+          const now = yield* Clock.currentTimeMillis;
+          if (
+            flight.kind === "picker" &&
+            previous &&
+            now - previous.fetchedAt < CACHE_FRESH_WINDOW
+          )
+            return;
+          const append =
+            flight.kind === "pickerMore" && previous?.base === base;
+          if (append && !previous.cursor) return;
+          const page = yield* githubReads.withPermit(
+            github.listOpenPrs(
+              repoPath,
+              base,
+              append ? previous.cursor : undefined,
+            ),
+          );
+          if (!active()) return;
+          const items = new Map(
+            (append ? previous.choices : []).map((pr) => [pr.number, pr]),
+          );
+          for (const node of page.nodes) {
+            if (!Schema.is(OpenPrChoice)(node) || node.state !== "OPEN")
+              return yield* commandError("pr_error", "Incomplete open PR data");
+            items.set(node.number, { ...node, baseRepository: base });
+          }
+          const choices = [...items.values()];
+          pages.set(repoPath, {
+            base,
+            choices,
+            cursor: page.cursor,
+            fetchedAt: now,
+          });
+          publishOpenPrs(observer, repoPath, choices);
+          yield* PrCacheService.use((s) =>
+            s.setOpenPrs(repoPath, choices, base, flight.registrationId),
+          ).pipe(Effect.ignoreCause);
+        });
       const refreshOne = (
         repoPath: string,
         requested: RefreshKind,
@@ -547,13 +659,19 @@ export const makePrRefreshService = Effect.gen(function* () {
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             let shareDiscovery = false;
-            let running = inFlight.get(repoPath);
+            const picker =
+              requested === "picker" ||
+              requested === "pickerMore" ||
+              requested === "pickerRefresh";
+            const slots = picker ? pickerFlights : inFlight;
+            let running = slots.get(repoPath);
             while (running) {
               yield* restore(Deferred.await(running.done));
               if (closed) return;
               const current = currentRepo(repoPath);
               if (!current) return;
               const sameRegistration = running.registrationId === current.id;
+              if (picker && sameRegistration) return;
               if (
                 sameRegistration &&
                 running.failed &&
@@ -564,7 +682,7 @@ export const makePrRefreshService = Effect.gen(function* () {
               if (
                 sameRegistration &&
                 requested === "manual" &&
-                running.history &&
+                running.rebuilding &&
                 running.discovered
               )
                 shareDiscovery = true;
@@ -575,7 +693,7 @@ export const makePrRefreshService = Effect.gen(function* () {
                 sameRefreshInputs(running.published, current)
               )
                 return;
-              running = inFlight.get(repoPath);
+              running = slots.get(repoPath);
             }
             if (closed) return;
             const registrationId = currentRepo(repoPath)?.id;
@@ -585,13 +703,13 @@ export const makePrRefreshService = Effect.gen(function* () {
               done,
               kind: requested,
               cancelled: false,
-              history: false,
+              rebuilding: false,
               discovered: false,
               failed: false,
               registrationId,
             };
             // No yielded primitive separates the slot check from reservation.
-            inFlight.set(repoPath, flight);
+            slots.set(repoPath, flight);
             const active = () =>
               !closed &&
               !flight.cancelled &&
@@ -603,12 +721,25 @@ export const makePrRefreshService = Effect.gen(function* () {
               flight,
               active,
               showingRefresh: false,
-              historyPending: false,
+              discoveryPending: false,
               resolvingBase: false,
               cacheError: null,
             };
             const task = Effect.gen(function* () {
               if (!active()) return;
+              if (picker) {
+                return yield* loadPicker(refreshTask).pipe(
+                  Effect.matchCause({
+                    onFailure: (cause) => {
+                      if (active())
+                        pickerStatus(repoPath, false, causeMessage(cause));
+                    },
+                    onSuccess: () => {
+                      if (active()) pickerStatus(repoPath, false);
+                    },
+                  }),
+                );
+              }
               const prepared = yield* prepareDiscovery(
                 refreshTask,
                 cacheState,
@@ -617,6 +748,24 @@ export const makePrRefreshService = Effect.gen(function* () {
                 shareDiscovery,
               );
               if (!prepared) return;
+              if (prepared.scan) {
+                const base = prepared.snapshot.baseRepository;
+                const pending = pickerFlights.get(repoPath);
+                const changed =
+                  pending?.base !== undefined && pending.base !== base;
+                if (changed) pending.cancelled = true;
+                const page = pages.get(repoPath);
+                const stale = page !== undefined && page.base !== base;
+                if (stale) pages.delete(repoPath);
+                observer.baseResolved?.(repoPath, registrationId, base);
+                if (changed || stale) pickerStatus(repoPath, Boolean(pending));
+                if (changed) {
+                  if (pending.fiber) yield* Fiber.interrupt(pending.fiber);
+                  // Resume the user's pending request from the new base's first page.
+                  if (active())
+                    yield* Effect.forkIn(refreshOne(repoPath, "picker"), scope);
+                }
+              }
               yield* reconcileWorkspaces(
                 refreshTask,
                 cacheState,
@@ -642,8 +791,7 @@ export const makePrRefreshService = Effect.gen(function* () {
                 flight.fiber = yield* Effect.forkIn(task, scope);
                 flight.fiber.addObserver(() => {
                   try {
-                    if (inFlight.get(repoPath) === flight)
-                      inFlight.delete(repoPath);
+                    if (slots.get(repoPath) === flight) slots.delete(repoPath);
                     if (
                       refreshTask.showingRefresh &&
                       !closed &&
@@ -679,9 +827,17 @@ export const makePrRefreshService = Effect.gen(function* () {
       const forget = (path: string, registrationId: RegistrationId) =>
         Effect.gen(function* () {
           const flight = inFlight.get(path);
+          const pickerFlight = pickerFlights.get(path);
+          if (pickerFlight) pickerFlight.cancelled = true;
           if (flight) {
             flight.cancelled = true;
           }
+          pages.delete(path);
+          observer.picker?.((current) => {
+            const next = new Map(current);
+            next.delete(path);
+            return next;
+          });
           observed.delete(path);
           discovery.delete(path);
           persisted.delete(path);
@@ -701,6 +857,7 @@ export const makePrRefreshService = Effect.gen(function* () {
             next.delete(path);
             return next;
           });
+          if (pickerFlight?.fiber) yield* Fiber.interrupt(pickerFlight.fiber);
           if (flight?.fiber) yield* Fiber.interrupt(flight.fiber);
         });
       return {

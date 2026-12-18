@@ -596,7 +596,7 @@ describe("projects command", () => {
           fetchedAt: 123,
           lastError: null,
         });
-        sqlSetOpenPrs(db, path, [prA]);
+        sqlSetOpenPrs(db, path, "base/repo", [prA]);
       }
     } finally {
       db.close();

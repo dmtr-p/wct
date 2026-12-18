@@ -328,7 +328,14 @@ export class RefreshPrs extends Command.Service<RefreshPrs>()(
   "wct/tui/RefreshPrs",
   {
     args: {
-      kind: Schema.Literals(["poll", "manual", "action"]),
+      kind: Schema.Literals([
+        "poll",
+        "manual",
+        "action",
+        "picker",
+        "pickerMore",
+        "pickerRefresh",
+      ]),
       repoPath: Schema.optional(Schema.String),
     },
   },

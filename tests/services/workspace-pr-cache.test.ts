@@ -182,7 +182,7 @@ describe("Workspace PR cache", () => {
           [path, path, "same-name", 1],
         );
         sqlSetWorkspace(database, path, "feature", entry);
-        sqlSetOpenPrs(database, path, prs);
+        sqlSetOpenPrs(database, path, "base/repo", prs);
         sqlSetExplicit(database, path, "feature", {
           baseRepository: "base/repo",
           number: 1,
@@ -215,7 +215,7 @@ describe("Workspace PR cache", () => {
         fetchedAt: 123,
         lastError: null,
       });
-      sqlSetOpenPrs(database, "/a", []);
+      sqlSetOpenPrs(database, "/a", "base/repo", []);
       database.run(`CREATE TRIGGER block_open_cache_delete
         BEFORE DELETE ON open_pr_cache
         BEGIN SELECT RAISE(ABORT, 'blocked'); END`);
@@ -230,7 +230,7 @@ describe("Workspace PR cache", () => {
 
   test("Open modal cache filters terminal PRs on write and hydration", () => {
     const database = db();
-    sqlSetOpenPrs(database, "/a", [
+    sqlSetOpenPrs(database, "/a", "base/repo", [
       {
         number: 1,
         title: "open",

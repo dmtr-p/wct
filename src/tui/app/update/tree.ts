@@ -58,7 +58,8 @@ function collapseWorktree(
 
 function prNodeKey(item: Extract<TreeItem, { type: "detail" }>) {
   if (item.detailKind === "pr") return item.meta.prKey;
-  if (item.detailKind === "candidate-group") return item.meta.groupKey;
+  if (item.detailKind === "candidate-group" && !item.meta.linkOnly)
+    return item.meta.groupKey;
   return null;
 }
 

@@ -804,12 +804,15 @@ describe("PrHub discovery", () => {
     const hub = mount([project]);
     await hub.waitForIdle();
     await hub.refresh("manual");
-    expect(branchHistory).not.toHaveBeenCalledWith("master");
+    expect(list.mock.calls.at(-1)?.[3]?.has("master")).toBe(true);
     expect((await hub.state()).associations.has(master)).toBe(false);
     expect((await hub.prData()).get(second)?.number).toBe(2);
 
     await hub.update([{ ...project, defaultBranch: "second" }]);
-    expect((await hub.state()).associations.has(second)).toBe(false);
+    expect((await hub.state()).associations.get(second)).toMatchObject({
+      pr: null,
+      candidates: [{ number: 2 }],
+    });
     expect((await hub.prData()).get(master)?.number).toBe(1);
   });
 
@@ -827,9 +830,57 @@ describe("PrHub discovery", () => {
     });
 
     await hub.clearExplicit(project.repoPath, project.defaultBranch);
-    expect((await hub.state()).associations.has(branch)).toBe(false);
+    const choices = { pr: null, explicit: false, candidates: [{ number: 2 }] };
+    expect((await hub.state()).associations.get(branch)).toMatchObject(choices);
     await poll(hub);
-    expect((await hub.state()).associations.has(branch)).toBe(false);
+    expect((await hub.state()).associations.get(branch)).toMatchObject(choices);
+  });
+
+  test("keeps open default branch candidates available online and offline", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const branch = key(project.repoPath, "second");
+    history = [
+      rawPr(1, "CLOSED", "second"),
+      rawPr(2, "OPEN", "second"),
+      rawPr(3, "OPEN", "second"),
+    ];
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    const choices = {
+      pr: null,
+      explicit: false,
+      candidates: [{ number: 3 }, { number: 2 }],
+    };
+    expect((await hub.state()).associations.get(branch)).toMatchObject(choices);
+    await hub.close();
+    baseError = "offline";
+    const restarted = mount([project]);
+    await restarted.waitForIdle();
+    expect((await restarted.state()).associations.get(branch)).toMatchObject(
+      choices,
+    );
+  });
+
+  test("clearing a default branch link survives a failed action refresh", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const branch = key(project.repoPath, "second");
+    history = [rawPr(1, "CLOSED", "second"), rawPr(2, "OPEN", "second")];
+    explicitCache.set(branch, { baseRepository: base, number: 1 });
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    expect((await hub.prData()).get(branch)?.number).toBe(1);
+    listError = "offline";
+    await hub.clearExplicit(project.repoPath, project.defaultBranch);
+    expect((await hub.state()).errors.get(project.repoPath)).toContain(
+      "offline",
+    );
+    const entry = (await hub.state()).associations.get(branch);
+    expect(entry).toMatchObject({
+      explicit: false,
+      pr: null,
+      candidates: [{ number: 2 }],
+    });
+    expect(entry?.link).toBeUndefined();
   });
 
   test("rehydrates the previous default branch when it changes offline", async () => {

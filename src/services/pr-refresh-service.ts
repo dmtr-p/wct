@@ -29,8 +29,12 @@ import {
   type PrCacheServiceApi,
   type PrDiscoverySnapshot,
   type WorkspacePrEntry,
+  workspaceWithLink,
 } from "./pr-cache-service";
-import { resolvePushDestination } from "./pr-discovery";
+import {
+  defaultBranchCandidates,
+  resolvePushDestination,
+} from "./pr-discovery";
 import { OpenPrChoice, type PrFacts } from "./pr-model";
 import { refreshWorkspacePrs } from "./pr-refresh";
 
@@ -339,12 +343,10 @@ function reconcileWorkspaces(
       );
       const byBranch = new Map(inputs.map((input) => [input.branch, input]));
       const workspaces = yield* Effect.forEach(
-        trees.filter(
-          ({ branch }) =>
-            branch !== repo.defaultBranch || byBranch.get(branch)?.explicit,
-        ),
+        trees,
         ({ path, branch }) => {
           const { explicit = null, cached = null } = byBranch.get(branch) ?? {};
+          const candidatesOnly = branch === repo.defaultBranch && !explicit;
           return task.gitReads
             .withPermit(
               Effect.timeoutOption(
@@ -357,7 +359,11 @@ function reconcileWorkspaces(
                 branch,
                 destination: Option.getOrNull(destination),
                 explicit,
-                cached,
+                candidatesOnly,
+                cached:
+                  candidatesOnly && cached
+                    ? defaultBranchCandidates({ ...cached, explicit: false })
+                    : cached,
                 destinationError:
                   Option.isNone(destination) && !explicit
                     ? DESTINATION_TIMEOUT
@@ -474,6 +480,17 @@ function reconcileWorkspaces(
           ] as const;
         }),
       );
+      if (repo.defaultBranch) {
+        const key = workspaceIdentityKey(repoPath, repo.defaultBranch);
+        const entry = found.get(key);
+        if (
+          entry &&
+          !entry.explicit &&
+          !entry.candidates.length &&
+          !entry.lastError
+        )
+          found.delete(key);
+      }
       publishWorkspaceEntries(observer, repoPath, found, task.cacheError);
       flight.published = repo;
       return;
@@ -920,6 +937,28 @@ export const makePrRefreshService = Effect.gen(function* () {
         clearExplicit: (path, branch, target) =>
           PrCacheService.use((s) => s.clearExplicit(path, branch, target)).pipe(
             Effect.provideContext(context),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                const repo = currentRepo(path);
+                if (repo?.id !== target.registrationId) return;
+                const running = inFlight.get(path);
+                if (running) running.cancelled = true;
+                const key = workspaceIdentityKey(path, branch);
+                observer.associations((previous) => {
+                  const entry = previous.get(key);
+                  if (!entry?.explicit) return previous;
+                  const next = new Map(previous);
+                  const cleared = workspaceWithLink(entry, null);
+                  const choices =
+                    cleared && branch === repo.defaultBranch
+                      ? defaultBranchCandidates(cleared)
+                      : cleared;
+                  if (choices?.candidates.length) next.set(key, choices);
+                  else next.delete(key);
+                  return next;
+                });
+              }),
+            ),
             Effect.andThen(() => refresh("action", path)),
           ),
       } satisfies PrRefreshSession;

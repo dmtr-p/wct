@@ -150,7 +150,8 @@ export function prMenuOptions(menu: PrMenuState | null): PrMenuOption[] {
     }
     case "actions": {
       const options: PrMenuOption[] = [
-        ...(target.kind === "group" || target.explicit
+        ...((target.kind === "group" && target.candidates.length > 0) ||
+        (target.kind !== "group" && target.explicit)
           ? [
               {
                 id: "choose",

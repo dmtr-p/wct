@@ -214,6 +214,21 @@ export function normalizeGhPr(
   };
 }
 
+/** Keep open choices for deliberate linking without surfacing historical PRs. */
+export function defaultBranchCandidates(
+  entry: WorkspacePrEntry,
+): WorkspacePrEntry {
+  if (entry.explicit) return entry;
+  const candidates = entry.candidates.filter((pr) => pr.state === "OPEN");
+  if (
+    !entry.pr &&
+    !entry.newerOpenPr &&
+    candidates.length === entry.candidates.length
+  )
+    return entry;
+  return { ...entry, pr: null, newerOpenPr: null, candidates };
+}
+
 /** An Explicit PR Association wins; uncertain heads never associate automatically. */
 export function resolveWorkspacePr(
   pool: readonly PrFacts[],

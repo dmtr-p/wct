@@ -18,8 +18,9 @@ If more results exist, a second query checks up to 20 open PRs for that branch.
 A truncated open result leaves automatic selection unresolved. Older closed and
 merged PRs outside the first page may require an explicit link by number.
 
-Automatic matching skips the local Git default branch in any worktree, including
-when loading cached matches. Explicit links still apply. PRs targeting the
+The TUI never automatically selects a PR for the local Git default branch.
+It offers open candidates for manual selection, including from the cache.
+Closed and merged PRs on this branch appear only when explicitly linked. PRs targeting the
 default branch remain eligible on their source branches.
 
 The TUI reads the clone's `origin/HEAD` during local inspection. If it is
@@ -36,6 +37,7 @@ open PR takes precedence over the most recently updated closed or merged PR.
 Clearing a link checks that the repository registration and linked PR still
 match the menu that requested the change. Changing or clearing a link leaves
 cached branch candidates available offline without restoring the old selection.
+A saved link can be cleared from the tree even when its PR details are unavailable.
 
 Ordinary polls refresh explicitly linked open PRs by number in batches of up
 to 20. If another open candidate is already known, polls recheck the head to

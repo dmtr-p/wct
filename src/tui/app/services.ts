@@ -29,6 +29,7 @@ import {
   PrCacheService,
   WorkspacePrEntry,
 } from "../../services/pr-cache-service";
+import { defaultBranchCandidates } from "../../services/pr-discovery";
 import { OpenPrChoice, type PrFacts } from "../../services/pr-model";
 import {
   PrRefreshService,
@@ -384,16 +385,23 @@ export const PrHubLayer = Layer.effect(
             else if (registration.base === choices.baseRepository)
               openPrs.set(repo.repoPath, { registration, ...choices });
           }
-          for (const workspace of cached.value.workspaces)
+          for (const workspace of cached.value.workspaces) {
+            if (!workspace.cached) continue;
+            const entry =
+              workspace.branch === repo.defaultBranch
+                ? defaultBranchCandidates(workspace.cached)
+                : workspace.cached;
             if (
-              workspace.cached &&
-              (workspace.branch !== repo.defaultBranch ||
-                workspace.cached.explicit)
+              workspace.branch === repo.defaultBranch &&
+              !entry.explicit &&
+              !entry.candidates.length
             )
-              associations.set(
-                workspaceIdentityKey(repo.repoPath, workspace.branch),
-                workspace.cached,
-              );
+              continue;
+            associations.set(
+              workspaceIdentityKey(repo.repoPath, workspace.branch),
+              entry,
+            );
+          }
           registration.openPrs = true;
           for (const branch of branches) registration.branches.add(branch);
         }
@@ -401,7 +409,11 @@ export const PrHubLayer = Layer.effect(
           if (repo.defaultBranch) {
             const key = workspaceIdentityKey(repo.repoPath, repo.defaultBranch);
             const entry = current.associations.get(key);
-            if (entry && !entry.explicit) excluded.add(key);
+            if (!entry || entry.explicit || reset.has(repo.repoPath)) continue;
+            const choices = defaultBranchCandidates(entry);
+            if (choices === entry) continue;
+            excluded.add(key);
+            if (choices.candidates.length) associations.set(key, choices);
           }
         }
         if (

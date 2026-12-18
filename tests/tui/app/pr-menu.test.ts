@@ -473,6 +473,24 @@ describe("PR associations from the menu", () => {
     });
   });
 
+  test("a saved link without facts or candidates can be cleared offline", () => {
+    const selected = select(
+      withAssociation({ pr: null, explicit: true }),
+      "candidate-group",
+    );
+    const opened = send(selected, key("p")).model;
+    expect(optionIds(opened)).toEqual(["refresh", "clear"]);
+    expect(commandArgs(choose(opened, "clear"), WRITE)).toMatchObject({
+      write: {
+        type: "clear",
+        target: {
+          registrationId: repo().id,
+          link: { baseRepository: PR.baseRepository, number: PR.number },
+        },
+      },
+    });
+  });
+
   test("an explicit association offers Change and Clear", () => {
     const opened = readyMenu(snapshot(), true);
     expect(

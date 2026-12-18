@@ -356,7 +356,7 @@ function detailLine(
         span(
           h,
           truncateBranch(
-            `     ${item.meta.expanded ? "▾" : "▸"} ${item.label}`,
+            `     ${item.meta.linkOnly ? " " : item.meta.expanded ? "▾" : "▸"} ${item.label}`,
             maxWidth,
           ),
           { fg },
@@ -548,6 +548,7 @@ function treeRowContent(h: H, row: TreeRow, ctx: RowContext) {
         }),
         hasExpandableData:
           !!association?.pr ||
+          !!association?.link ||
           !!association?.candidates.length ||
           (panes?.length ?? 0) > 0,
         maxWidth,

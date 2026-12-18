@@ -253,9 +253,23 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
         newerOpenPr: null,
         candidates: [{ number: 43 }],
       });
+      expect(relink("uncached", "owner/repo", 99)).toMatchObject({
+        pr: null,
+        candidates: [],
+        explicit: true,
+        link: { baseRepository: "owner/repo", number: 99 },
+      });
       for (const branch of ["master", "feature"]) {
-        expect(relink(branch, "owner/repo", 43)).toBeNull();
-        expect(relink(branch, "other/repo", 42)).toBeNull();
+        expect(relink(branch, "owner/repo", 43)).toMatchObject({
+          pr: null,
+          explicit: true,
+          link: { baseRepository: "owner/repo", number: 43 },
+        });
+        expect(relink(branch, "other/repo", 42)).toMatchObject({
+          pr: null,
+          explicit: true,
+          link: { baseRepository: "other/repo", number: 42 },
+        });
         expect(relink(branch, "Owner/Repo", 42)).toMatchObject({
           explicit: true,
           pr: { number: 42 },

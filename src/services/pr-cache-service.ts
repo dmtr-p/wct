@@ -503,26 +503,23 @@ export function sqlClearExplicit(
   return cleared;
 }
 
-function hydrateWorkspace(
-  db: Database,
-  repoPath: string,
-  branch: string,
+export function workspaceWithLink(
+  cached: WorkspacePrEntry | null,
+  link: ExplicitPrAssociation | null,
 ): WorkspacePrEntry | null {
-  const cached = sqlGetWorkspace(db, repoPath, branch);
-  if (!cached) return null;
-  const link = sqlGetExplicit(db, repoPath, branch);
-  if (!link && !cached.explicit) return cached;
-  if (link && (!cached.pr || prIdentity(cached.pr) === prIdentity(link)))
+  if (!link && !cached?.explicit) return cached;
+  if (link && cached?.pr && prIdentity(cached.pr) === prIdentity(link))
     return { ...cached, explicit: true, link };
-  // Branch candidates survive a changed or cleared selection, even if a
-  // refresh started before the change writes its old selection afterward.
-  if (!cached.candidates.length) return null;
+  // Branch choices and the saved link are usable without selected PR facts.
+  if (!link && !cached?.candidates.length) return null;
   return {
-    ...cached,
     pr: null,
+    candidates: cached?.candidates ?? [],
     newerOpenPr: null,
     explicit: !!link,
     ...(link ? { link } : {}),
+    fetchedAt: cached?.fetchedAt ?? 0,
+    lastError: cached?.lastError ?? null,
   };
 }
 
@@ -616,7 +613,10 @@ export const livePrCacheService: PrCacheServiceApi = PrCacheService.of({
         .transaction(() => ({
           workspaces: branches.map((branch) => ({
             branch,
-            cached: hydrateWorkspace(db, repoPath, branch),
+            cached: workspaceWithLink(
+              sqlGetWorkspace(db, repoPath, branch),
+              sqlGetExplicit(db, repoPath, branch),
+            ),
           })),
           openPrs: includeOpenPrs ? sqlGetOpenPrs(db, repoPath) : null,
         }))

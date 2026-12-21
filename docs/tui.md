@@ -145,7 +145,10 @@ to cancel. The confirmation appears below the agent and targets the Workspace
 identified by its project and checkout. Closing uses the shared
 [Workspace shutdown flow](workspace-operations.md), including moving the tmux
 client away and asking separately before force-removing uncommitted changes.
-The force confirmation remains available after shutdown removes the agent pane.
+While the agent is running, close progress appears below the list. When the
+pane disappears, its project and branch or detached checkout stay in the list
+with the current phase or force confirmation underneath. This row has no pane
+actions and disappears when the close finishes or you cancel the prompt.
 The Agents view stays open, and the Worktrees view retains its selection.
 
 Repository and tmux metadata follow the [TUI refresh loop](tui-refresh.md).

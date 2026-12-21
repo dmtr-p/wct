@@ -21,6 +21,12 @@ interface ShutdownDialogTarget extends WorkspaceDialogTarget {
   sessionName: string;
 }
 
+export interface AgentCloseAnchor {
+  readonly id: string;
+  /** Fallback position once shutdown removes the foreground agent. */
+  readonly index: number;
+}
+
 export type Mode =
   | { type: "Navigate" }
   | { type: "Search" }
@@ -50,13 +56,13 @@ export type Mode =
   | (ShutdownDialogTarget & {
       type: "ConfirmClose";
       confirmation?: WorkspaceConfirmation;
-      agentItemId?: string;
+      agentAnchor?: AgentCloseAnchor;
       changedFiles: number;
     })
   | (ShutdownDialogTarget & {
       type: "ConfirmCloseForce";
       previousClose?: WorkspaceCloseResult;
-      agentItemId?: string;
+      agentAnchor?: AgentCloseAnchor;
     })
   | {
       type: "ConfirmRemoveProject";

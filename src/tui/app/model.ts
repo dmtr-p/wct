@@ -52,7 +52,6 @@ export interface PrMenuModel {
 /** What a running Workspace Operation needs when its results arrive. */
 export interface OperationContext {
   readonly confirm: Mode | null;
-  readonly agentItemId?: string;
   /** The mode a close restored after moving the client. Compared by identity:
    * cancelling another dialog returns this same mode, so the user stayed put. */
   readonly restoredMode?: Mode;

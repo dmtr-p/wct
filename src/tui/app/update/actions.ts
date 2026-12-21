@@ -1,5 +1,5 @@
 import type { WorkspaceIdentityKey } from "../../../services/identities";
-import { type ConfirmMode, isConfirmMode } from "../../confirm";
+import { type ConfirmMode, isAgentClose, isConfirmMode } from "../../confirm";
 import {
   closeRetentionMessage,
   lifecycleBusyMessage,
@@ -14,6 +14,7 @@ import {
   worktreeExpansionKey,
 } from "../../tree-helpers";
 import {
+  type AgentCloseAnchor,
   type DetailActivation,
   Mode,
   type RepoInfo,
@@ -41,6 +42,7 @@ import {
   beginWork,
   clearError,
   endWork,
+  type OperationContext,
   withError,
   withMode,
   withReport,
@@ -61,7 +63,7 @@ function startOperation(
   model: AppModel,
   entry: LifecycleEntry,
   request: (entry: LifecycleEntry) => OperationRequest,
-  context: { confirm: Mode | null; agentItemId?: string } = { confirm: null },
+  context: OperationContext = { confirm: null },
 ): Transition {
   if (model.quitting) return to(model);
   const claimed = claimLifecycle(model, entry, context);
@@ -244,16 +246,16 @@ function handleCloseWorktree(
   model: AppModel,
   repo: RepoInfo,
   worktree: WorktreeInfo,
-  agentItemId?: string,
+  agentAnchor?: AgentCloseAnchor,
 ): Transition {
   const refused = refuseIfBusy(model, repo.repoPath, worktree);
   if (refused) return to(refused);
   const confirm = confirmTarget(model, repo, worktree);
   const current = model.mode;
   const captured = withReturnMode(
-    agentItemId ? model : capturePosition(model, "close"),
+    agentAnchor ? model : capturePosition(model, "close"),
     "confirmClose",
-    agentItemId || current.type === "Navigate"
+    agentAnchor || current.type === "Navigate"
       ? current
       : current.type === "Expanded"
         ? Mode.Expanded(confirm.fields.workspaceKey)
@@ -263,7 +265,7 @@ function handleCloseWorktree(
     captured,
     {
       type: "ConfirmClose",
-      ...(agentItemId ? { agentItemId } : {}),
+      ...(agentAnchor ? { agentAnchor } : {}),
       ...confirm.fields,
       changedFiles: worktree.changedFiles,
     },
@@ -413,10 +415,7 @@ export function returnFromConfirmation(
   mode: ConfirmMode,
 ): AppModel {
   let next = model;
-  const fromAgents =
-    mode.type === "ConfirmAgentKill" ||
-    ((mode.type === "ConfirmClose" || mode.type === "ConfirmCloseForce") &&
-      mode.agentItemId);
+  const fromAgents = mode.type === "ConfirmAgentKill" || isAgentClose(mode);
   if (!fromAgents) next = restorePosition(next, confirmationSlot(mode));
   if (mode.type === "ConfirmKill" || mode.type === "ConfirmAgentKill")
     next = { ...next, paneKillAttempt: next.paneKillAttempt + 1 };
@@ -526,10 +525,7 @@ export function submitConfirm(model: AppModel): Transition {
           ...(confirmation ? { confirmation } : {}),
           activeEntries: [...model.lifecycle.values()],
         }),
-        {
-          confirm: mode,
-          ...(mode.agentItemId ? { agentItemId: mode.agentItemId } : {}),
-        },
+        { confirm: mode },
       );
     }
     case "ConfirmRemoveProject":
@@ -640,7 +636,7 @@ function finishLifecycle(
 function closeBlocked(
   model: AppModel,
   entry: LifecycleEntry,
-  context: { agentItemId?: string; restoredMode?: Mode } | undefined,
+  context: OperationContext | undefined,
   followUp: Extract<LifecycleFollowUp, { type: "close-blocked" }>,
   messages: string[],
 ): AppModel {
@@ -657,15 +653,18 @@ function closeBlocked(
   }
   const worktreePath = entry.worktreePath ?? "";
   const workspaceKey = worktreeExpansionKey(entry);
+  const agentAnchor = isAgentClose(context.confirm)
+    ? context.confirm.agentAnchor
+    : undefined;
   const captured = withReturnMode(
-    context.agentItemId ? model : capturePosition(model, "close", true),
+    agentAnchor ? model : capturePosition(model, "close", true),
     "confirmClose",
     model.mode,
   );
   return withMode(captured, {
     type: "ConfirmCloseForce",
     previousClose: followUp.result,
-    ...(context.agentItemId ? { agentItemId: context.agentItemId } : {}),
+    ...(agentAnchor ? { agentAnchor } : {}),
     sessionName: entry.shutdownSession?.name ?? "",
     branch: entry.branch,
     isDetached: entry.isDetached,
@@ -690,7 +689,7 @@ function movedClientAway(model: AppModel, key: WorkspaceIdentityKey): AppModel {
     next = restorePosition(next, "down", "owning-worktree");
     return withMode(next, next.returnModes.confirmDown);
   }
-  if (!context.agentItemId)
+  if (!isAgentClose(context.confirm))
     next = restorePosition(next, "close", "owning-worktree");
   // Concurrent closes can both return to Navigate. Each restored mode is a
   // distinct object so an earlier close cannot open its force prompt over a
@@ -855,5 +854,8 @@ export function closeWorktreeForAgent(
     (wt) => wt.path === item.worktreePath && wt.branch === item.branch,
   );
   if (!repo || !worktree) return to(model);
-  return handleCloseWorktree(clearError(model), repo, worktree, item.id);
+  return handleCloseWorktree(clearError(model), repo, worktree, {
+    id: item.id,
+    index: derive(model).agentView.selectedIndex,
+  });
 }

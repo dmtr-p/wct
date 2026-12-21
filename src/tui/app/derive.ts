@@ -5,6 +5,7 @@ import {
   type AgentListRow,
   buildAgentList,
   insertAgentConfirmationRows,
+  insertClosingWorkspace,
 } from "../agent-view";
 import {
   presentAgentSnapshot,
@@ -15,6 +16,7 @@ import {
 import {
   confirmModalRowCount,
   type ConfirmMode,
+  isAgentClose,
   isConfirmMode,
 } from "../confirm";
 import { HEADER_ROWS } from "../header";
@@ -121,8 +123,7 @@ interface AgentViewDerived {
   readonly selectedIndex: number;
   readonly offset: number;
   readonly viewportRows: number;
-  readonly waiting: LifecycleEntry[];
-  readonly shownWaiting: LifecycleEntry[];
+  readonly shownProgress: LifecycleEntry[];
   readonly cancellationTarget: LifecycleEntry | undefined;
   readonly maxQuestionRows: number;
 }
@@ -248,14 +249,10 @@ function compute(model: AppModel): Derived {
   );
 
   const agentKillMode = mode.type === "ConfirmAgentKill" ? mode : null;
-  const agentCloseMode =
-    (mode.type === "ConfirmClose" || mode.type === "ConfirmCloseForce") &&
-    mode.agentItemId
-      ? mode
-      : null;
+  const agentCloseMode = isAgentClose(mode) ? mode : null;
   const agentConfirmationMode = agentKillMode ?? agentCloseMode;
   const agentConfirmationItemId =
-    agentKillMode?.itemId ?? agentCloseMode?.agentItemId;
+    agentKillMode?.itemId ?? agentCloseMode?.agentAnchor.id;
   const confirmationMode =
     isConfirmMode(mode) && !agentConfirmationMode ? mode : null;
   const agentCloseTargetExists = agentCloseMode
@@ -353,32 +350,61 @@ function deriveAgentView(
   confirmation: ConfirmMode | null,
   confirmationItemId: string | undefined,
 ): AgentViewDerived {
-  const waiting = [...model.lifecycle.values()].filter(
-    (entry) => entry.phase._tag === "Waiting",
-  );
-  const maxQuestionRows = Math.max(1, viewportRows - 4);
-  const confirmationRows = confirmation
-    ? confirmModalRowCount(confirmation, model.width, maxQuestionRows)
-    : 0;
-  const shownWaiting = waiting.slice(
-    0,
-    Math.max(0, viewportRows - confirmationRows),
-  );
-  const agentViewportRows = Math.max(0, viewportRows - shownWaiting.length);
   const { items, rows: baseRows } = agentListFor(
     model.repos,
     agents,
     panes,
     prData,
   );
-  const rows =
-    confirmation && confirmationItemId
-      ? insertAgentConfirmationRows(
-          baseRows,
-          items.findIndex((item) => item.id === confirmationItemId),
-          confirmationRows,
-        )
-      : baseRows;
+  let rows = baseRows;
+  const waiting: LifecycleEntry[] = [];
+  const closing: LifecycleEntry[] = [];
+  for (const [key, entry] of model.lifecycle) {
+    const isWaiting = entry.phase._tag === "Waiting";
+    if (isWaiting) waiting.push(entry);
+    if (entry.operation !== "close") continue;
+    const mode = model.operations.get(key)?.confirm;
+    const anchor = isAgentClose(mode) ? mode.agentAnchor : undefined;
+    if (anchor && !items.some((item) => item.id === anchor.id)) {
+      if (anchor.id !== confirmationItemId)
+        rows = insertClosingWorkspace(
+          rows,
+          anchor,
+          entry,
+          isWaiting ? undefined : entry.phase,
+        );
+    } else if (!isWaiting) closing.push(entry);
+  }
+  const confirmationIndex = confirmationItemId
+    ? items.findIndex((item) => item.id === confirmationItemId)
+    : -1;
+  const retainedClose =
+    confirmationIndex < 0 && isAgentClose(confirmation) ? confirmation : null;
+  const headerRows = retainedClose ? 1 : 0;
+  const maxQuestionRows = Math.max(1, viewportRows - 4 - headerRows);
+  const confirmationRows = confirmation
+    ? confirmModalRowCount(confirmation, model.width, maxQuestionRows)
+    : 0;
+  // Reserve space for confirmations and cancellable waits before other progress.
+  const shownProgress = [...waiting, ...closing].slice(
+    0,
+    Math.max(0, viewportRows - confirmationRows - headerRows),
+  );
+  const agentViewportRows = viewportRows - shownProgress.length;
+  if (confirmation && confirmationItemId) {
+    if (retainedClose)
+      rows = insertClosingWorkspace(
+        rows,
+        retainedClose.agentAnchor,
+        retainedClose,
+      );
+    rows = insertAgentConfirmationRows(
+      rows,
+      confirmationIndex,
+      confirmationItemId,
+      confirmationRows,
+    );
+  }
   const { selection } = model.agentNav;
   const selectedIndex =
     selection === undefined
@@ -400,8 +426,7 @@ function deriveAgentView(
       agentViewportRows,
     ),
     viewportRows: agentViewportRows,
-    waiting,
-    shownWaiting,
+    shownProgress,
     cancellationTarget:
       selectedWait?.phase._tag === "Waiting" ? selectedWait : waiting[0],
     maxQuestionRows,

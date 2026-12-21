@@ -1,5 +1,5 @@
 import { worktreeLabel } from "./tree-helpers";
-import type { Mode } from "./types";
+import type { AgentCloseAnchor, Mode } from "./types";
 import { truncateBranch } from "./utils/truncate";
 import { wrapText } from "./utils/wrap-text";
 
@@ -24,6 +24,18 @@ export function isConfirmMode(mode: Mode): mode is ConfirmMode {
     mode.type === "ConfirmClose" ||
     mode.type === "ConfirmCloseForce" ||
     mode.type === "ConfirmRemoveProject"
+  );
+}
+
+export function isAgentClose(mode: Mode | null | undefined): mode is Extract<
+  Mode,
+  { type: "ConfirmClose" | "ConfirmCloseForce" }
+> & {
+  agentAnchor: AgentCloseAnchor;
+} {
+  return (
+    (mode?.type === "ConfirmClose" || mode?.type === "ConfirmCloseForce") &&
+    mode.agentAnchor !== undefined
   );
 }
 

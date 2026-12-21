@@ -603,12 +603,16 @@ describe("agent Workspace close", () => {
         type: "ConfirmCloseForce",
         branch: "beta-branch",
       });
-      // The orphaned dialog is still shown at the end of the agent list.
-      expect(confirmationRows(blocked).length).toBeGreaterThan(0);
+      expect(derive(blocked).agentView.rows[0]).toMatchObject({
+        kind: "closingWorkspace",
+        workspace: { project: "beta", branch: "beta-branch" },
+      });
+      expect(confirmationRows(blocked)[0]).toBe(1);
 
       if (action === "cancel") {
         const cancelled = send(blocked, key("escape"));
         expect(cancelled.commands).toEqual([]);
+        expect(derive(cancelled.model).agentView.rows).toEqual([]);
         expect(cancelled.model.mode.type).toBe("Navigate");
         return;
       }
@@ -705,6 +709,34 @@ describe("agent Workspace close", () => {
     },
   );
 
+  test("close progress reserves one row and leaves Escape for waiting Workspaces", () => {
+    const base = agents();
+    const submitted = send(base, key("c"), key("enter")).model;
+    const id = onlyLifecycleKey(submitted);
+    const closing = send(
+      submitted,
+      AppMessage.MovedClientAway({ key: id }),
+    ).model;
+    const view = derive(closing).agentView;
+    expect(view.viewportRows).toBe(derive(base).agentView.viewportRows - 1);
+    expect(send(closing, key("escape")).commands).toEqual([]);
+
+    const lifecycle = new Map([
+      ...closing.lifecycle,
+      ...waitingEntries(BETA, 1),
+    ]);
+    const mixed = { ...closing, lifecycle };
+    const progress = derive(mixed).agentView.shownProgress;
+    expect(progress.map((entry) => entry.branch)).toEqual([
+      "waiting-0",
+      "alpha-branch",
+    ]);
+    const escaped = send(mixed, key("escape"));
+    expect(
+      commandArgs<{ key: string }>(escaped, "wct/tui/CancelWait").key,
+    ).toBe(workspaceIdentityKey(BETA, "waiting-0"));
+  });
+
   test("shows a cross-process close wait and Escape cancels its acquisition", () => {
     const submitted = send(agents(), key("c"), key("enter")).model;
     const id = onlyLifecycleKey(submitted);
@@ -721,7 +753,9 @@ describe("agent Workspace close", () => {
       }),
     ).model;
     const view = derive(waiting).agentView;
-    expect(view.waiting.map((entry) => entry.branch)).toEqual(["alpha-branch"]);
+    expect(view.shownProgress.map((entry) => entry.branch)).toEqual([
+      "alpha-branch",
+    ]);
     expect(view.cancellationTarget?.branch).toBe("alpha-branch");
 
     const escaped = send(waiting, key("escape"));
@@ -739,7 +773,7 @@ describe("agent Workspace close", () => {
         followUp: null,
       }),
     ).model;
-    expect(derive(finished).agentView.waiting).toEqual([]);
+    expect(derive(finished).agentView.shownProgress).toEqual([]);
   });
 });
 
@@ -829,7 +863,7 @@ describe("agents viewport", () => {
     const view = derive(confirming).agentView;
     const confirmation = confirmationRows(confirming);
     expect(confirmation.length).toBeGreaterThan(0);
-    expect(view.shownWaiting.length).toBeLessThan(12);
+    expect(view.shownProgress.length).toBeLessThan(12);
     expect(view.viewportRows).toBeGreaterThanOrEqual(confirmation.length);
     expect(confirmation[0]).toBeGreaterThanOrEqual(view.offset);
     expect(confirmation.at(-1)).toBeLessThan(view.offset + view.viewportRows);

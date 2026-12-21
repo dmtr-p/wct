@@ -498,6 +498,78 @@ describe("agents view rendering", () => {
     },
   );
 
+  test("close progress follows the Workspace after its agents disappear", async () => {
+    const fixture = defaultFixture();
+    const submitted = send(
+      agentModel(fixture),
+      key("g"),
+      key("c"),
+      key("enter"),
+    ).model;
+    const [id] = submitted.lifecycle.keys();
+    if (!id) throw new Error("no lifecycle entry");
+    const closing = send(
+      submitted,
+      AppMessage.MovedClientAway({ key: id }),
+      AppMessage.ChangedLifecyclePhase({
+        key: id,
+        phase: { _tag: "RunningDown", name: "Stop containers" },
+      }),
+    ).model;
+    await run(closing, (app) =>
+      Effect.gen(function* () {
+        const frame = app.captureFrame();
+        expect(frame).toContain("alpha / alpha-branch: Down: Stop containers…");
+        expect(frame.match(/Down: Stop containers/g)).toHaveLength(1);
+        expect(frame).not.toContain("Esc cancels");
+
+        const header = "alpha \uf418 alpha-branch";
+        const originalRow = rowOf(frame, header);
+        const observations = new Map(fixture.observations);
+        observations.delete("%1");
+        observations.delete("%2");
+        app.root.send(observed({ ...fixture, observations }));
+        yield* app.settle;
+        const retained = app.captureFrame();
+        expect(rowOf(retained, header)).toBe(originalRow);
+        expect(rowOf(retained, "Down: Stop containers…")).toBe(originalRow + 1);
+        expect(rowOf(retained, "beta-branch")).toBeGreaterThan(originalRow + 1);
+        expect(retained).not.toContain("Fix navigation");
+        yield* app.click(4, originalRow);
+        expect(app.root.model()?.agentNav.selection).toBeNull();
+
+        yield* app.resize(32, 8);
+        app.root.send(observed({ ...fixture, observations: new Map() }));
+        app.root.send(
+          AppMessage.ChangedLifecyclePhase({
+            key: id,
+            phase: { _tag: "RemovingWorktree" },
+          }),
+        );
+        yield* app.settle;
+        const removing = app.captureFrame();
+        expect(removing).not.toContain("No running agents");
+        expect(rowOf(removing, header)).toBe(originalRow);
+        expect(rowOf(removing, "Removing worktree…")).toBe(originalRow + 1);
+        expect(blank(removing, 8)).toBe(true);
+
+        app.root.send(
+          AppMessage.FinishedLifecycle({
+            key: id,
+            messages: [],
+            validated: null,
+            followUp: null,
+          }),
+        );
+        yield* app.settle;
+        const finished = app.captureFrame();
+        expect(finished).toContain("No running agents");
+        expect(finished).not.toContain("alpha-branch");
+        expect(finished).not.toContain("Removing worktree");
+      }),
+    );
+  });
+
   test("a force close after shutdown removed every agent fits a 32×8 screen", async () => {
     const fixture = defaultFixture();
     const submitted = send(
@@ -526,6 +598,7 @@ describe("agents view rendering", () => {
     const frame = await run(blocked, (app) =>
       Effect.succeed(app.captureFrame()),
     );
+    expect(frame).toContain("beta \uf418 beta-branch");
     expect(frame).toContain("Force Close Worktree");
     expect(frame).toContain("enter:force close");
     expect(frame).toContain("esc:cancel");

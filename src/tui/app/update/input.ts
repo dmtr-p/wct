@@ -357,8 +357,11 @@ export function reconcileAgentNavigation(model: AppModel): AppModel {
         above?.kind === "agent" && above.itemIndex === view.selectedIndex
           ? revealAgent(view, view.selectedIndex)
           : view.offset;
+      const includeHeader =
+        above?.kind === "closingWorkspace" &&
+        end - start + 2 <= view.viewportRows;
       scrollOffset = scrollRangeToKeepVisible(
-        { start, end },
+        { start: includeHeader ? start - 1 : start, end },
         base,
         view.viewportRows,
       );

@@ -13,6 +13,7 @@ import {
   type AgentListItem,
   type AgentListRow,
   agentPrLabel,
+  type AgentWorkspace,
   isLiveWorkingAgent,
 } from "../agent-view";
 import { colors } from "../colors";
@@ -656,6 +657,49 @@ const agentStates = {
   { marker: string; label: string; tone: PrTone }
 >;
 
+function agentWorkspaceSpans(
+  h: H,
+  model: AppModel,
+  derived: Derived,
+  item: AgentWorkspace,
+  selected = false,
+  hovered = false,
+) {
+  const { width } = model;
+  const tones = selected ? selectedAgentColors : colors;
+  const branch = terminalSingleLine(
+    worktreeLabel(
+      item,
+      item.worktreePath !== undefined &&
+        derived.detachedPaths.has(item.worktreePath),
+    ),
+  );
+  const separator = item.isDetached
+    ? " · "
+    : model.nerdFont
+      ? " \uf418 "
+      : " ⎇ ";
+  const project = truncateBranch(
+    terminalSingleLine(item.project),
+    Math.max(
+      Math.floor(width * 0.4),
+      width - 1 - displayWidth(separator + branch),
+    ),
+  );
+  return [
+    span(h, project, { fg: tones.accent, bold: true }),
+    span(
+      h,
+      truncateBranch(separator + branch, width - displayWidth(project) - 1),
+      {
+        fg: selected ? tones.muted : tones.text,
+        dim: !selected && !hovered,
+        bold: hovered,
+      },
+    ),
+  ];
+}
+
 function agentRow(
   h: H,
   model: AppModel,
@@ -679,32 +723,8 @@ function agentRow(
   const width = model.width - (showLink ? linkWidth : 0);
   const content = [span(h, hovered ? "▎" : " ", { fg: tones.accent })];
   if (part === "workspace") {
-    const branch = terminalSingleLine(
-      worktreeLabel(item, derived.detachedPaths.has(item.worktreePath)),
-    );
-    const separator = item.isDetached
-      ? " · "
-      : model.nerdFont
-        ? " \uf418 "
-        : " ⎇ ";
-    const project = truncateBranch(
-      item.project,
-      Math.max(
-        Math.floor(width * 0.4),
-        width - 1 - displayWidth(separator + branch),
-      ),
-    );
     content.push(
-      span(h, project, { fg: tones.accent, bold: true }),
-      span(
-        h,
-        truncateBranch(separator + branch, width - displayWidth(project) - 1),
-        {
-          fg: selected ? tones.muted : fg,
-          dim: !selected && !hovered,
-          bold: hovered,
-        },
-      ),
+      ...agentWorkspaceSpans(h, model, derived, item, selected, hovered),
     );
   } else if (part === "title") {
     const title =
@@ -784,27 +804,34 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
   const maxWidth = model.width;
   const active =
     model.mode.type === "Navigate" || model.mode.type === "Expanded";
-  const waitRows = view.shownWaiting.map((entry) =>
-    line(
-      h,
-      span(
-        h,
-        truncateBranch(
-          `${toSingleLine(
-            worktreeLabel(
-              entry,
-              entry.worktreePath !== undefined &&
-                derived.detachedPaths.has(entry.worktreePath),
-            ),
-          )}: ${lifecyclePhaseLabel(entry.phase)}${
-            entry === view.cancellationTarget ? " (Esc cancels)" : ""
-          }`,
-          maxWidth,
-        ),
-        { fg: colors.yellow },
+  const progressRows = view.shownProgress.map((entry) => {
+    const checkout = terminalSingleLine(
+      worktreeLabel(
+        entry,
+        entry.worktreePath !== undefined &&
+          derived.detachedPaths.has(entry.worktreePath),
       ),
-    ),
-  );
+    );
+    const phase =
+      lifecyclePhaseLabel(entry.phase) +
+      (entry === view.cancellationTarget ? " (Esc cancels)" : "");
+    // Long checkout names should leave the current phase visible.
+    const labelWidth = Math.max(
+      Math.floor(maxWidth / 3),
+      maxWidth - displayWidth(phase) - 2,
+    );
+    const qualified = `${terminalSingleLine(entry.project)} / ${checkout}`;
+    const label =
+      displayWidth(qualified) <= labelWidth
+        ? qualified
+        : truncateBranch(checkout, labelWidth);
+    return line(
+      h,
+      span(h, truncateBranch(`${label}: ${phase}`, maxWidth), {
+        fg: colors.yellow,
+      }),
+    );
+  });
   if (!view.rows.length)
     return h.box
       .style({ flexDirection: "column", flexShrink: 0 })
@@ -814,12 +841,35 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
             h,
             span(h, " No running agents in registered projects", { dim: true }),
           ),
-        ...waitRows,
+        ...progressRows,
       );
   const rows = visibleAgentRows(view);
   const elements = [];
   let confirmationShown = false;
   for (const row of rows) {
+    if (row.kind === "closingWorkspace") {
+      elements.push(
+        line(
+          h,
+          span(h, " "),
+          ...agentWorkspaceSpans(h, model, derived, row.workspace),
+        )
+          .style({ selectable: false })
+          .key(`closing:${row.itemId}`),
+      );
+      continue;
+    }
+    if (row.kind === "closeProgress") {
+      elements.push(
+        line(
+          h,
+          span(h, lifecycleProgressContent(row.phase, maxWidth), {
+            fg: colors.yellow,
+          }),
+        ),
+      );
+      continue;
+    }
     if (row.kind === "workingHeader") {
       const label = `─ Working (${row.count}) `;
       elements.push(
@@ -859,7 +909,7 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
         ? undefined
         : AppMessage.ScrolledAgents({ delta });
     })
-    .children(...elements, ...waitRows);
+    .children(...elements, ...progressRows);
 }
 
 // --- Footer -----------------------------------------------------------------

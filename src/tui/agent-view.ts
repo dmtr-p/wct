@@ -4,9 +4,14 @@ import type { WorkspaceIdentityKey } from "../services/identities";
 import type { PrFacts } from "../services/pr-model";
 import { worktreeSessionName } from "../services/session-identity";
 import type { TmuxPaneInfo } from "../services/tmux";
-import { workspaceIdentityKey, worktreeLifecycleTarget } from "./lifecycle";
+import {
+  type LifecycleEntry,
+  type LifecyclePhase,
+  workspaceIdentityKey,
+  worktreeLifecycleTarget,
+} from "./lifecycle";
 import type { PrTone } from "./pr-status";
-import type { RepoInfo } from "./types";
+import type { AgentCloseAnchor, RepoInfo } from "./types";
 import { terminalSingleLine } from "./utils/truncate";
 
 export interface AgentListItem {
@@ -53,24 +58,50 @@ export function agentPrLabel(
   };
 }
 
+export type AgentWorkspace = Pick<
+  LifecycleEntry,
+  "project" | "branch" | "worktreePath" | "isDetached"
+>;
+
 export type AgentListRow =
   | { kind: "workingHeader"; count: number }
   | { kind: "agent"; itemIndex: number; part: (typeof agentParts)[number] }
+  | { kind: "closingWorkspace"; itemId: string; workspace: AgentWorkspace }
+  | { kind: "closeProgress"; phase: LifecyclePhase }
   | { kind: "confirmation"; partIndex: number };
+
+/** Keep the checkout in the visual list without retaining an actionable pane. */
+export function insertClosingWorkspace(
+  rows: AgentListRow[],
+  anchor: AgentCloseAnchor,
+  workspace: AgentWorkspace,
+  phase?: LifecyclePhase,
+): AgentListRow[] {
+  const next = rows.findIndex(
+    (row) => row.kind === "agent" && row.itemIndex === anchor.index,
+  );
+  const index = next < 0 ? rows.length : next;
+  const retained: AgentListRow[] = [
+    { kind: "closingWorkspace", itemId: anchor.id, workspace },
+  ];
+  if (phase) retained.push({ kind: "closeProgress", phase });
+  return [...rows.slice(0, index), ...retained, ...rows.slice(index)];
+}
 
 export function insertAgentConfirmationRows(
   rows: AgentListRow[],
   itemIndex: number,
+  itemId: string,
   rowCount: number,
 ): AgentListRow[] {
   const anchor = rows.findIndex(
     (row) =>
-      row.kind === "agent" &&
-      row.itemIndex === itemIndex &&
-      row.part === "status",
+      (row.kind === "agent" &&
+        row.itemIndex === itemIndex &&
+        row.part === "status") ||
+      (row.kind === "closingWorkspace" && row.itemId === itemId),
   );
-  // Keep confirmations visible when their agent disappears: a pane kill can
-  // still be pending, and a Workspace close can require force after shutdown.
+  // A pane kill can still be pending after its agent disappears.
   const insertionIndex = anchor < 0 ? rows.length : anchor + 1;
   const confirmationRows: AgentListRow[] = Array.from(
     { length: rowCount },

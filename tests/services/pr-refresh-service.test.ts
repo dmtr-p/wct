@@ -744,7 +744,7 @@ it.effect(
 );
 
 it.effect(
-  "a timed-out former-default lookup leaves the cached automatic match unselected",
+  "a timed-out former-default lookup retries on the next scan before selecting the cached match",
   () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
@@ -792,6 +792,18 @@ it.effect(
       yield* Fiber.join(update);
       expect(f.association("feature")).toBeUndefined();
       expect(git).toHaveBeenCalledTimes(1);
+      for (const stdout of [
+        "origin\trefs/heads/feature",
+        "push.default\ncurrent\0",
+        "git@github.com:owner/repo.git",
+      ])
+        git.mockReturnValueOnce(
+          Effect.succeed({ stdout, stderr: "", exitCode: 0 }),
+        );
+      yield* f.session.updateRepositories([project]);
+      expect(f.association("feature")).toEqual(saved);
+      yield* f.session.updateRepositories([project]);
+      expect(git).toHaveBeenCalledTimes(4);
     }),
   { concurrent: false },
 );

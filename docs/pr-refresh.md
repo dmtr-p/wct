@@ -58,9 +58,11 @@ If the remote default changes, fetch the new branch and run
 `git remote set-head origin -a`. The next local inspection can restore the
 previous default's cached automatic match offline if Git still reports the
 same push repository and branch. A successful refresh takes precedence.
-The refresh session handles the Git check so new repository scans can
-proceed while it runs. If a cache read fails, the TUI retries it
-for each former default still checked out, even if the default changes again.
+The refresh session checks Git without blocking new repository scans. If
+Git times out or cannot identify the destination, the next scan retries
+the check for the same checkout. A confirmed mismatch ends the restore.
+If a scan makes the checkout ineligible, the pending result cannot appear.
+If that scan is interrupted, the next eligible scan can recheck the match.
 
 Explicit PR Associations take precedence over automatic matches. Clearing a
 link verifies that the registration and linked PR still match the menu's
@@ -99,7 +101,8 @@ invalidates its entry. Failed lookups are uncached and subject to
 [automatic retry delays](#refresh-coordination-and-failures).
 
 The picker publishes saved choices only after verifying the registration and
-base. A base change drops automatic matches and candidates from the old base.
+base. A base change drops automatic matches, candidates and pending restores
+from the old base. A later failed lookup cannot bring them back.
 Explicit links retain their own PR Identity. A tree refresh that detects a
 change restarts a pending picker request on the new base's first page. A
 picker that detects a change cancels the old tree scan and requests fresh

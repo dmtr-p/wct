@@ -171,6 +171,7 @@ interface PendingRestore {
   branch: string;
   path: string;
   entry: WorkspacePrEntry;
+  retry: boolean;
 }
 interface RefreshTask {
   gitReads: Semaphore.Semaphore;
@@ -612,9 +613,19 @@ export const makePrRefreshService = Effect.gen(function* () {
         linkWrites.add(key);
         restoring.delete(key);
       };
-      const discardRestores = (path: string) => {
+      const discardRestores = (path: string, keepBase?: string) => {
         for (const [key, pending] of restoring)
-          if (pending.repoPath === path) restoring.delete(key);
+          if (
+            pending.repoPath === path &&
+            (!keepBase ||
+              pending.entry.pr?.baseRepository.toLowerCase() !== keepBase)
+          )
+            restoring.delete(key);
+      };
+      const baseResolved = (path: string, id: RegistrationId, base: string) => {
+        // A later lookup can invalidate the cache without undoing this decision.
+        discardRestores(path, base);
+        observer.baseResolved?.(path, id, base);
       };
       const discovery = new Map<string, PrDiscoverySnapshot>();
       const persisted = new Map<string, PrDiscoverySnapshot>();
@@ -670,7 +681,7 @@ export const makePrRefreshService = Effect.gen(function* () {
             yield* Effect.forkIn(refreshOne(repoPath, "poll"), scope);
           }
           if (!active()) return;
-          observer.baseResolved?.(repoPath, flight.registrationId, base);
+          baseResolved(repoPath, flight.registrationId, base);
           const saved = pages.get(repoPath);
           const previous = saved?.base === base ? saved : undefined;
           if (!previous) pages.delete(repoPath);
@@ -808,7 +819,7 @@ export const makePrRefreshService = Effect.gen(function* () {
                 const page = pages.get(repoPath);
                 const stale = page !== undefined && page.base !== base;
                 if (stale) pages.delete(repoPath);
-                observer.baseResolved?.(repoPath, registrationId, base);
+                baseResolved(repoPath, registrationId, base);
                 if (changed || stale) pickerStatus(repoPath, Boolean(pending));
                 if (changed) {
                   if (pending.fiber) yield* Fiber.interrupt(pending.fiber);
@@ -915,15 +926,15 @@ export const makePrRefreshService = Effect.gen(function* () {
       const restoreMatch = (key: WorkspaceIdentityKey, job: PendingRestore) =>
         Effect.gen(function* () {
           const { path, branch, entry, repoPath, registrationId } = job;
-          if (restoring.get(key) !== job || !entry.pr) return;
+          if (restoring.get(key) !== job || job.retry || !entry.pr) return;
           const destination = Option.getOrNull(
             yield* readPushDestination(gitReads, path, branch),
           );
-          if (
-            !destination ||
-            !matchesWorkspaceHead(entry.pr, branch, destination)
-          )
+          if (!destination) {
+            job.retry = true;
             return;
+          }
+          if (!matchesWorkspaceHead(entry.pr, branch, destination)) return;
           const base = yield* Cache.getSuccess(
             baseRepositories,
             baseRepositoryKey(repoPath, registrationId),
@@ -931,6 +942,7 @@ export const makePrRefreshService = Effect.gen(function* () {
           if (
             closed ||
             restoring.get(key) !== job ||
+            job.retry ||
             (Option.isSome(base) &&
               base.value.toLowerCase() !==
                 entry.pr.baseRepository.toLowerCase())
@@ -952,9 +964,11 @@ export const makePrRefreshService = Effect.gen(function* () {
           });
         }).pipe(
           Effect.provideContext(context),
-          Effect.ensuring(
+          Effect.onExit((exit) =>
             Effect.sync(() => {
-              if (restoring.get(key) === job) restoring.delete(key);
+              if (Exit.isFailure(exit)) job.retry = true;
+              if (!job.retry && restoring.get(key) === job)
+                restoring.delete(key);
             }),
           ),
         );
@@ -963,20 +977,32 @@ export const makePrRefreshService = Effect.gen(function* () {
         restores?: ReadonlyMap<WorkspaceIdentityKey, WorkspacePrEntry>,
       ) => {
         const jobs: Effect.Effect<void>[] = [];
-        if (!restores?.size) return jobs;
+        if (!restores?.size && !restoring.size) return jobs;
         const { repoPath, id: registrationId, defaultBranch } = repo;
         for (const { branch, path } of repo.worktrees) {
           const key = workspaceIdentityKey(repoPath, branch);
-          const entry = restores.get(key);
+          const pending = restoring.get(key);
+          const entry =
+            restores?.get(key) ?? (pending?.retry ? pending.entry : undefined);
           if (!entry?.pr || entry.explicit || branch === defaultBranch)
             continue;
-          const job = { repoPath, registrationId, branch, path, entry };
+          const job = {
+            repoPath,
+            registrationId,
+            branch,
+            path,
+            entry,
+            retry: false,
+          };
           restoring.set(key, job);
           jobs.push(restoreMatch(key, job));
         }
         return jobs;
       };
-      const invalidateRestores = (next: readonly PrRefreshRepository[]) => {
+      const invalidateRestores = (
+        next: readonly PrRefreshRepository[],
+        phase: "observed" | "accepted",
+      ) => {
         for (const [key, job] of restoring) {
           const repo = next.find((repo) => repo.repoPath === job.repoPath);
           if (
@@ -985,13 +1011,18 @@ export const makePrRefreshService = Effect.gen(function* () {
             !repo.worktrees.some(
               (wt) => wt.branch === job.branch && wt.path === job.path,
             )
-          )
-            restoring.delete(key);
+          ) {
+            // Revoke publication immediately. Only an accepted scan can retire
+            // the request, since a cancelled scan leaves hydration unchanged.
+            if (phase === "observed") job.retry = true;
+            else restoring.delete(key);
+          }
         }
       };
       const startRefreshes = (commit?: CommitHydration) =>
         Effect.gen(function* () {
           const restores = commit?.(linkWrites);
+          invalidateRestores(repos, "accepted");
           const pending: Fiber.Fiber<void>[] = [];
           for (const repo of repos) {
             const previous = observed.get(repo.repoPath);
@@ -1026,12 +1057,12 @@ export const makePrRefreshService = Effect.gen(function* () {
           Effect.gen(function* () {
             // The displayed tree already belongs to this scan, even while
             // another transition is draining or SQLite is still reading.
-            invalidateRestores(next);
+            invalidateRestores(next, "observed");
             const pending = yield* transitions.withPermit(
               Effect.gen(function* () {
                 if (closed) return [];
                 // A preceding transition may have accepted jobs while we waited.
-                if (restoring.size) invalidateRestores(next);
+                if (restoring.size) invalidateRestores(next, "observed");
                 linkWrites.clear();
                 const commit = prepareHydration
                   ? yield* prepareHydration

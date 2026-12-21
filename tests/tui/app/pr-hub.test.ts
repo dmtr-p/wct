@@ -1097,6 +1097,95 @@ describe("PrHub discovery", () => {
     },
   );
 
+  test("an interrupted scan revokes the old check and the next eligible scan revalidates it", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const updated = { ...project, defaultBranch: "feature" };
+    const branch = key(project.repoPath, "second");
+    workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
+    baseError = "offline";
+    const other = repo("/tmp/other");
+    const held = holdHydration(other.repoPath);
+    const hub = mount([project], held.cache);
+    await hub.waitForIdle();
+    const git = gate();
+    destinationGate = git.promise;
+    const pending = hub.update([updated]);
+    try {
+      await vi.waitFor(() => expect(activeDestinations).toBe(1));
+      const scan = hub.forkUpdate([project, other]);
+      await held.started;
+      await Effect.runPromise(Fiber.interrupt(scan));
+    } finally {
+      held.release();
+      git.release();
+      await pending;
+    }
+    expect((await hub.prData()).has(branch)).toBe(false);
+    const retry = gate();
+    destinationGate = retry.promise;
+    const next = hub.update([updated]);
+    try {
+      await vi.waitFor(() => expect(activeDestinations).toBe(1));
+      expect((await hub.prData()).has(branch)).toBe(false);
+    } finally {
+      retry.release();
+      await next;
+    }
+    expect((await hub.prData()).get(branch)?.number).toBe(7);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  test("a failed Git check retries offline on an unchanged scan", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const updated = { ...project, defaultBranch: "feature" };
+    const branch = key(project.repoPath, "second");
+    workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
+    baseError = "offline";
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    failWorkspaceReads = true;
+    await hub.update([updated]);
+    expect((await hub.prData()).has(branch)).toBe(false);
+    failWorkspaceReads = false;
+    await hub.update([updated]);
+    expect((await hub.prData()).get(branch)?.number).toBe(7);
+    expect(hydrationRead).toHaveBeenCalledTimes(2);
+    expect(baseRead).toHaveBeenCalledTimes(1);
+  });
+
+  test("a picker base change invalidates a pending restore even if the next lookup fails", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const updated = { ...project, defaultBranch: "feature" };
+    const branch = key(project.repoPath, "second");
+    workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
+    baseError = "offline";
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    const git = gate();
+    destinationGate = git.promise;
+    const pending = hub.update([updated]);
+    try {
+      await vi.waitFor(() => expect(activeDestinations).toBe(1));
+      baseError = null;
+      base = "another/repo";
+      await hub.refresh("pickerRefresh", project.repoPath);
+      expect((await hub.state()).associations.get(branch)?.candidates).toEqual(
+        [],
+      );
+      baseError = "offline again";
+      await hub.refresh("pickerRefresh", project.repoPath);
+      expect((await hub.state()).picker?.get(project.repoPath)?.error).toBe(
+        baseError,
+      );
+    } finally {
+      git.release();
+      await pending;
+    }
+    await hub.update([updated]);
+    expect((await hub.prData()).has(branch)).toBe(false);
+    expect(list).not.toHaveBeenCalled();
+  });
+
   test("a slow former-default check survives an interrupted scan without delaying other repositories", async () => {
     const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
     const branch = key(project.repoPath, "second");
@@ -1277,6 +1366,8 @@ describe("PrHub discovery", () => {
       await hub.waitForIdle();
       destinations.set("second", destination);
 
+      await hub.update([{ ...project, defaultBranch: "feature" }]);
+      destinations.clear();
       await hub.update([{ ...project, defaultBranch: "feature" }]);
       expect((await hub.state()).associations.get(branch)).toMatchObject({
         pr: null,

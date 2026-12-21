@@ -15,6 +15,7 @@ import {
   submitPrMerge,
 } from "../../services/pr-merge-service";
 import { PrFacts } from "../../services/pr-model";
+import { RefreshKind } from "../../services/pr-refresh-service";
 import {
   WorkspaceSession,
   WorkspaceSessionTarget,
@@ -329,14 +330,7 @@ export class RefreshPrs extends Command.Service<RefreshPrs>()(
   "wct/tui/RefreshPrs",
   {
     args: {
-      kind: Schema.Literals([
-        "poll",
-        "manual",
-        "action",
-        "picker",
-        "pickerMore",
-        "pickerRefresh",
-      ]),
+      kind: RefreshKind,
       repoPath: Schema.optional(Schema.String),
     },
   },

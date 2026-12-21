@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { RegistrationId } from "../../../src/services/identities";
 import type { PrFacts } from "../../../src/services/pr-model";
 import { derive } from "../../../src/tui/app/derive";
 import { AppMessage } from "../../../src/tui/app/messages";
@@ -91,6 +92,37 @@ function doubleClickSelected(model: AppModel): AppModel {
 }
 
 describe("PR rows", () => {
+  test.each(["default changed", "registration replaced"])(
+    "a queued PR update cannot restore a selection after the %s",
+    (change) => {
+      const model = withAssociation({ pr: PR, candidates: [PR] });
+      const original = repo();
+      const state = {
+        ...model.pr,
+        registrationIds: new Map([[REPO, original.id]]),
+      };
+      const next =
+        change === "default changed"
+          ? { ...original, defaultBranch: BRANCH }
+          : { ...original, id: RegistrationId("replacement") };
+      const observed = send(
+        { ...model, pr: state },
+        AppMessage.ReceivedRepos({
+          observed: { seq: 2, repos: [next] },
+        }),
+      ).model;
+      const queued = send(observed, AppMessage.ChangedPrState({ state })).model;
+      for (const tree of [observed, queued]) {
+        const entry = tree.pr.associations.get(
+          workspaceIdentityKey(REPO, BRANCH),
+        );
+        if (change === "default changed")
+          expect(entry).toMatchObject({ pr: null, candidates: [PR] });
+        else expect(entry).toBeUndefined();
+      }
+    },
+  );
+
   test("Enter on a PR row opens the PR", () => {
     const model = onFirstDetail(withAssociation({ pr: PR }));
     expect(kindOf(model)).toBe("pr");

@@ -1,129 +1,126 @@
 # GitHub PR discovery and refresh
 
-The TUI maintains Workspace PR Associations and the Open modal's PR list through
-repository-owned discovery and focused detail reads. Shared terms such as
-PR Identity, Push Destination, and Explicit PR Association are defined in
-the [domain glossary](../CONTEXT.md#pr-identity).
+The Worktrees view looks up PRs by branch and PR number. Only the
+[Open modal](#open-modal) requests repository-wide pages of open PRs.
+See the [domain glossary](../CONTEXT.md#pr-identity) for PR Identity,
+Push Destination and PR Association.
 
 ## Discovery and polling
 
-Workspace PR status refreshes every two minutes, when worktrees change, and on
-explicit refresh actions. The tree queries the base repository identified by
-`gh repo view --json nameWithOwner`. For a fork, this should be the repository
-receiving the PRs.
+The TUI refreshes Workspace PRs every two minutes, when the set of checkouts
+or the Git default branch changes, and on explicit refresh actions. Detached
+checkouts have no branch to match. Main and linked worktrees follow the same
+rules.
 
-Discovery groups Workspaces by remote head branch. Each GraphQL request checks
-up to five branches, with up to 20 recently updated PRs in any state per branch.
-If more results exist, a second query checks up to 20 open PRs for that branch.
-A truncated open result leaves automatic selection unresolved. Older closed and
-merged PRs outside the first page may require an explicit link by number.
+Discovery groups Workspaces by remote head branch. A GraphQL request covers
+up to five branches and returns up to 20 PRs per branch, most recently updated
+first. When a query covering all states has more results, the TUI separately
+requests up to 20 open PRs on that branch. A complete open result replaces
+the earlier open candidates and keeps the closed and merged PRs. If an
+open-only query has more results, the TUI keeps the available candidates
+and requires an explicit choice. Older closed and merged PRs can fall
+outside the discovery window.
 
-The TUI never automatically selects a PR for the local Git default branch.
-It offers open candidates for manual selection, including from the cache.
-Closed and merged PRs on this branch appear only when explicitly linked. PRs targeting the
-default branch remain eligible on their source branches.
+Ordinary polls can reuse a SQLite discovery snapshot for 30 seconds. A new
+Workspace can still request a missing branch or a lookup covering all states
+when the snapshot covers only open PRs. If Workspaces share a head branch,
+one request covers the widest set of states they need.
 
-The TUI reads the clone's `origin/HEAD` during local inspection. If it is
-unavailable, sync status can still use a conventional branch name, but all
-branches remain eligible for automatic PR matching. If the remote
-default changes, fetch the new branch and run `git remote set-head origin -a`
-to update the clone. The next local inspection picks up the change.
+| Workspace state                                           | Lookup after the snapshot expires                                                                               |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Eligible branch with no match or a closed automatic match | Check all states, including PRs opened and closed between polls.                                                |
+| Open automatic match                                      | Check for competing open PRs. If the previous match disappears, look it up by number.                           |
+| Merged automatic match                                    | Reuse the merged PR and check for new open PRs.                                                                 |
+| Explicitly linked open PR                                 | Refresh by number. Recheck the head when another open candidate is known.                                       |
+| Explicitly linked closed or merged PR                     | Check for new open PRs. Recheck closed links because they can reopen. Reuse cached merged facts when available. |
+| Git default branch without an explicit link               | Request open candidates only.                                                                                   |
 
-Automatic matching verifies the head repository and branch against the Push
-Destination. A branch name alone supplies candidates when the destination is
-unknown. Multiple matching open PRs require an explicit choice. Otherwise an
-open PR takes precedence over the most recently updated closed or merged PR.
+Lookups by number share batches of up to 20 PRs per base repository. A failed
+lookup preserves the matching saved link and still allows fresh branch
+candidates to appear.
 
-Clearing a link checks that the repository registration and linked PR still
-match the menu that requested the change. Changing or clearing a link leaves
-cached branch candidates available offline without restoring the old selection.
-A saved link can be cleared from the tree even when its PR details are unavailable.
+### Matching and explicit links
 
-Ordinary polls refresh explicitly linked open PRs by number in batches of up
-to 20. If another open candidate is already known, polls recheck the head to
-keep those choices current. A failed lookup by number preserves the linked
-PR and still publishes fresh candidates from a successful branch query.
-Automatic open matches recheck the head for competing PRs when discovery
-expires. If the previous PR disappears, a lookup by number checks its state.
-After an automatic match merges, polls reuse its facts and check for new
-open PRs on the same branch. A shared branch still receives an all-state
-lookup if another Workspace needs one.
-Workspaces without a live link can find PRs that opened and closed between
-polls. Discovery snapshots in SQLite can be reused for thirty seconds.
-A new Workspace can trigger a lookup for a missing branch within that window,
-or request all states when only open PRs were checked.
-Pressing `r` in the tree refreshes base resolution, branch matches and terminal
-facts. Concurrent manual requests can share discovery.
+Automatic matching requires the head repository and branch to match the
+Workspace's Push Destination. With an unknown destination, the local branch
+name supplies candidates only. Multiple matching open PRs require a choice.
+Otherwise an open PR takes precedence over the most recently updated closed
+or merged PR.
+
+[Branch inspection](tui-refresh.md#branch-inspection) identifies the Git
+default branch from the clone's `origin/HEAD`. On that local branch the TUI
+offers open candidates, including cached ones, and selects a PR only through
+an explicit link. PRs targeting the default branch remain eligible on their
+source branches. If `origin/HEAD` is unavailable, all named branches remain
+eligible for automatic matching.
+
+If the remote default changes, fetch the new branch and run
+`git remote set-head origin -a`. The next local inspection can restore the
+previous default's cached automatic match offline if Git still reports the
+same push repository and branch. A successful refresh takes precedence.
+The refresh session checks Git without blocking new repository scans. If
+Git times out or cannot identify the destination, the next scan retries
+the check for the same checkout. A confirmed mismatch ends the restore.
+If a scan makes the checkout ineligible, the pending result cannot appear.
+If that scan is interrupted, the next eligible scan can recheck the match.
+
+Explicit PR Associations take precedence over automatic matches. Clearing a
+link verifies that the registration and linked PR still match the menu's
+selection. Changing or clearing a link preserves cached branch candidates
+without restoring the previous explicit selection. See
+[PR controls](tui.md#pull-requests) for choosing and clearing links.
 
 ## Open modal
 
-Entering **From PR** reuses loaded choices for the same base repository for
-30 seconds after a page loads. Otherwise it requests the first page of up to
-100 open PRs. **Refresh PRs** bypasses this window and rechecks the GitHub
-default repository. Open uses the selected page's repository and PR number
-for both checkout and the saved association. Open verifies the fetch remote
-against the PR head repository. When no direct match exists, Open checks
-matching SSH paths with `ssh -G` and accepts aliases for `github.com` or
-`ssh.github.com`. It can add a missing fork remote. For a
-same-repository PR, add a matching remote before retrying Open if none exists.
-Open reuses a local branch only when its explicit link and configured upstream
-agree with the selected PR, if present. A matching link or upstream permits
-local commits. With neither, the local tip must match the fetched PR head.
-Pages are ordered newest first by creation time so edits do not reorder them.
-The picker shows saved choices only after verifying that their base repository
-matches the current one. Its filter searches loaded pages.
-**Load more PRs** appends the next page, deduplicating by PR number.
-**Refresh PRs** starts again from the first page. Use it to pick up PRs that
-moved between pages as the list changed. Page cursors live in the TUI
-session. Concurrent picker requests share one read per repository. Picker and
-tree refreshes run independently within the shared GitHub read limit. If the
-base changes during a picker request, the picker restarts on the first page
-of the new base. When the picker verifies a different base, it cancels any
-tree scan using the previous base and requests fresh Workspace associations.
-The tree immediately drops automatic matches and candidates from the previous
-base. Explicit links keep their own repository identity.
-A cache write failure leaves the loaded page usable.
-Picker failures preserve loaded
-choices and leave Workspace status unchanged. Tree refreshes never request
-repository-wide PR lists.
+**Open from PR** reuses pages for the same base repository for 30 seconds
+after the latest page finishes loading. Otherwise it requests up to 100 open
+PRs in descending order of creation time. Edits leave that order unchanged.
+The filter searches loaded PR numbers and head branch names.
 
-Branch and picker queries retry HTTP 502, 503 and 504 after one and two
-seconds. Picker retries use the same cursor with 50 and then 25 results.
+**Load more PRs** appends the next page and deduplicates by PR number. Cursors
+live only in the TUI session. **Refresh PRs** rechecks the GitHub base
+repository and starts at the first page, bypassing the 30-second window.
+[PR checkout](workspace-operations.md#pr-checkout) uses the repository and PR
+number from the selected page.
+
+Concurrent picker requests share one read per repository. Picker and tree
+refreshes run independently within the shared GitHub read limit. A failed
+page leaves Workspace status unchanged and preserves the choices and cursor
+for that base. A cache write failure leaves the loaded page usable.
 
 ## Base repository resolution
 
-Each `PrRefreshService` instance owns an Effect keyed cache for base-repository
-resolution, shared by its sessions. Keys combine Main Repository path and
-registration identity. Successful results are cached for ten minutes after
-resolution completes; failures are not retained. Compatible concurrent lookups
-share one resolution. If a refresh invalidates an in-flight lookup, callers
-verify the result against the current cache entry and join the replacement
-lookup when needed. Saved picker choices are checked against the registration
-and base again before publication. Removal or replacement of a registration invalidates its
-entry. Resolution failure backoff remains owned by refresh coordination.
+The tree queries the repository identified by `gh repo view --json nameWithOwner`.
+For a fork, this should be the repository receiving the PRs. Each
+`PrRefreshService` shares successful resolutions across sessions for ten
+minutes after completion, keyed by Main Repository path and registration ID.
+Concurrent callers share a lookup. If its cache entry is invalidated while
+the lookup runs, callers check the result against the current entry and join
+the replacement lookup when needed. Removal or replacement of a registration
+invalidates its entry. Failed lookups are uncached and subject to
+[automatic retry delays](#refresh-coordination-and-failures).
+
+The picker publishes saved choices only after verifying the registration and
+base. A base change drops automatic matches, candidates and pending restores
+from the old base. A later failed lookup cannot bring them back.
+Explicit links retain their own PR Identity. A tree refresh that detects a
+change restarts a pending picker request on the new base's first page. A
+picker that detects a change cancels the old tree scan and requests fresh
+Workspace associations.
 
 ## Association facts and details
 
-Main and linked worktrees use the same Push Destination and Explicit PR
-Association rules, cache persistence, and refresh error handling.
-
-Explicit PR Associations take precedence over branch matches. Merged links
-reuse cached facts during ordinary polls. Closed links can reopen. For either
-state, polls check the branch for a newer open PR.
-Branch history failures mark affected Workspaces stale and preserve their
-cached matches, candidates and newer-open hints. At the ten-minute discovery
-deadline, completed branch results remain usable. Only unfinished branches
-receive timeout errors. The TUI fetches
-checks for live associated PRs and open PR Candidates. Terminal associations reuse
-complete checks for the same PR and known head. External facts are retained only
-while a Workspace explicitly references them.
+The TUI fetches checks for associated open PRs and open PR Candidates.
+Terminal associations can reuse complete checks for the same PR, lifecycle
+state and known head. External facts remain cached only while a Workspace
+explicitly references them.
 
 The first detail query for each associated open PR also reads up to 30 latest
 reviewer opinions and 100 review threads. Candidate-only PRs skip those fields
-in the same batch. The cache stores short excerpts for change
-requests, approval counts and unresolved thread counts. Review summaries
-never trigger pagination. Expanding a PR reads those facts locally. A separate
-alias in the same GraphQL request isolates discussion errors from check data.
+in the same batch. The cache stores short change request excerpts, approval
+counts and unresolved thread counts. Review summaries never trigger pagination.
+Expanding a PR reads those facts locally. A separate alias in the same
+GraphQL request isolates discussion errors from check data.
 Review details must match the PR ID and head commit returned with the checks.
 
 Complete checks require every page to identify the same PR and known head.
@@ -136,37 +133,35 @@ Cached checks are reused only for the same PR, lifecycle state, and known head.
 Cached review details also require an unchanged review decision. If only the
 discussion lookup fails, the TUI flags the review details as unavailable or
 potentially outdated while keeping the new checks.
+
 A failed associated PR retains stale data or an unresolved association without
 discarding discovery or blocking healthy Workspaces. Sibling candidate errors
 do not mark a healthy associated PR as stale.
 
-Each `PrRefreshService` shares two independent limits across all repositories
-and sessions. Up to four Workspaces can resolve Push Destinations while up to
-four GitHub reads run. A GitHub read covers one base resolution, discovery
-scan, summary batch or detail batch, including its pages. Read deadlines start
-after acquiring a permit. These limits are separate from the
-[local observation budget](tui-refresh.md#shared-subprocess-budget).
+## Push Destination lookups
 
-Each Workspace reads its push reference, batches the relevant Git
-configuration into one NUL-delimited read, and resolves push URLs sequentially.
-This uses at most three subprocesses in total and one at a time per Workspace.
-The whole lookup has ten seconds after acquiring a Git permit. On timeout,
-refresh waits for process cleanup. Git receives one second to exit before the
-process runner escalates to SIGKILL.
+Each Workspace reads its push reference, batches Git configuration into one
+NUL-delimited read and resolves push URLs. These steps use at most three
+sequential subprocesses. The ten-second deadline starts after acquiring a
+Git permit. On timeout, refresh waits for cleanup. Git gets one second to
+exit before the process runner escalates to SIGKILL.
 
 A timeout keeps a cached Automatic PR Association for the same base repository
 and marks it stale until a successful lookup. Refresh uses the saved PR Identity
 to update lifecycle and check facts without changing the association timestamp.
 If discovery lacks that PR, a batched GitHub lookup supplies its summary. A failed
 summary lookup preserves the saved facts. Without a matching cached PR, the
-Workspace shows candidates and the timeout error. Explicit choices still take
-precedence. A completed lookup with an unknown destination leaves the automatic
-choice unresolved.
+Workspace shows any available candidates and the timeout error. Explicit
+choices still take precedence. A completed lookup with an unknown destination
+leaves the automatic choice unresolved.
 
 ## PR actions
 
-**Refresh** in the PR menu refreshes Workspace PR facts. Opening
-the menu uses the displayed PR facts and skips settings reads for known
+**Refresh** in the PR menu updates Workspace PR facts for the selected
+repository. Pressing `r` in the tree also rechecks the GitHub base repository.
+Both actions bypass discovery freshness and refresh terminal facts.
+
+The PR menu uses the displayed facts and skips settings reads for known
 blockers. A positive queue signal skips further routing reads. Successful
 settings lookups are shared for one minute within the TUI for the same local
 repository, base repository, target branch and queue signal.
@@ -186,61 +181,75 @@ before the settings lookup.
 
 ## Refresh coordination and failures
 
-`PrRefreshService` owns refresh coordination, discovery snapshots, retry deadlines,
-and registration-fenced persistence. Opening a session requires an Effect scope;
-scope finalization marks the session closed before interrupting its owned refresh
-fibers. The TUI opens one session for the life of its service Layer
-(`PrHub` in `src/tui/app/services.ts`) and closes it when the TUI exits. The
-hub hydrates cached presentation state and publishes session updates as a
-stream; the TUI receives them through a Subscription and triggers polling.
+The TUI owns one scoped `PrRefreshService` session. `PrHub` hydrates cached
+state and publishes session updates to the TUI. Closing the session marks it
+closed before interrupting its refresh fibers.
 
-Discovery belongs to the repository: modal cancellation and worktree changes do
-not cancel it. Worktree changes reconcile against its completed results.
-Repository removal, replacement registration, and TUI shutdown cancel owned
-requests. Cancelling a caller interrupts only its wait; queued cancelled callers
-do not start another refresh.
+Discovery continues when a modal closes or a caller stops waiting. Worktree
+changes reconcile against completed discovery. Removing a repository,
+replacing its registration or shutting down the TUI cancels its requests.
+Cancelled waiters never start a queued refresh.
 
-Concurrent manual refreshes share a running complete scan while still forcing
-terminal and external fact reads. Automatic waiters share a failed request's
-error; a manual refresh queued behind a failed automatic request still runs.
-Concurrent manual waiters share a failed manual attempt.
+Concurrent manual requests can share a branch scan while still forcing
+terminal and external fact reads. Polls waiting on a failed request share
+its error. A manual refresh queued behind a failed poll still runs. Manual
+waiters share a failed manual attempt.
 
-GitHub reads have two-minute request deadlines, including repository resolution,
-PR checkout metadata, summary batches, check detail pages, and merge-preflight
-facts and configuration. Branch discovery, summary batches, check details,
-and merge preflight each have a ten-minute total read budget. Detail and
-summary operations retain earlier successful results when their remaining
-budget expires. Timeout interrupts the
-owned request and waits for scoped process cleanup before settling. Merge and
-queue mutations do not use these read deadlines.
+Base resolution failures and failed discovery without a usable snapshot
+delay automatic retries for ten minutes. Skipped polls leave the refresh
+indicator off. Manual refresh, post-merge reads and explicit association
+changes bypass the delay.
 
-Failed discovery without a usable snapshot delays automatic requests for ten
-minutes without flashing a refresh indicator. Manual refresh, post-merge reads,
-and explicit association changes bypass the delay. Base-repository resolution
-failures also delay automatic requests.
+### Limits and failures
+
+Each service instance allows four concurrent Push Destination lookups and
+four concurrent GitHub reads across repositories and sessions. A GitHub
+permit covers one base resolution, branch scan, picker page, summary batch
+or detail batch, including follow-up pages. Deadlines start after acquiring
+the permit. These limits are independent of the
+[local observation budget](tui-refresh.md#shared-subprocess-budget).
+
+GitHub read requests have a two-minute deadline, including PR checkout
+metadata and merge verification. Branch discovery, summary batches, check
+details and merge preflight each have a ten-minute total read budget.
+Completed results survive a deadline. Only unfinished branches receive
+timeout errors. Timeouts wait for scoped process cleanup. These deadlines
+apply only to reads and leave merge and queue submissions unaffected.
+
+Branch and picker queries retry HTTP 502, 503 and 504 after one and two
+seconds. Picker retries use the same cursor with 50 and then 25 results.
+A failed branch read marks affected Workspaces stale. Cached automatic
+matches and candidates must still belong to the current base and head.
+A saved link can retain its hint about a newer open PR while that candidate
+remains available.
 
 ## Persistence
 
-Hydration batches modal choices and Workspace caches per repository in one read
-transaction. Refresh also batches Workspace inputs per repository. Successful
-reads, including cache misses, are remembered for each registration and Workspace
-Identity. Unchanged registry polls skip hydration; failed reads retry on a later
-update. Removal or a new registration ID resets hydration state, and rediscovered
-Workspaces can hydrate again. Hydration preserves facts already in memory.
+Hydration reads picker choices and Workspace caches in one transaction per
+repository. Refresh also batches Workspace inputs by repository. Successful
+reads, including misses, are remembered per registration and Workspace
+Identity. Unchanged registry polls skip hydration. Failed reads retry on a
+later update. A failed first read still records which branch was the default,
+so a later change requires a Push Destination check. A scan records completed
+reads when the refresh session accepts the results and any pending checks.
+An interrupted scan can retry. Removal or a new registration ID resets
+hydration state, and rediscovered Workspaces can hydrate again.
 
-Malformed Workspace cache envelopes are cache misses. Invalid PR Candidates are
-ignored, and malformed or missing checks remain unknown and incomplete. These
-entries cannot block healthy Workspaces from refreshing; a successful refresh
-replaces the cached payload while preserving Explicit PR Associations.
+Link changes, including clears, supersede cache reads and pending checks for
+that Workspace. The tree checks queued PR updates against the displayed
+registration and default branch before showing a selection.
 
-Repository refresh writes share one scoped SQLite connection for discovery,
-Workspace entries, and pruning. The picker saves its choices independently. Each write uses an independent
-transaction fenced by registration identity, preventing old refreshes from
-restoring removed projects' cache rows. A failed write does not roll back healthy
-siblings or prevent publication. Pruning only follows Workspace reconciliation.
-Storage errors leave fetched results in memory without applying GitHub discovery
-backoff.
+Malformed Workspace cache entries count as misses. The reader skips invalid
+candidates and treats missing or malformed checks as incomplete. A successful
+refresh replaces the cached payload while preserving Explicit PR Associations.
 
-Discovery stores changed PR records and snapshot metadata separately. Unchanged
-records are retained. Discovery hydration streams records within one read
-transaction, yielding to keep the TUI responsive during large cache loads.
+Discovery, Workspace writes and pruning share a scoped SQLite connection.
+The picker saves choices independently. Each write checks the registration
+in its own transaction, so obsolete refreshes cannot restore a removed
+project's cache. A failed write leaves other writes and in-memory results
+intact without delaying GitHub retries. Pruning requires successful local
+inspection and a current set of Workspaces.
+
+Discovery stores snapshot metadata separately from PR facts and writes only
+changed records. Discovery snapshot reads stream facts in one transaction,
+yielding periodically to keep the TUI responsive.

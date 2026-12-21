@@ -301,6 +301,28 @@ describe("OpenModal update", () => {
       }),
   );
 
+  it.effect(
+    "filtered picker actions respond to clicks without submitting a PR",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open({ hasMore: true });
+        s.send(down).send(enter).emitted(refresh);
+        s.send(OpenModalMessage.UpdatedFilter({ list: "pr", query: "feat-2" }));
+        const click = (index: number) =>
+          OpenModalMessage.ClickedRow({ list: "pr", index });
+        s.send(click(1)).send(submit);
+        assert.lengthOf(s.current.emitted, 0);
+        s.send(click(1)).emitted(
+          OpenModalEvents.RequestedPrRefresh({ full: false, more: true }),
+        );
+        s.send(click(2)).send(submit);
+        assert.lengthOf(s.current.emitted, 0);
+        s.send(click(2)).emitted(
+          OpenModalEvents.RequestedPrRefresh({ full: true }),
+        );
+      }),
+  );
+
   it.effect("a changed filter scrolls back to its first match", () =>
     Effect.gen(function* () {
       const s = yield* open({ prList: manyPrs });
@@ -491,7 +513,6 @@ describe("OpenModal terminal", () => {
   );
 });
 
-/** Mounts the modal itself, for checks that need other props. */
 const mountModal = (overrides: Partial<OpenModalProps>) =>
   OpenTuiTest.mount(
     OpenModal,
@@ -616,7 +637,6 @@ describe("OpenModal terminal input", () => {
       assert.notInclude(scrolled, "#1 feat-1");
       assert.include(scrolled, "#7 feat-7");
       assert.include(scrolled, "1 of 13");
-      // The keyboard brings the selection back into view.
       yield* app.pressArrow("down");
       const moved = app.captureFrame();
       assert.include(moved, "▸ #2 feat-2");

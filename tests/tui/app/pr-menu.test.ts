@@ -47,7 +47,6 @@ function snapshot(overrides: Partial<MergeSnapshot> = {}): MergeSnapshot {
   };
 }
 
-/** A loaded tree whose feature Workspace has `association`. */
 function withAssociation(association: {
   pr: PrFacts | null;
   candidates?: PrFacts[];
@@ -121,7 +120,6 @@ function choose(
   return send(model, AppMessage.ClickedPrMenuOption({ index, at }));
 }
 
-/** A PR menu whose merge check loaded `loadedSnapshot`. */
 function readyMenu(loadedSnapshot = snapshot(), explicit = false) {
   const opened = send(
     select(withAssociation({ pr: PR, candidates: [PR], explicit }), "pr"),

@@ -46,6 +46,16 @@ remain on one terminal line.
 
 ### Pull requests
 
+Press `o` and select **Open from PR** to browse open PRs. Type a PR number
+or branch name to filter loaded pages. **Load more PRs** extends the list.
+**Refresh PRs** starts again from the first page.
+
+To link a PR to an existing Workspace, press `p` on the candidate group and
+select **Choose PR…**. The Git default branch requires an explicit choice.
+On a linked PR, use **Change PR…** or **Clear association**. If PR details
+are unavailable, press `p` on the saved link or candidate group to clear it.
+See [matching and explicit links](pr-refresh.md#matching-and-explicit-links).
+
 A PR row shows merge status, review and check counts independently. `✓` means
 passed, `✗` failed, `◌` pending, `⊘` cancelled and `?` unknown. `opt` (or `*`
 in a narrow sidebar) marks failures known to be optional. A dash in the review
@@ -64,12 +74,8 @@ Left collapses the details.
 Press `p` to see PR actions. **Ready** describes the available PR facts.
 The menu checks branch rules before offering **Review merge…** or **Review
 queue submission…**. If the PR is blocked, the menu shows why. **Refresh**
-refreshes Workspace PR facts. Press `r` in the tree to refresh the base repository
-and current Workspace branches.
-
-In the Open dialog, **From PR** loads a page of open PRs. Filter the loaded
-choices by typing. Select **Load more PRs** to extend the list or **Refresh PRs**
-to start again from the first page.
+updates PRs for the selected project. Press `r` in the tree to also recheck
+the GitHub base repository.
 
 The review screen shows the source, destination and commit. Use the arrow
 keys to change methods when several are available. Press `y` or click the

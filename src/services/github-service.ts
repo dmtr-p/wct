@@ -78,7 +78,7 @@ export interface GitHubService {
     cwd?: string,
     branch?: string,
   ) => Effect.Effect<string | null, WctError>;
-  /** Opens a PR in the browser; a URL also covers PRs outside the checkout. */
+  /** A URL identifies the base repository even for an external PR. */
   openPrInBrowser: (
     repoPath: string,
     number: number,
@@ -146,8 +146,8 @@ export function findMatchingRemote(
   return bestMatch;
 }
 
-// Only consult OpenSSH for fetch URLs whose repository path already matches.
-// -G evaluates Host rules without opening a connection.
+// Only consult OpenSSH for matching repository paths. Even a local
+// `ssh -G` can run commands from the user's Match exec configuration.
 function findSshAliasRemote(
   output: string,
   owner: string,
@@ -226,29 +226,34 @@ function readPage(cwd: string, baseRepository: string, cursor?: string) {
     const failure =
       response.transportError ?? graphQlAliasError(response, "pullRequests");
     if (failure) return yield* commandError("pr_error", failure);
-    const connection = response.repository.pullRequests as
-      PrConnection | undefined;
-    if (
-      !Array.isArray(connection?.nodes) ||
-      typeof connection.pageInfo?.hasNextPage !== "boolean"
-    )
+    const connection = prConnection(response.repository.pullRequests);
+    if (!connection)
       return yield* commandError("pr_error", "Incomplete PR page");
-    const next = connection.pageInfo.endCursor;
+    const { nodes, hasNextPage, endCursor: next } = connection;
     if (
-      connection.pageInfo.hasNextPage &&
+      hasNextPage &&
       (typeof next !== "string" || !next.trim() || next === cursor)
     )
       return yield* commandError("pr_error", "Incomplete PR pagination");
-    return {
-      nodes: connection.nodes,
-      cursor: connection.pageInfo.hasNextPage ? next : undefined,
-    };
+    return { nodes, cursor: hasNextPage ? next : undefined };
   });
 }
 
-interface PrConnection {
-  nodes?: unknown[];
-  pageInfo?: { hasNextPage?: boolean; endCursor?: string };
+function prConnection(value: unknown) {
+  const connection = value as {
+    nodes?: unknown[];
+    pageInfo?: { hasNextPage?: boolean; endCursor?: string };
+  } | null;
+  if (
+    !Array.isArray(connection?.nodes) ||
+    typeof connection.pageInfo?.hasNextPage !== "boolean"
+  )
+    return null;
+  return {
+    nodes: connection.nodes,
+    hasNextPage: connection.pageInfo.hasNextPage,
+    endCursor: connection.pageInfo.endCursor,
+  };
 }
 
 function queryDiscovery(
@@ -285,12 +290,17 @@ function listBranchPrsImpl(
     if (!owner || !repo || branches.some((branch) => !branch.trim()))
       return yield* commandError("pr_error", "Invalid PR branch lookup");
     const results = new Map<string, BranchPrResult>();
-    const partial = new Map<string, unknown[]>();
-    const read = (heads: readonly string[], open: boolean) =>
+    const read = (
+      heads: readonly string[],
+      partial?: ReadonlyMap<string, unknown[]>,
+    ) =>
       Effect.gen(function* () {
+        const onlyOpen = (head: string) =>
+          partial !== undefined || openOnly.has(head);
+        const followUp = new Map<string, unknown[]>();
         const aliases = heads.map(
           (head, i) =>
-            `b${i}: pullRequests(first: 20, headRefName: ${JSON.stringify(head)}, ${open || openOnly.has(head) ? "states: [OPEN]," : ""} orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${DISCOVERY_GRAPHQL_FIELDS} } pageInfo { hasNextPage } }`,
+            `b${i}: pullRequests(first: 20, headRefName: ${JSON.stringify(head)}, ${onlyOpen(head) ? "states: [OPEN]," : ""} orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${DISCOVERY_GRAPHQL_FIELDS} } pageInfo { hasNextPage } }`,
         );
         const query = `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { ${aliases.join(" ")} } }`;
         const attempt = yield* Effect.result(queryDiscovery(cwd, () => query));
@@ -303,20 +313,14 @@ function listBranchPrsImpl(
             return yield* error;
           for (const head of heads)
             results.set(head, { nodes: [], error: extractShellError(error) });
-          return [];
+          return followUp;
         }
         const response = attempt.success;
-        const full: string[] = [];
         for (const [i, head] of heads.entries()) {
           const alias = `b${i}`;
-          const connection = response.repository[alias] as
-            PrConnection | undefined;
+          const connection = prConnection(response.repository[alias]);
           const failure = graphQlAliasError(response, alias);
-          if (
-            failure ||
-            !Array.isArray(connection?.nodes) ||
-            typeof connection.pageInfo?.hasNextPage !== "boolean"
-          ) {
+          if (failure || !connection) {
             results.set(head, {
               nodes: [],
               error:
@@ -326,36 +330,33 @@ function listBranchPrsImpl(
             });
             continue;
           }
-          if (!open && !openOnly.has(head) && connection.pageInfo.hasNextPage) {
-            partial.set(head, connection.nodes);
-            full.push(head);
+          const { nodes, hasNextPage } = connection;
+          if (!onlyOpen(head) && hasNextPage) {
+            followUp.set(head, nodes);
             continue;
           }
-          // A complete follow-up supersedes every earlier OPEN observation.
-          const earlier = partial.get(head) ?? [];
-          const retained = connection.pageInfo.hasNextPage
+          // A missing PR may have closed between queries. Only a complete
+          // open result can rule out candidates from the first page.
+          const earlier = partial?.get(head);
+          const retained = hasNextPage
             ? earlier
-            : earlier.filter(
+            : earlier?.filter(
                 (node) =>
                   !Predicate.hasProperty(node, "state") ||
                   node.state !== "OPEN",
               );
-          const nodes = open
-            ? [...retained, ...connection.nodes]
-            : connection.nodes;
           results.set(head, {
-            nodes,
-            truncated:
-              (open || openOnly.has(head)) && connection.pageInfo.hasNextPage,
+            nodes: retained ? [...retained, ...nodes] : nodes,
+            truncated: hasNextPage,
           });
         }
-        return full;
+        return followUp;
       });
     const completed = yield* Effect.gen(function* () {
       for (let start = 0; start < branches.length; start += 5) {
         const batch = branches.slice(start, start + 5);
-        const full = yield* read(batch, false);
-        if (full.length) yield* read(full, true);
+        const partial = yield* read(batch);
+        if (partial.size) yield* read([...partial.keys()], partial);
       }
     }).pipe(Effect.timeoutOption("10 minutes"));
     if (Option.isNone(completed)) {
@@ -685,7 +686,7 @@ export const liveGitHubService: GitHubServiceImplementation = {
         () => null,
       );
       if (!result) return null;
-      // Prefer the branch's own remote only after verifying its fetch URL.
+      // Equivalent fetch URLs can have different remote-tracking refs.
       if (branch) {
         const tracked = yield* execProcess(
           "git",

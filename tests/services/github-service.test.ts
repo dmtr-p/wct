@@ -76,6 +76,36 @@ describe("GitHub raw PR fetching", () => {
     },
   );
 
+  test.each([
+    ["github.com", "tracked"],
+    ["elsewhere.example", "origin"],
+  ])(
+    "prefers a tracking alias only when %s verifies its fetch URL",
+    async (host, expected) => {
+      exec
+        .mockReturnValueOnce(
+          ok(
+            "origin\thttps://github.com/user/repo (fetch)\ntracked\twork:user/repo.git (fetch)",
+          ),
+        )
+        .mockReturnValueOnce(ok("tracked\n"))
+        .mockReturnValueOnce(ok(`hostname ${host}\n`));
+      expect(
+        await runBunPromise(
+          liveGitHubService.findRemoteForRepo(
+            "User",
+            "repo",
+            "/repo",
+            "feature",
+          ),
+        ),
+      ).toBe(expected);
+      expect(exec).toHaveBeenLastCalledWith("ssh", ["-G", "work"], {
+        cwd: "/repo",
+      });
+    },
+  );
+
   test.each(prFactEnumCases)(
     "detail fetch normalizes enum fields %j without resetting other facts",
     async (fields, expected) => {
@@ -228,6 +258,46 @@ describe("GitHub raw PR fetching", () => {
     expect(queries[0]).toContain('headRefName: "feature"');
     expect(queries[1]).toContain('headRefName: "main", states: [OPEN]');
     expect(queries[1]).not.toContain('headRefName: "feature"');
+  });
+
+  test("isolates failed aliases and never probes an already open-only branch twice", async () => {
+    const open = { number: 7, state: "OPEN" };
+    exec.mockReturnValueOnce(
+      ok(
+        JSON.stringify({
+          data: {
+            repository: {
+              b0: { nodes: [open], pageInfo: { hasNextPage: true } },
+              b1: { nodes: [], pageInfo: { hasNextPage: false } },
+              b2: { nodes: [] },
+            },
+          },
+          errors: [
+            { path: ["repository", "b1", "nodes"], message: "unavailable" },
+          ],
+        }),
+      ),
+    );
+    const result = await runBunPromise(
+      liveGitHubService.listBranchPrs(
+        "/repo",
+        "base/repo",
+        ["main", "feature", "broken"],
+        new Set(["main"]),
+      ),
+    );
+    expect(exec).toHaveBeenCalledTimes(1);
+    const query = exec.mock.calls[0]?.[1]?.find((arg) =>
+      arg.startsWith("query="),
+    );
+    expect(query).toContain('headRefName: "main", states: [OPEN]');
+    expect(query).not.toContain('headRefName: "feature", states: [OPEN]');
+    expect(result.get("main")).toEqual({ nodes: [open], truncated: true });
+    expect(result.get("feature")).toEqual({ nodes: [], error: "unavailable" });
+    expect(result.get("broken")).toEqual({
+      nodes: [],
+      error: "Incomplete branch PR data",
+    });
   });
 
   test("a complete open follow-up supersedes earlier open records and retains terminal facts", async () => {
@@ -491,6 +561,21 @@ describe("GitHub raw PR fetching", () => {
       runBunPromise(liveGitHubService.listOpenPrs("/repo", "base/repo")),
     ).rejects.toMatchObject({ code: "pr_error" });
   });
+
+  test.each(["cursor", "  "])(
+    "rejects a non-advancing picker cursor %j",
+    async (next) => {
+      exec.mockReturnValueOnce(ok(JSON.stringify(page([], true, next))));
+      await expect(
+        runBunPromise(
+          liveGitHubService.listOpenPrs("/repo", "base/repo", "cursor"),
+        ),
+      ).rejects.toMatchObject({
+        code: "pr_error",
+        message: expect.stringContaining("Incomplete PR pagination"),
+      });
+    },
+  );
 
   test.each(["not json", "{}", "null"])(
     "rejects malformed open-PR output %s",
@@ -1589,7 +1674,6 @@ describe("fork remotes", () => {
     rmSync(home, { recursive: true, force: true });
   });
 
-  /** A repository whose origin and `contributor` remote URLs are given. */
   function git(remotes: { origin: string; contributor?: string }) {
     const added: string[][] = [];
     exec.mockImplementation((command, args = []) => {

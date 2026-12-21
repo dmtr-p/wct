@@ -147,7 +147,9 @@ After confirmation, one progress line replaces the selected agent's title
 and status. Other agents stay under the same header until their panes exit.
 When the pane disappears, the checkout and PR stay in the list with the
 current phase or force confirmation underneath. During shutdown, the header
-keeps its PR link and ignores pane clicks. Escape cancels only the visible
+keeps its PR link and ignores pane clicks. You can still select other agents
+in a busy Workspace, but switching to its panes is blocked until the
+operation finishes. Escape cancels only the visible
 wait marked **(Esc cancels)**. While a confirmation is open, Escape applies
 to the dialog.
 The entry disappears when the close finishes or you cancel the force prompt.

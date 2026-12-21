@@ -110,7 +110,16 @@ function startWorkspace(
   );
 }
 
-export function jumpToPane(
+export function jumpToAgent(model: AppModel, item: AgentListItem): Transition {
+  const refused = refuseIfBusy(model, item.repoPath, {
+    branch: item.branch,
+    path: item.worktreePath,
+    isDetached: item.isDetached,
+  });
+  return refused ? to(refused) : jumpToPane(model, item.paneId, true);
+}
+
+function jumpToPane(
   model: AppModel,
   paneId: string,
   report: boolean,

@@ -896,6 +896,38 @@ describe("agent Workspace close", () => {
     expect(cancelKey(visible)).toBe(id);
   });
 
+  test("a closing session blocks jumps to all its panes while other sessions stay accessible", () => {
+    const submitted = send(agents(), key("c"), key("enter")).model;
+    const closing = send(
+      submitted,
+      AppMessage.MovedClientAway({ key: onlyLifecycleKey(submitted) }),
+    ).model;
+    const sibling = send(closing, key("down")).model;
+    expect(selectedPane(sibling)).toBe("%2");
+    for (const model of [closing, sibling]) {
+      for (const name of ["enter", "space"]) {
+        const jump = send(model, key(name));
+        expect(jump.commands).toEqual([]);
+        expect(jump.model.actionError?.message).toContain(
+          "'alpha-branch' is busy",
+        );
+      }
+    }
+    const clicked = send(
+      closing,
+      agentClick(closing, "%2", 1_000),
+      agentClick(closing, "%2", 1_100),
+    );
+    expect(selectedPane(clicked.model)).toBe("%2");
+    expect(clicked.commands).toEqual([]);
+    expect(clicked.model.actionError?.message).toContain(
+      "'alpha-branch' is busy",
+    );
+    expect(jumpTarget(send(clicked.model, key("end"), key("enter")))).toBe(
+      "%3",
+    );
+  });
+
   test("queued double-clicks cannot jump back to a closing pane", () => {
     const view = send(agents(), key("end")).model;
     const submitted = send(view, key("c"), key("enter")).model;

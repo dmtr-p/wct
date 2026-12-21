@@ -27,7 +27,7 @@ import {
   activateDetail,
   cancelConfirm,
   closeWorktreeForAgent,
-  jumpToPane,
+  jumpToAgent,
   prepareAddProjectModal,
   submitConfirm,
 } from "./actions";
@@ -172,8 +172,7 @@ function handleAgentKey(model: AppModel, key: string): Transition {
   }
   if (!selected) return to(model);
   if (key === "p") return openAgentPr(model, worktreeExpansionKey(selected));
-  if (key === "return" || key === "space")
-    return jumpToPane(clearError(model), selected.paneId, true);
+  if (key === "return" || key === "space") return jumpToAgent(model, selected);
   if (key === "x") {
     const label = `${toSingleLine(
       worktreeLabel(
@@ -295,9 +294,7 @@ function clickAgentRow(
   const selected = selectAgent(model, itemIndex);
   const detection = detectDoubleClick(model.lastClick, item.id, at);
   const next = { ...selected, lastClick: detection.history };
-  return detection.isDoubleClick
-    ? jumpToPane(clearError(next), item.paneId, true)
-    : to(next);
+  return detection.isDoubleClick ? jumpToAgent(next, item) : to(next);
 }
 
 export const inputHandlers = {

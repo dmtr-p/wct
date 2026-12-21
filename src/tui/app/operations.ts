@@ -477,17 +477,26 @@ export const switchToSession = (
 export const jumpToPane = (
   client: TmuxClient,
   paneId: string,
-  report: boolean,
+  agentTarget?: WorkspaceSessionTarget,
 ) =>
   emitting((emit) =>
     Effect.gen(function* () {
       const tmux = yield* TmuxService;
-      const ok = yield* tmux.switchClientToPane(client, paneId).pipe(
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
-      );
+      const ok = yield* Effect.gen(function* () {
+        let destination = paneId;
+        if (agentTarget) {
+          const session = yield* tmux.resolveSession(agentTarget);
+          if (!session?.id || session.server !== client.server) return false;
+          // A bare pane ID lets tmux choose among sessions sharing its window.
+          destination = `${session.id}:.${paneId}`;
+        }
+        yield* tmux.switchClientToPane(client, destination);
+        return true;
+      }).pipe(Effect.orElseSucceed(() => false));
       yield* publishClients(emit);
-      emit(AppMessage.CompletedPaneJump({ ok, report }));
+      emit(
+        AppMessage.CompletedPaneJump({ ok, report: agentTarget !== undefined }),
+      );
     }),
   );
 

@@ -96,7 +96,8 @@ name, and any observation freshness warning.
 
 Groups follow project and checkout order. Agents within each group follow
 tmux pane order. Status changes update agents in place. Linked panes appear
-once per project.
+once per project. Jumping to a linked pane opens it in the selected
+Workspace's tmux session.
 
 The spinner beside **Working** moves while the observation is fresh. A stale
 working agent shows a stationary dot.
@@ -140,17 +141,18 @@ failed kills can be retried.
 
 Press `c` to close the selected agent's Workspace, Enter to confirm, or Escape
 to cancel. The confirmation appears below the agent and targets the Workspace
-identified by its project and checkout. Closing uses the shared
-[Workspace shutdown flow](workspace-operations.md), including moving the tmux
-client away and asking separately before force-removing uncommitted changes.
+identified by its project and checkout. If the pane moves to another
+checkout, the close prompt stays with the original Workspace. The shared
+[Workspace shutdown flow](workspace-operations.md) moves the tmux client
+away and asks separately before force-removing uncommitted changes.
 
 After confirmation, a Lifecycle Progress Row replaces the selected agent's
 title and status. Other agents stay under the same header until their panes exit.
 When the pane disappears, the checkout and PR stay in the list with the
-current phase or force confirmation underneath. During shutdown, the header
-keeps its PR link and ignores pane clicks. You can still select other agents
-in a busy Workspace, but switching to its panes is blocked until the
-operation finishes.
+current phase or force confirmation underneath. You can click the retained PR
+link without dismissing the force prompt. During shutdown, the header
+ignores pane clicks. You can still select other agents in a busy Workspace,
+but switching to its panes is blocked until the operation finishes.
 The entry disappears when the close finishes or you cancel the force prompt.
 The Agents view stays open, and the Worktrees view retains its selection.
 

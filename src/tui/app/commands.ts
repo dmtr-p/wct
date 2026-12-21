@@ -178,7 +178,7 @@ export class JumpToPane extends Command.Service<JumpToPane>()(
     args: {
       client: TmuxClient,
       paneId: Schema.String,
-      report: Schema.Boolean,
+      agentTarget: Schema.optional(WorkspaceSessionTarget),
     },
     success: AppMessage,
     stream: true,
@@ -189,12 +189,12 @@ export class JumpToPane extends Command.Service<JumpToPane>()(
       ({
         client,
         paneId,
-        report,
+        agentTarget,
       }: {
         client: TmuxClient;
         paneId: string;
-        report: boolean;
-      }) => jumpToPane(client, paneId, report),
+        agentTarget?: WorkspaceSessionTarget;
+      }) => jumpToPane(client, paneId, agentTarget),
     ),
   );
 }

@@ -734,7 +734,7 @@ describe("agents view rendering", () => {
   test("a force close after shutdown removed every agent fits a 32×8 screen", async () => {
     const fixture = defaultFixture();
     const submitted = send(
-      agentModel(fixture, { width: 32, height: 8 }),
+      withAgentPr(agentModel(fixture, { width: 32, height: 8 }), prFacts()),
       key("g"),
       key("end"),
       key("c"),
@@ -746,6 +746,9 @@ describe("agents view rendering", () => {
       submitted,
       AppMessage.MovedClientAway({ key: id }),
       observed({ ...fixture, observations: new Map() }),
+      AppMessage.ChangedPrState({
+        state: { ...submitted.pr, associations: new Map() },
+      }),
       AppMessage.FinishedLifecycle({
         key: id,
         messages: [],
@@ -756,8 +759,14 @@ describe("agents view rendering", () => {
         },
       }),
     ).model;
-    const frame = await run(blocked, (app) =>
-      Effect.succeed(app.captureFrame()),
+    const frame = await run(blocked, (app, issued) =>
+      Effect.gen(function* () {
+        yield* clickLabel(app, "#42");
+        expect(issued).toEqual(["wct/tui/OpenPrInBrowser"]);
+        expect(app.root.model()?.mode.type).toBe("ConfirmCloseForce");
+        expect(app.root.model()?.confirmPending).toBeNull();
+        return app.captureFrame();
+      }),
     );
     expect(frame).toContain("beta \uf418 beta-branch");
     expect(frame).toContain("Force Close Worktree");

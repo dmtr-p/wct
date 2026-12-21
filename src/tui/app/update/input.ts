@@ -1,7 +1,7 @@
 import { OpenTuiCommand } from "@effect/ui-opentui";
 import type { WorkspaceIdentityKey } from "../../../services/identities";
 import { prIdentity } from "../../../services/pr-model";
-import { isConfirmMode } from "../../confirm";
+import { isAgentClose, isConfirmMode } from "../../confirm";
 import { detectDoubleClick } from "../../input/mouse";
 import { closeRetentionMessage, lifecycleIdentityKey } from "../../lifecycle";
 import {
@@ -313,7 +313,13 @@ export const inputHandlers = {
       : navigate({ ...model, lastClick: null }, { type: "wheel", delta }),
   ClickedAgentRow: (model, { itemId, at }) => clickAgentRow(model, itemId, at),
   ClickedAgentPr: (model, { workspaceKey, prKey }) => {
-    if (model.quitting || !model.agentsView || !isTreeMode(model)) return model;
+    if (model.quitting || !model.agentsView) return model;
+    const { mode } = model;
+    const forceHeader =
+      mode.type === "ConfirmCloseForce" &&
+      isAgentClose(mode) &&
+      mode.workspaceKey === workspaceKey;
+    if (!isTreeMode(model) && !forceHeader) return model;
     return openAgentPr(model, workspaceKey, prKey);
   },
   HoveredAgentRow: (model, { itemId, pr }) => ({

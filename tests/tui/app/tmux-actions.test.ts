@@ -235,7 +235,7 @@ it.effect("jumping to a pane refreshes the tracked client", () =>
   Effect.gen(function* () {
     const moved = { ...client, session: "feature-a" };
     const h = yield* harness({}, Effect.succeed([moved]));
-    const messages = yield* h.run(jumpToPane(client, "%42", true));
+    const messages = yield* h.run(jumpToPane(client, "%42"));
     expect((yield* h.calls).switched).toEqual(["%42"]);
     expect(tags(messages)).toEqual(["ReceivedClients", "CompletedPaneJump"]);
     const model = fold(messages);
@@ -244,15 +244,61 @@ it.effect("jumping to a pane refreshes the tracked client", () =>
   }),
 );
 
+const agentClient = { ...client, server: "server" };
+const agentSession = {
+  id: "$7",
+  server: agentClient.server,
+  name: "renamed",
+  attached: false,
+  windows: 2,
+};
+
+it.effect(
+  "an agent jump binds a linked pane to the resolved Workspace session",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness({
+        resolveSession: (requested) => {
+          expect(requested).toEqual(target);
+          return Effect.succeed(agentSession);
+        },
+      });
+      const messages = yield* h.run(jumpToPane(agentClient, "%42", target));
+      expect((yield* h.calls).switched).toEqual(["$7:.%42"]);
+      expect(messages.at(-1)).toMatchObject({ ok: true, report: true });
+    }),
+);
+
+it.effect.each(["gone", "different server"] as const)(
+  "an agent jump never falls back to the bare pane when its session is %s",
+  (state) =>
+    Effect.gen(function* () {
+      const h = yield* harness({
+        resolveSession: () =>
+          Effect.succeed(
+            state === "gone" ? null : { ...agentSession, server: "other" },
+          ),
+      });
+      const messages = yield* h.run(jumpToPane(agentClient, "%42", target));
+      expect((yield* h.calls).switched).toEqual([]);
+      expect(fold(messages).actionError?.message).toBe(
+        "Could not switch to agent pane",
+      );
+    }),
+);
+
 it.effect.each([true, false])(
   "a failed pane jump rediscovers the client and reports only when asked (%s)",
   (report) =>
     Effect.gen(function* () {
       const h = yield* harness({
+        resolveSession: () => Effect.succeed(agentSession),
         switchClientToPane: () =>
           Effect.fail(commandError("tmux_error", "switch failed")),
       });
-      const messages = yield* h.run(jumpToPane(client, "%42", report));
+      const messages = yield* h.run(
+        jumpToPane(agentClient, "%42", report ? target : undefined),
+      );
       expect((yield* h.calls).clientReads).toBe(1);
       expect(fold(messages).actionError?.message).toBe(
         report ? "Could not switch to agent pane" : undefined,

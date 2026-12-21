@@ -118,20 +118,24 @@ function startWorkspace(
 
 export function jumpToAgent(model: AppModel, item: AgentListItem): Transition {
   const refused = refuseIfBusy(model, item);
-  return refused ? to(refused) : jumpToPane(model, item.paneId, true);
+  return refused
+    ? to(refused)
+    : jumpToPane(model, item.paneId, item.sessionTarget);
 }
 
 function jumpToPane(
   model: AppModel,
   paneId: string,
-  report: boolean,
+  agentTarget?: AgentListItem["sessionTarget"],
 ): Transition {
   if (model.quitting) return to(model);
   if (!model.client)
-    return to(report ? withError(model, "No tmux client selected") : model);
+    return to(
+      agentTarget ? withError(model, "No tmux client selected") : model,
+    );
   return to(
-    beginWork(report ? clearError(model) : model),
-    JumpToPane.make({ client: model.client, paneId, report }),
+    beginWork(agentTarget ? clearError(model) : model),
+    JumpToPane.make({ client: model.client, paneId, agentTarget }),
   );
 }
 
@@ -150,7 +154,7 @@ export function activateDetail(
         }),
       );
     case "jump-pane":
-      return jumpToPane(model, activation.paneId, false);
+      return jumpToPane(model, activation.paneId);
   }
 }
 

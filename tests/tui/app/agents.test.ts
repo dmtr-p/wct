@@ -675,6 +675,30 @@ describe("agent Workspace close", () => {
     });
   });
 
+  test("a close stays under its original checkout when the pane moves within a project", () => {
+    const fixture: AgentFixture = {
+      ...defaultFixture(),
+      repos: [project("alpha", [`${ALPHA}/one`, `${ALPHA}/two`])],
+      memberships: { one: ["%1"], two: [] },
+    };
+    const confirming = send(agents(agentModel(fixture)), key("c")).model;
+    const moved = send(
+      confirming,
+      observed({ ...fixture, memberships: { one: [], two: ["%1"] } }),
+    ).model;
+    expect(selectedPane(moved)).toBe("%1");
+    expect(derive(moved).agentView.rows[0]).toMatchObject({
+      kind: "workspace",
+      workspace: { worktreePath: `${ALPHA}/one` },
+    });
+    expect(confirmationRows(moved)[0]).toBe(1);
+    const submitted = send(moved, key("enter"));
+    expect(commandArgs(submitted, RUN)).toMatchObject({
+      request: { worktreePath: `${ALPHA}/one` },
+    });
+    expect(confirmationRows(submitted.model)[0]).toBe(2);
+  });
+
   test("dismisses an agent close when its Workspace disappears before confirmation", () => {
     const confirming = send(agents(), key("c")).model;
     expect(confirming.mode.type).toBe("ConfirmClose");
@@ -926,6 +950,30 @@ describe("agent Workspace close", () => {
     expect(jumpTarget(send(clicked.model, key("end"), key("enter")))).toBe(
       "%3",
     );
+  });
+
+  test("a linked pane in another project targets only that project's session during close", () => {
+    const fixture = defaultFixture();
+    fixture.memberships["beta-branch"] = ["%1"];
+    const submitted = send(
+      agents(agentModel(fixture)),
+      key("c"),
+      key("enter"),
+    ).model;
+    const closing = send(
+      submitted,
+      AppMessage.MovedClientAway({ key: onlyLifecycleKey(submitted) }),
+    ).model;
+    expect(send(closing, key("enter")).commands).toEqual([]);
+    const jump = send(closing, key("end"), key("enter"));
+    expect(commandArgs(jump, JUMP)).toMatchObject({
+      paneId: "%1",
+      agentTarget: {
+        mainRepoPath: BETA,
+        worktreePath: BETA_PATH,
+        branch: "beta-branch",
+      },
+    });
   });
 
   test("queued double-clicks cannot jump back to a closing pane", () => {

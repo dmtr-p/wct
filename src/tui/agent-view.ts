@@ -2,7 +2,11 @@ import type { AgentObservation, AgentState } from "../services/agent-model";
 import type { AgentSnapshot } from "../services/agent-service";
 import type { WorkspaceIdentityKey } from "../services/identities";
 import type { PrFacts } from "../services/pr-model";
-import { worktreeSessionName } from "../services/session-identity";
+import {
+  workspaceSessionName,
+  type WorkspaceSessionTarget,
+  workspaceSessionTarget,
+} from "../services/session-identity";
 import type { TmuxPaneInfo } from "../services/tmux";
 import {
   type AgentCloseMode,
@@ -35,6 +39,7 @@ export interface AgentWorkspace {
 export interface AgentListItem extends AgentWorkspace {
   id: string;
   paneId: string;
+  sessionTarget: WorkspaceSessionTarget;
   title: string;
   observation: AgentObservation;
   state: AgentState;
@@ -122,6 +127,14 @@ function closingWorkspaceIndex(
   return next < 0 ? rows.length : next;
 }
 
+// A pane can move to another checkout without changing its generation.
+function matchesClosingAgent(item: AgentListItem, mode: AgentCloseMode) {
+  return (
+    item.id === mode.agentAnchor.id &&
+    worktreeExpansionKey(item) === mode.workspaceKey
+  );
+}
+
 /** Keep one header even when the closing pane exits before its siblings. */
 export function insertClosingWorkspace(
   rows: AgentListRow[],
@@ -132,10 +145,7 @@ export function insertClosingWorkspace(
   entry?: LifecycleEntry,
 ): AgentListRow[] {
   const { agentAnchor: anchor, workspaceKey } = mode;
-  const itemIndex = items.findIndex(
-    (item) =>
-      item.id === anchor.id && worktreeExpansionKey(item) === workspaceKey,
-  );
+  const itemIndex = items.findIndex((item) => matchesClosingAgent(item, mode));
   if (!entry && itemIndex >= 0) return rows;
   let header = rows.findIndex(
     (row) => row.kind === "workspace" && row.workspaceKey === workspaceKey,
@@ -173,16 +183,25 @@ export function agentConfirmationLayout(
   width: number,
   viewportRows: number,
 ) {
-  const itemId =
-    mode.type === "ConfirmAgentKill" ? mode.itemId : mode.agentAnchor.id;
-  const anchor = rows.findLastIndex(
-    (row) =>
-      (row.kind === "agent" && items[row.itemIndex]?.id === itemId) ||
-      (row.kind === "closeProgress" && row.itemId === itemId) ||
-      (row.kind === "workspace" &&
+  const anchor = rows.findLastIndex((row) => {
+    if (row.kind === "agent") {
+      const item = items[row.itemIndex];
+      if (!item) return false;
+      return mode.type === "ConfirmAgentKill"
+        ? item.id === mode.itemId
+        : matchesClosingAgent(item, mode);
+    }
+    if (row.kind === "closeProgress")
+      return mode.type === "ConfirmAgentKill"
+        ? row.itemId === mode.itemId
+        : worktreeExpansionKey(row.entry) === mode.workspaceKey;
+    if (row.kind === "workspace")
+      return (
         mode.type !== "ConfirmAgentKill" &&
-        row.workspaceKey === mode.workspaceKey),
-  );
+        row.workspaceKey === mode.workspaceKey
+      );
+    return false;
+  });
   // A pending kill can outlive its pane. Keep the dialog at the end.
   const start = anchor < 0 ? rows.length : anchor + 1;
   const progress = rows[anchor]?.kind === "closeProgress" ? 1 : 0;
@@ -210,7 +229,8 @@ export function buildAgentList(
   for (const repo of repos) {
     const seen = new Set<string>();
     for (const worktree of repo.worktrees) {
-      const session = worktreeSessionName(repo.repoPath, worktree);
+      const sessionTarget = workspaceSessionTarget(repo.repoPath, worktree);
+      const session = workspaceSessionName(sessionTarget);
       const pr = worktree.isDetached
         ? undefined
         : prData?.get(workspaceIdentityKey(repo.repoPath, worktree.branch));
@@ -224,6 +244,7 @@ export function buildAgentList(
         agents.push({
           id: JSON.stringify([repo.repoPath, paneId, observation.generation]),
           paneId,
+          sessionTarget,
           project: terminalSingleLine(repo.project),
           ...worktreeLifecycleTarget(repo.repoPath, worktree),
           title: terminalSingleLine(sessionPanes.get(paneId)?.title ?? ""),

@@ -180,7 +180,21 @@ export type TreeRow =
       worktreePath?: string;
       phase: LifecyclePhase;
     }
-  | { itemIndex: null; kind: "confirmation"; partIndex: number };
+  | ConfirmationRow;
+
+export interface ConfirmationRow {
+  itemIndex: null;
+  kind: "confirmation";
+  partIndex: number;
+}
+
+export function confirmationRows(count: number): ConfirmationRow[] {
+  return Array.from({ length: count }, (_, partIndex) => ({
+    itemIndex: null,
+    kind: "confirmation",
+    partIndex,
+  }));
+}
 
 export function insertConfirmationRows(
   rows: TreeRow[],
@@ -192,19 +206,7 @@ export function insertConfirmationRows(
   );
   if (anchorRowIndex === -1 || rowCount <= 0) return rows;
 
-  const confirmationRows: TreeRow[] = Array.from(
-    { length: rowCount },
-    (_, partIndex) => ({
-      itemIndex: null,
-      kind: "confirmation",
-      partIndex,
-    }),
-  );
-  return [
-    ...rows.slice(0, anchorRowIndex + 1),
-    ...confirmationRows,
-    ...rows.slice(anchorRowIndex + 1),
-  ];
+  return rows.toSpliced(anchorRowIndex + 1, 0, ...confirmationRows(rowCount));
 }
 
 export function confirmationRowRange(
@@ -265,6 +267,22 @@ interface ResolveRecoveredSelectionIndexOptions {
   skipIdentityRecovery?: boolean;
 }
 
+export function resolveWorktreeTarget(
+  repos: readonly RepoInfo[],
+  target: LifecycleTarget,
+) {
+  const repo = repos.find(
+    (candidate) => candidate.repoPath === target.repoPath,
+  );
+  const worktree = repo?.worktrees.find(
+    (wt) =>
+      wt.path === target.worktreePath &&
+      wt.branch === target.branch &&
+      Boolean(wt.isDetached) === Boolean(target.isDetached),
+  );
+  return repo && worktree ? { repo, worktree } : undefined;
+}
+
 export function resolveConfirmationAnchorItemIndex(
   mode: Mode,
   items: TreeItem[],
@@ -308,19 +326,14 @@ export function resolveConfirmationAnchorItemIndex(
     return null;
   }
 
-  const worktreeIndex = items.findIndex((item) => {
-    if (item.type !== "worktree") return false;
-    const repo = repos[item.repoIndex];
-    const worktree = repo?.worktrees[item.worktreeIndex];
-    return (
-      repo !== undefined &&
-      worktree !== undefined &&
-      repo.repoPath === mode.repoPath &&
-      worktree.path === mode.worktreePath &&
-      worktree.branch === mode.branch &&
-      Boolean(worktree.isDetached) === Boolean(mode.isDetached)
-    );
-  });
+  const target = resolveWorktreeTarget(repos, mode);
+  if (!target) return null;
+  const worktreeIndex = items.findIndex(
+    (item) =>
+      item.type === "worktree" &&
+      repos[item.repoIndex] === target.repo &&
+      target.repo.worktrees[item.worktreeIndex] === target.worktree,
+  );
   return worktreeIndex === -1 ? null : worktreeIndex;
 }
 

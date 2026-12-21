@@ -143,17 +143,21 @@ to cancel. The confirmation appears below the agent and targets the Workspace
 identified by its project and checkout. Closing uses the shared
 [Workspace shutdown flow](workspace-operations.md), including moving the tmux
 client away and asking separately before force-removing uncommitted changes.
-After confirmation, one progress line replaces the selected agent's title
-and status. Other agents stay under the same header until their panes exit.
+
+After confirmation, a Lifecycle Progress Row replaces the selected agent's
+title and status. Other agents stay under the same header until their panes exit.
 When the pane disappears, the checkout and PR stay in the list with the
 current phase or force confirmation underneath. During shutdown, the header
 keeps its PR link and ignores pane clicks. You can still select other agents
 in a busy Workspace, but switching to its panes is blocked until the
-operation finishes. Escape cancels only the visible
-wait marked **(Esc cancels)**. While a confirmation is open, Escape applies
-to the dialog.
+operation finishes.
 The entry disappears when the close finishes or you cancel the force prompt.
 The Agents view stays open, and the Worktrees view retains its selection.
+
+Escape cancels only the wait marked **(Esc cancels)**. The selected agent's
+wait takes priority if visible. Otherwise, the first visible wait gets the
+marker. If the terminal is too narrow to show the marker, Escape leaves
+waits alone. While a confirmation is open, Escape applies to the dialog.
 
 Repository and tmux metadata follow the [TUI refresh loop](tui-refresh.md).
 PR discovery and updates follow [PR refresh](pr-refresh.md). Agent observations
@@ -197,11 +201,12 @@ quit reports the retained worktree and asks for an explicit retry; it does not
 open an inaccessible force confirmation or authorize removal. Quitting from an
 already visible force confirmation reports the retained worktree as well.
 
-Cross-process lifecycle conflicts show a Waiting phase. Escape on the selected
-Workspace cancels only its waiting action. When that selection has no wait,
-Escape cancels the first Pending Open waiter in the selected repository. Agents
-view routes Escape to the selected agent's waiting Workspace, or its first listed
-waiter when that selection has no wait. The next cancellation target is marked
-`Esc cancels`; repeated Escape cancels one waiting action at a time. Quit also cancels acquisition for actions
-still preparing, and drains active mutations. Fenced errors direct recovery to the owner-local CLI; see
+Cross-process lifecycle conflicts show a Waiting phase. In the Worktrees
+view, Escape cancels the selected Workspace's waiting action. When that
+selection has no wait, Escape cancels the first Pending Open waiter in the
+selected repository. The [Agents view](#agents-view) limits cancellation
+to visible waits. Each press of Escape cancels at most one wait.
+
+Quit also cancels acquisition for actions still preparing and drains active
+mutations. Fenced errors direct recovery to the owner-local CLI. See
 [Workspace recovery](workspace-operations.md#cross-process-ownership-and-recovery).

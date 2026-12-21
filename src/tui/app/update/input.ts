@@ -364,7 +364,7 @@ export const inputHandlers = {
  * and an inline confirmation stays in view.
  */
 export function reconcileAgentNavigation(model: AppModel): AppModel {
-  const { agentView: view, agentConfirmationMode } = derive(model);
+  const { agentView: view } = derive(model);
   const { agentNav } = model;
   const selectedId = view.items[view.selectedIndex]?.id;
   const selection =
@@ -375,24 +375,21 @@ export function reconcileAgentNavigation(model: AppModel): AppModel {
         : null;
   let scrollOffset = view.offset;
   let confirmationReturnOffset = agentNav.confirmationReturnOffset;
-  if (agentConfirmationMode) {
+  if (view.confirmation) {
     confirmationReturnOffset ??= agentNav.scrollOffset;
-    const start = view.rows.findIndex((row) => row.kind === "confirmation");
-    const end = view.rows.findLastIndex((row) => row.kind === "confirmation");
-    if (start >= 0) {
-      // The dialog takes priority when it cannot fit alongside its agent.
-      const above = view.rows[start - 1];
-      const base =
-        (above?.kind === "agent" || above?.kind === "closeProgress") &&
-        above.itemIndex === view.selectedIndex
-          ? revealAgent(view, view.selectedIndex)
-          : view.offset;
-      scrollOffset = scrollRangeToKeepVisible(
-        { start: start - view.confirmationContextRows, end },
-        base,
-        view.viewportRows,
-      );
-    }
+    const { start, count, contextRows } = view.confirmation;
+    // The dialog takes priority when it cannot fit alongside its agent.
+    const above = view.rows[start - 1];
+    if (
+      (above?.kind === "agent" || above?.kind === "closeProgress") &&
+      above.itemIndex === view.selectedIndex
+    )
+      scrollOffset = revealAgent(view, view.selectedIndex);
+    scrollOffset = scrollRangeToKeepVisible(
+      { start: start - contextRows, end: start + count - 1 },
+      scrollOffset,
+      view.viewportRows,
+    );
   } else if (confirmationReturnOffset !== null) {
     scrollOffset = clampListScrollOffset(
       confirmationReturnOffset,

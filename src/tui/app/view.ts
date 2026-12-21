@@ -20,6 +20,7 @@ import {
   confirmationQuestionLines,
   type ConfirmMode,
   copyFor,
+  isConfirmMode,
 } from "../confirm";
 import { getHeaderLayout, HEADER_ROWS } from "../header";
 import { wheelDirection } from "../input/mouse";
@@ -707,16 +708,15 @@ function agentRow(
   const { itemIndex } = row;
   const live =
     itemIndex === undefined ? undefined : derived.agentView.items[itemIndex];
-  const item = row.kind === "workspace" ? row.workspace : live;
   const itemId =
     live?.id ?? (row.kind === "workspace" ? row.workspaceKey : undefined);
-  if (!item || !itemId) return null;
+  if (!itemId) return null;
   const part = row.kind === "workspace" ? "workspace" : row.part;
   const selected = itemIndex === derived.agentView.selectedIndex;
   const hovered = active && model.hoveredAgent?.itemId === itemId;
   const tones = selected ? selectedAgentColors : colors;
   const fg = tones.text;
-  const pr = part === "workspace" ? item.pr : undefined;
+  const pr = row.kind === "workspace" ? row.workspace.pr : undefined;
   const link = pr && agentPrLabel(pr, model.nerdFont);
   const linkWidth = link ? displayWidth(link.text) : 0;
   // Allow two cells each for project and branch, plus separator and margins.
@@ -726,13 +726,13 @@ function agentRow(
   const indent = part === "workspace" || width < 5 ? "" : "  ";
   if (indent) content.push(span(h, indent));
   const available = width - 1 - indent.length;
-  if (part === "workspace") {
+  if (row.kind === "workspace") {
     content.push(
       ...agentWorkspaceSpans(
         h,
         model,
         derived,
-        item,
+        row.workspace,
         width - (showLink ? 1 : 0),
         selected,
         hovered,
@@ -883,16 +883,13 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
       continue;
     }
     if (row.kind === "confirmation") {
-      if (confirmationShown || !derived.agentConfirmationMode) continue;
+      if (confirmationShown || !view.confirmation) continue;
       confirmationShown = true;
+      const { mode, maxQuestionRows, compact } = view.confirmation;
       elements.push(
-        confirmBox(
-          h,
-          model,
-          derived.agentConfirmationMode,
-          view.maxQuestionRows,
-          view.compactConfirmation,
-        ).key("agent-confirmation"),
+        confirmBox(h, model, mode, maxQuestionRows, compact).key(
+          "agent-confirmation",
+        ),
       );
       continue;
     }
@@ -1135,8 +1132,6 @@ function footer(h: H, model: AppModel, derived: Derived) {
       .key("pr-menu")
       .style({ flexShrink: 0 })
       .children(prMenuModal(h, model));
-  const confirming =
-    derived.confirmationMode !== null || derived.agentConfirmationMode !== null;
   return h.box
     .key("status")
     .style({ flexDirection: "column", flexShrink: 0 })
@@ -1161,7 +1156,7 @@ function footer(h: H, model: AppModel, derived: Derived) {
             span(h, toSingleLine(derived.removalStatus), { fg: colors.yellow }),
           )
         : null,
-      confirming ? null : statusBar(h, model, derived),
+      isConfirmMode(mode) ? null : statusBar(h, model, derived),
     );
 }
 

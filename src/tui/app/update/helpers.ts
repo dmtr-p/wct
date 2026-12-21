@@ -4,7 +4,7 @@ import {
   type LifecycleEntry,
   lifecycleEntryFor,
   lifecycleIdentityKey,
-  worktreeLifecycleTarget,
+  type LifecycleTarget,
 } from "../../lifecycle";
 import type {
   ReturnDestination,
@@ -12,7 +12,6 @@ import type {
   TreeNavigationIntent,
 } from "../../tree-navigation";
 import { transitionTreeNavigation } from "../../tree-navigation";
-import type { WorktreeInfo } from "../../types";
 import { derive } from "../derive";
 import { type AppModel, type OperationContext, withError } from "../model";
 
@@ -57,10 +56,8 @@ export const restorePosition = (
  */
 export function refuseIfBusy(
   model: AppModel,
-  repoPath: string,
-  worktree: Pick<WorktreeInfo, "branch" | "path" | "isDetached">,
+  target: LifecycleTarget,
 ): AppModel | null {
-  const target = worktreeLifecycleTarget(repoPath, worktree);
   const entry = lifecycleEntryFor(model.lifecycle, target);
   return entry
     ? withError(model, lifecycleBusyMessage(target.branch, entry.phase))

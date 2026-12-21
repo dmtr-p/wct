@@ -4,29 +4,40 @@ import type { WorkspaceIdentityKey } from "../services/identities";
 import type { PrFacts } from "../services/pr-model";
 import { worktreeSessionName } from "../services/session-identity";
 import type { TmuxPaneInfo } from "../services/tmux";
-import type { AgentCloseMode } from "./confirm";
+import {
+  type AgentCloseMode,
+  type AgentConfirmMode,
+  confirmModalRowCount,
+} from "./confirm";
 import {
   type LifecycleEntry,
   workspaceIdentityKey,
   worktreeLifecycleTarget,
 } from "./lifecycle";
 import type { PrTone } from "./pr-status";
-import { compareWorktreeOrder, worktreeExpansionKey } from "./tree-helpers";
+import {
+  compareWorktreeOrder,
+  type ConfirmationRow,
+  worktreeExpansionKey,
+} from "./tree-helpers";
 import type { RepoInfo } from "./types";
 import { terminalSingleLine } from "./utils/truncate";
 
-export interface AgentListItem {
-  id: string;
-  paneId: string;
+export interface AgentWorkspace {
   project: string;
   repoPath: string;
   worktreePath: string;
   branch: string;
   isDetached?: boolean;
+  pr?: PrFacts;
+}
+
+export interface AgentListItem extends AgentWorkspace {
+  id: string;
+  paneId: string;
   title: string;
   observation: AgentObservation;
   state: AgentState;
-  pr?: PrFacts;
 }
 
 const agentParts = ["title", "status"] as const;
@@ -57,11 +68,6 @@ export function agentPrLabel(
   };
 }
 
-export type AgentWorkspace = Pick<
-  AgentListItem,
-  "repoPath" | "project" | "branch" | "worktreePath" | "isDetached" | "pr"
->;
-
 export type AgentListRow =
   | {
       kind: "workspace";
@@ -77,7 +83,15 @@ export type AgentListRow =
       itemId: string;
       itemIndex?: number;
     }
-  | { kind: "confirmation"; partIndex: number };
+  | ConfirmationRow;
+
+function worktreeOrder({
+  branch,
+  worktreePath: path,
+  repoPath,
+}: AgentWorkspace) {
+  return { branch, path, isMainWorktree: path === repoPath };
+}
 
 /** Empty checkouts still have a position in the current repository scan. */
 function closingWorkspaceIndex(
@@ -95,24 +109,14 @@ function closingWorkspaceIndex(
   const position = order.get(mode.worktreePath);
   const next = rows.findIndex((row) => {
     if (row.kind !== "workspace") return false;
-    const { repoPath, worktreePath, branch } = row.workspace;
+    const { repoPath, worktreePath } = row.workspace;
     if (repoPath !== mode.repoPath) return laterRepos.has(repoPath);
     const other = order.get(worktreePath);
     if (position !== undefined && other !== undefined) return other > position;
     // Validation may already have removed the checkout from the scan.
     return (
-      compareWorktreeOrder(
-        {
-          branch,
-          path: worktreePath,
-          isMainWorktree: worktreePath === repoPath,
-        },
-        {
-          branch: mode.branch,
-          path: mode.worktreePath,
-          isMainWorktree: mode.worktreePath === repo.repoPath,
-        },
-      ) > 0
+      compareWorktreeOrder(worktreeOrder(row.workspace), worktreeOrder(mode)) >
+      0
     );
   });
   return next < 0 ? rows.length : next;
@@ -128,12 +132,12 @@ export function insertClosingWorkspace(
   entry?: LifecycleEntry,
 ): AgentListRow[] {
   const { agentAnchor: anchor, workspaceKey } = mode;
-  const result = rows.slice();
   const itemIndex = items.findIndex(
     (item) =>
       item.id === anchor.id && worktreeExpansionKey(item) === workspaceKey,
   );
-  let header = result.findIndex(
+  if (!entry && itemIndex >= 0) return rows;
+  let header = rows.findIndex(
     (row) => row.kind === "workspace" && row.workspaceKey === workspaceKey,
   );
   // The last scan can drop the PR association before validation finishes.
@@ -141,7 +145,7 @@ export function insertClosingWorkspace(
   const existing = header >= 0;
   if (!existing) header = closingWorkspaceIndex(rows, repos, mode);
   // A closing header keeps its PR link but no longer targets a tmux pane.
-  result.splice(header, existing ? 1 : 0, {
+  const result = rows.toSpliced(header, existing ? 1 : 0, {
     kind: "workspace",
     workspaceKey,
     workspace,
@@ -162,38 +166,37 @@ export function insertClosingWorkspace(
   return result;
 }
 
-export function agentConfirmationAnchor(
+export function agentConfirmationLayout(
   rows: readonly AgentListRow[],
-  itemIndex: number,
-  itemId: string,
-  retainedKey?: WorkspaceIdentityKey,
-): number {
-  return rows.findLastIndex(
+  items: readonly AgentListItem[],
+  mode: AgentConfirmMode,
+  width: number,
+  viewportRows: number,
+) {
+  const itemId =
+    mode.type === "ConfirmAgentKill" ? mode.itemId : mode.agentAnchor.id;
+  const anchor = rows.findLastIndex(
     (row) =>
-      (row.kind === "agent" &&
-        row.itemIndex === itemIndex &&
-        row.part === "status") ||
-      (row.kind === "workspace" && row.workspaceKey === retainedKey) ||
-      (row.kind === "closeProgress" && row.itemId === itemId),
+      (row.kind === "agent" && items[row.itemIndex]?.id === itemId) ||
+      (row.kind === "closeProgress" && row.itemId === itemId) ||
+      (row.kind === "workspace" &&
+        mode.type !== "ConfirmAgentKill" &&
+        row.workspaceKey === mode.workspaceKey),
   );
-}
-
-export function insertAgentConfirmationRows(
-  rows: AgentListRow[],
-  anchor: number,
-  rowCount: number,
-): AgentListRow[] {
-  // A pane kill can still be pending after its agent disappears.
-  const insertionIndex = anchor < 0 ? rows.length : anchor + 1;
-  const confirmationRows: AgentListRow[] = Array.from(
-    { length: rowCount },
-    (_, partIndex) => ({ kind: "confirmation", partIndex }),
+  // A pending kill can outlive its pane. Keep the dialog at the end.
+  const start = anchor < 0 ? rows.length : anchor + 1;
+  const progress = rows[anchor]?.kind === "closeProgress" ? 1 : 0;
+  const header = rows[anchor - progress]?.kind === "workspace" ? 1 : 0;
+  // The compact dialog needs two borders, a question and its actions.
+  const contextRows = Math.min(
+    progress + header,
+    Math.max(0, viewportRows - 4),
   );
-  return [
-    ...rows.slice(0, insertionIndex),
-    ...confirmationRows,
-    ...rows.slice(insertionIndex),
-  ];
+  const room = viewportRows - contextRows;
+  const compact = room < 5;
+  const maxQuestionRows = Math.max(1, room - 4);
+  const count = confirmModalRowCount(mode, width, maxQuestionRows, compact);
+  return { mode, start, count, contextRows, maxQuestionRows, compact };
 }
 
 export function buildAgentList(

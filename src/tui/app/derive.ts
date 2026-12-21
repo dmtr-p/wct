@@ -1,11 +1,10 @@
 import type { WorkspaceIdentityKey } from "../../services/identities";
 import type { PrFacts } from "../../services/pr-model";
 import {
-  agentConfirmationAnchor,
+  agentConfirmationLayout,
   type AgentListItem,
   type AgentListRow,
   buildAgentList,
-  insertAgentConfirmationRows,
   insertClosingWorkspace,
 } from "../agent-view";
 import {
@@ -15,9 +14,11 @@ import {
   type WorkspaceAgentSnapshot,
 } from "../agents";
 import {
+  type AgentConfirmMode,
   confirmModalRowCount,
   type ConfirmMode,
   isAgentClose,
+  isAgentConfirmation,
   isConfirmMode,
 } from "../confirm";
 import { HEADER_ROWS } from "../header";
@@ -32,6 +33,7 @@ import { statusBarRowCount } from "../status-bar";
 import {
   buildTreeItems,
   buildTreeRows,
+  confirmationRows,
   detachedPathsWithSharedNames,
   insertConfirmationRows,
   resolveConfirmationAnchorItemIndex,
@@ -127,9 +129,7 @@ interface AgentViewDerived {
   readonly viewportRows: number;
   readonly shownProgress: LifecycleEntry[];
   readonly cancellationTarget: LifecycleEntry | undefined;
-  readonly maxQuestionRows: number;
-  readonly compactConfirmation: boolean;
-  readonly confirmationContextRows: number;
+  readonly confirmation: ReturnType<typeof agentConfirmationLayout> | null;
 }
 
 export function visibleAgentRows(
@@ -146,8 +146,6 @@ export interface Derived {
   readonly treeItems: TreeItem[];
   readonly rows: TreeRow[];
   readonly confirmationMode: ConfirmMode | null;
-  readonly agentConfirmationMode: ConfirmMode | null;
-  readonly agentCloseTargetExists: boolean;
   readonly confirmationAnchorItemIndex: number | null;
   readonly removalStatus: string | null;
   readonly repoError: string | undefined;
@@ -254,31 +252,17 @@ function compute(model: AppModel): Derived {
     width,
   );
 
-  const agentKillMode = mode.type === "ConfirmAgentKill" ? mode : null;
-  const agentCloseMode = isAgentClose(mode) ? mode : null;
-  const agentConfirmationMode = agentKillMode ?? agentCloseMode;
-  const agentConfirmationItemId =
-    agentKillMode?.itemId ?? agentCloseMode?.agentAnchor.id;
+  const agentConfirmation = isAgentConfirmation(mode) ? mode : null;
   const confirmationMode =
-    isConfirmMode(mode) && !agentConfirmationMode ? mode : null;
-  const agentCloseTargetExists = agentCloseMode
-    ? model.repos.some(
-        (repo) =>
-          repo.repoPath === agentCloseMode.repoPath &&
-          repo.worktrees.some(
-            (wt) =>
-              wt.path === agentCloseMode.worktreePath &&
-              wt.branch === agentCloseMode.branch &&
-              Boolean(wt.isDetached) === Boolean(agentCloseMode.isDetached),
-          ),
+    isConfirmMode(mode) && !agentConfirmation ? mode : null;
+  const confirmationAnchorItemIndex = confirmationMode
+    ? resolveConfirmationAnchorItemIndex(
+        confirmationMode,
+        treeItems,
+        filteredRepos,
+        pendingRemoval,
       )
-    : false;
-  const confirmationAnchorItemIndex = resolveConfirmationAnchorItemIndex(
-    mode,
-    treeItems,
-    filteredRepos,
-    pendingRemoval,
-  );
+    : null;
   const removalStatus =
     pendingRemoval && confirmationAnchorItemIndex === null
       ? `${cancellationTarget ? "Esc cancels wait · " : ""}Removing project ${mode.project}…`
@@ -324,8 +308,6 @@ function compute(model: AppModel): Derived {
     treeItems,
     rows,
     confirmationMode,
-    agentConfirmationMode,
-    agentCloseTargetExists,
     confirmationAnchorItemIndex,
     removalStatus,
     repoError,
@@ -341,8 +323,7 @@ function compute(model: AppModel): Derived {
       panes,
       prData,
       viewportRows,
-      agentConfirmationMode,
-      agentConfirmationItemId,
+      agentConfirmation,
     ),
   };
 }
@@ -353,8 +334,7 @@ function deriveAgentView(
   panes: ReadonlyMap<string, PaneInfo[]>,
   prData: ReadonlyMap<WorkspaceIdentityKey, PrFacts>,
   viewportRows: number,
-  confirmation: ConfirmMode | null,
-  confirmationItemId: string | undefined,
+  mode: AgentConfirmMode | null,
 ): AgentViewDerived {
   const { items, rows: baseRows } = agentListFor(
     model.repos,
@@ -366,75 +346,36 @@ function deriveAgentView(
   const waiting: LifecycleEntry[] = [];
   const closing: LifecycleEntry[] = [];
   for (const [key, entry] of model.lifecycle) {
-    const isWaiting = entry.phase._tag === "Waiting";
-    const mode = model.operations.get(key)?.confirm;
-    if (entry.operation === "close" && isAgentClose(mode)) {
+    const close = model.operations.get(key)?.confirm;
+    if (entry.operation === "close" && isAgentClose(close)) {
       rows = insertClosingWorkspace(
         rows,
         items,
         model.repos,
-        mode,
+        close,
         prData,
         entry,
       );
-    } else if (isWaiting) waiting.push(entry);
+    } else if (entry.phase._tag === "Waiting") waiting.push(entry);
     else if (entry.operation === "close") closing.push(entry);
   }
-  const confirmationIndex = confirmationItemId
-    ? items.findIndex((item) => item.id === confirmationItemId)
-    : -1;
-  const retainedClose =
-    confirmationIndex < 0 && isAgentClose(confirmation) ? confirmation : null;
-  if (retainedClose && model.confirmPending !== retainedClose)
-    rows = insertClosingWorkspace(
-      rows,
-      items,
-      model.repos,
-      retainedClose,
-      prData,
-    );
-  const anchor = confirmationItemId
-    ? agentConfirmationAnchor(
-        rows,
-        confirmationIndex,
-        confirmationItemId,
-        retainedClose?.workspaceKey,
-      )
-    : -1;
-  const above = rows[anchor];
-  // A submitted close and a pane kill can both sit below inline progress.
-  const contextRows =
-    above?.kind === "closeProgress"
-      ? rows[anchor - 1]?.kind === "workspace"
-        ? 2
-        : 1
-      : above?.kind === "workspace"
-        ? 1
-        : 0;
-  // The compact dialog needs two borders, a question and its actions.
-  const confirmationContextRows = Math.min(
-    contextRows,
-    Math.max(0, viewportRows - 4),
-  );
-  const dialogRoom = viewportRows - confirmationContextRows;
-  const compactConfirmation = dialogRoom < 5;
-  const maxQuestionRows = Math.max(1, dialogRoom - 4);
-  const confirmationRows = confirmation
-    ? confirmModalRowCount(
-        confirmation,
-        model.width,
-        maxQuestionRows,
-        compactConfirmation,
-      )
-    : 0;
-  // Reserve space for confirmations and cancellable waits before other progress.
+  if (isAgentClose(mode) && model.confirmPending !== mode)
+    rows = insertClosingWorkspace(rows, items, model.repos, mode, prData);
+
+  const confirmation = mode
+    ? agentConfirmationLayout(rows, items, mode, model.width, viewportRows)
+    : null;
+  let progressRoom = viewportRows;
+  if (confirmation) {
+    const { start, count, contextRows } = confirmation;
+    rows = rows.toSpliced(start, 0, ...confirmationRows(count));
+    progressRoom -= count + contextRows;
+  }
   const shownProgress = [...waiting, ...closing].slice(
     0,
-    Math.max(0, viewportRows - confirmationRows - confirmationContextRows),
+    Math.max(0, progressRoom),
   );
   const agentViewportRows = viewportRows - shownProgress.length;
-  if (confirmationRows)
-    rows = insertAgentConfirmationRows(rows, anchor, confirmationRows);
   const { selection } = model.agentNav;
   const selectedIndex =
     selection === undefined
@@ -478,8 +419,6 @@ function deriveAgentView(
     ...viewport,
     shownProgress,
     cancellationTarget,
-    maxQuestionRows,
-    compactConfirmation,
-    confirmationContextRows,
+    confirmation,
   };
 }

@@ -32,6 +32,9 @@ export type AgentCloseMode = Extract<
   { type: "ConfirmClose" | "ConfirmCloseForce" }
 > & { agentAnchor: AgentCloseAnchor };
 
+export type AgentConfirmMode =
+  Extract<Mode, { type: "ConfirmAgentKill" }> | AgentCloseMode;
+
 export function isAgentClose(
   mode: Mode | null | undefined,
 ): mode is AgentCloseMode {
@@ -39,6 +42,10 @@ export function isAgentClose(
     (mode?.type === "ConfirmClose" || mode?.type === "ConfirmCloseForce") &&
     mode.agentAnchor !== undefined
   );
+}
+
+export function isAgentConfirmation(mode: Mode): mode is AgentConfirmMode {
+  return mode.type === "ConfirmAgentKill" || isAgentClose(mode);
 }
 
 export function copyFor(mode: ConfirmMode): {

@@ -128,32 +128,42 @@ function manyAgents(): AgentFixture {
 }
 
 describe("agents view navigation", () => {
-  test("orders agents by attention with working panes last", () => {
+  test("keeps pane order within a branch across all agent states", () => {
     const fixture = manyAgents();
     fixture.observations.set("%1", observation("%1", "unknown"));
     fixture.observations.set("%2", observation("%2", "idle"));
     fixture.observations.set("%3", observation("%3", "blocked"));
 
     const { items, rows } = derive(agents(agentModel(fixture))).agentView;
-    expect(rows[9]).toEqual({ kind: "workingHeader", count: 9 });
+    expect(rows).toHaveLength(25);
+    expect(rows[0]?.kind).toBe("workspace");
+    expect(rows.slice(1).every((row) => row.kind === "agent")).toBe(true);
     expect(items.slice(0, 4).map((item) => item.state)).toEqual([
-      "blocked",
-      "idle",
-      "unknown",
       "working",
+      "unknown",
+      "idle",
+      "blocked",
     ]);
   });
 
-  test("omits the divider when all agents are working or none are", () => {
-    const fixture = manyAgents();
-    const working = agents(agentModel(fixture));
-    expect(derive(working).agentView.rows).toHaveLength(36);
-    const idle = defaultFixture();
-    idle.observations.set("%3", observation("%3", "idle"));
-    expect(derive(agents(agentModel(idle))).agentView.rows).toHaveLength(9);
+  test("a blocked agent in a later project leaves earlier groups in place", () => {
+    const fixture = defaultFixture();
+    fixture.observations.set("%1", observation("%1", "working"));
+    fixture.observations.set("%2", observation("%2", "working"));
+    fixture.observations.set("%3", observation("%3", "blocked"));
+    const { items, rows } = derive(agents(agentModel(fixture))).agentView;
+    expect(items.map((item) => item.paneId)).toEqual(["%1", "%2", "%3"]);
+    expect(rows[0]).toMatchObject({
+      kind: "workspace",
+      workspace: { project: "alpha" },
+    });
+    expect(rows[5]).toMatchObject({
+      kind: "workspace",
+      workspace: { project: "beta" },
+    });
   });
 
-  test("lists three rows per agent, jumps to the selected pane, and ignores Worktree actions", () => {
+  test("jumps to the selected pane under a shared header and ignores Worktree actions", () => {
     const view = agents();
     expect(view.agentsView).toBe(true);
     const derived = derive(view).agentView;
@@ -167,7 +177,7 @@ describe("agents view navigation", () => {
       "alpha",
       "beta",
     ]);
-    expect(derived.rows).toHaveLength(10);
+    expect(derived.rows).toHaveLength(8);
     expect(selectedPane(view)).toBe("%1");
 
     expect(jumpTarget(send(view, key("enter")))).toBe("%1");
@@ -181,24 +191,27 @@ describe("agents view navigation", () => {
     }
   });
 
-  test("changes in attention order keep the selection and confirmation on the same pane", () => {
+  test("status changes leave agents, selection, and confirmation on the same rows", () => {
     const fixture = defaultFixture();
     const confirming = send(agents(), key("down"), key("x")).model;
+    fixture.observations.set("%1", observation("%1", "working"));
     fixture.observations.set("%3", observation("%3", "blocked"));
-    const reordered = send(confirming, observed(fixture)).model;
-    const view = derive(reordered).agentView;
-    expect(view.items.map((item) => item.paneId)).toEqual(["%1", "%3", "%2"]);
-    expect(selectedPane(reordered)).toBe("%2");
-    expect(confirmationRows(reordered)[0]).toBe(statusRow(reordered, 2) + 1);
+    const refreshed = send(confirming, observed(fixture)).model;
+    const view = derive(refreshed).agentView;
+    expect(view.items.map((item) => [item.paneId, item.state])).toEqual([
+      ["%1", "working"],
+      ["%2", "idle"],
+      ["%3", "blocked"],
+    ]);
+    expect(selectedPane(refreshed)).toBe("%2");
+    expect(confirmationRows(refreshed)).toEqual(confirmationRows(confirming));
   });
 
   test("p and PR clicks open only the associated PR and leave the pane selection alone", () => {
     const pr = prFacts({ number: 128 });
     const view = withAgentPr(agents(), pr);
-    const target = derive(view).agentView.items[2];
-    if (!target) throw new Error("missing beta agent");
     const click = AppMessage.ClickedAgentPr({
-      itemId: target.id,
+      workspaceKey: workspaceIdentityKey(BETA, "beta-branch"),
       prKey: "owner/repo#128",
     });
     const opened = send(view, click);
@@ -463,8 +476,12 @@ describe("agent pane kill", () => {
       ).model;
       expect(failed.actionError?.message).toBe("Failed to kill pane");
       expect(failed.mode.type).toBe("Navigate");
+      expect(failed.agentNav.selection).toBeNull();
       expect(send(failed, key("enter")).commands).toEqual([]);
-      expect(jumpTarget(send(failed, key("down"), key("enter")))).toBe("%2");
+      const firstPane = change === "exits" ? "%2" : "%1";
+      expect(jumpTarget(send(failed, key("down"), key("enter")))).toBe(
+        firstPane,
+      );
     },
   );
 
@@ -604,7 +621,7 @@ describe("agent Workspace close", () => {
         branch: "beta-branch",
       });
       expect(derive(blocked).agentView.rows[0]).toMatchObject({
-        kind: "closingWorkspace",
+        kind: "workspace",
         workspace: { project: "beta", branch: "beta-branch" },
       });
       expect(confirmationRows(blocked)[0]).toBe(1);
@@ -671,6 +688,62 @@ describe("agent Workspace close", () => {
     expect(send(removed, key("enter")).commands).toEqual([]);
   });
 
+  test("an empty closing checkout follows the current project and worktree order", () => {
+    const fixture = defaultFixture();
+    const beta = project("beta");
+    const later = {
+      branch: "another",
+      path: `${BETA}/another`,
+      isMainWorktree: false,
+      changedFiles: 0,
+      sync: null,
+    };
+    fixture.repos[1] = { ...beta, worktrees: [...beta.worktrees, later] };
+    fixture.memberships.another = ["%4"];
+    fixture.memberships["empty-branch"] = ["%5"];
+    fixture.observations.set("%4", observation("%4"));
+    fixture.observations.set("%5", observation("%5"));
+    const submitted = send(
+      agents(agentModel(fixture)),
+      key("down"),
+      key("down"),
+      key("c"),
+      key("enter"),
+    ).model;
+    const id = onlyLifecycleKey(submitted);
+    const branches = (model: AppModel) =>
+      derive(model).agentView.rows.flatMap((row) =>
+        row.kind === "workspace" ? [row.workspace.branch] : [],
+      );
+    const remaining = new Map(fixture.observations);
+    for (const paneId of ["%1", "%2", "%3"]) remaining.delete(paneId);
+    const closing = send(
+      submitted,
+      AppMessage.MovedClientAway({ key: id }),
+      observed({ ...fixture, observations: remaining }),
+    ).model;
+    expect(branches(closing)).toEqual([
+      "beta-branch",
+      "another",
+      "empty-branch",
+    ]);
+    const refreshed = send(
+      closing,
+      observed(changed(fixture, "%3", "exits")),
+      receivedRepos([
+        project("empty"),
+        { ...beta, worktrees: [later, ...beta.worktrees] },
+        project("alpha"),
+      ]),
+    ).model;
+    expect(branches(refreshed)).toEqual([
+      "empty-branch",
+      "another",
+      "beta-branch",
+      "alpha-branch",
+    ]);
+  });
+
   test.each(["keyboard", "mouse"] as const)(
     "%s view changes invalidate a pending close's force confirmation",
     (input) => {
@@ -709,7 +782,7 @@ describe("agent Workspace close", () => {
     },
   );
 
-  test("close progress reserves one row and leaves Escape for waiting Workspaces", () => {
+  test("inline close progress frees one row and leaves Escape for waiting Workspaces", () => {
     const base = agents();
     const submitted = send(base, key("c"), key("enter")).model;
     const id = onlyLifecycleKey(submitted);
@@ -718,7 +791,16 @@ describe("agent Workspace close", () => {
       AppMessage.MovedClientAway({ key: id }),
     ).model;
     const view = derive(closing).agentView;
-    expect(view.viewportRows).toBe(derive(base).agentView.viewportRows - 1);
+    expect(view.viewportRows).toBe(derive(base).agentView.viewportRows);
+    expect(view.rows.length).toBe(derive(base).agentView.rows.length - 1);
+    expect(view.rows.slice(0, 2)).toMatchObject([
+      { kind: "workspace", workspace: { project: "alpha" } },
+      {
+        kind: "closeProgress",
+        itemIndex: 0,
+        entry: { phase: { _tag: "Preparing" } },
+      },
+    ]);
     expect(send(closing, key("escape")).commands).toEqual([]);
 
     const lifecycle = new Map([
@@ -727,10 +809,7 @@ describe("agent Workspace close", () => {
     ]);
     const mixed = { ...closing, lifecycle };
     const progress = derive(mixed).agentView.shownProgress;
-    expect(progress.map((entry) => entry.branch)).toEqual([
-      "waiting-0",
-      "alpha-branch",
-    ]);
+    expect(progress.map((entry) => entry.branch)).toEqual(["waiting-0"]);
     const escaped = send(mixed, key("escape"));
     expect(
       commandArgs<{ key: string }>(escaped, "wct/tui/CancelWait").key,
@@ -753,9 +832,11 @@ describe("agent Workspace close", () => {
       }),
     ).model;
     const view = derive(waiting).agentView;
-    expect(view.shownProgress.map((entry) => entry.branch)).toEqual([
-      "alpha-branch",
-    ]);
+    expect(view.shownProgress).toEqual([]);
+    expect(view.rows[1]).toMatchObject({
+      kind: "closeProgress",
+      entry: { phase: { _tag: "Waiting" } },
+    });
     expect(view.cancellationTarget?.branch).toBe("alpha-branch");
 
     const escaped = send(waiting, key("escape"));
@@ -773,7 +854,60 @@ describe("agent Workspace close", () => {
         followUp: null,
       }),
     ).model;
-    expect(derive(finished).agentView.shownProgress).toEqual([]);
+    expect(derive(finished).agentView.rows[1]).toMatchObject({
+      kind: "agent",
+      part: "title",
+    });
+  });
+
+  test("Escape only cancels visible waits even when the selected closing pane scrolls away", () => {
+    const submitted = send(
+      agents(agentModel(manyAgents(), { width: 32, height: 8 })),
+      key("c"),
+      key("enter"),
+    ).model;
+    const id = onlyLifecycleKey(submitted);
+    const waiting = send(
+      submitted,
+      AppMessage.MovedClientAway({ key: id }),
+      AppMessage.ChangedLifecyclePhase({
+        key: id,
+        phase: { _tag: "Waiting", mainRepoPath: ALPHA, branch: "alpha-branch" },
+      }),
+    ).model;
+    const hidden = send(waiting, AppMessage.ScrolledAgents({ delta: 2 })).model;
+    expect(selectedPane(hidden)).toBe("%0");
+    expect(derive(hidden).agentView.cancellationTarget).toBeUndefined();
+    expect(send(hidden, key("escape")).commands).toEqual([]);
+    const pinned = {
+      ...hidden,
+      lifecycle: new Map([...hidden.lifecycle, ...waitingEntries(BETA, 1)]),
+    };
+    const cancelKey = (model: AppModel) =>
+      commandArgs<{ key: string }>(
+        send(model, key("escape")),
+        "wct/tui/CancelWait",
+      ).key;
+    expect(cancelKey(pinned)).toBe(workspaceIdentityKey(BETA, "waiting-0"));
+    const visible = send(
+      pinned,
+      AppMessage.ScrolledAgents({ delta: -2 }),
+    ).model;
+    expect(cancelKey(visible)).toBe(id);
+  });
+
+  test("queued double-clicks cannot jump back to a closing pane", () => {
+    const view = send(agents(), key("end")).model;
+    const submitted = send(view, key("c"), key("enter")).model;
+    const closing = send(
+      submitted,
+      AppMessage.MovedClientAway({ key: onlyLifecycleKey(submitted) }),
+      key("home"),
+      agentClick(view, "%3", 1_000),
+      agentClick(view, "%3", 1_100),
+    );
+    expect(closing.commands).toEqual([]);
+    expect(selectedPane(closing.model)).toBe("%1");
   });
 });
 
@@ -796,7 +930,7 @@ describe("agents viewport", () => {
     expect(moved.hoveredAgent).toBeNull();
   });
 
-  test("wheel position survives reordering, list changes, and spinner updates", () => {
+  test("wheel position survives status changes, pane exits, and spinner updates", () => {
     const model = agents(agentModel(manyAgents(), { height: 8 }));
     const scrolled = send(
       model,
@@ -804,17 +938,17 @@ describe("agents viewport", () => {
     ).model;
     const fixture = manyAgents();
     fixture.observations.set("%11", observation("%11", "blocked"));
-    const reordered = send(scrolled, observed(fixture)).model;
-    expect(derive(reordered).agentView.selectedIndex).toBe(1);
-    expect(reordered.agentNav.scrollOffset).toBe(15);
+    const refreshed = send(scrolled, observed(fixture)).model;
+    expect(derive(refreshed).agentView.selectedIndex).toBe(0);
+    expect(refreshed.agentNav.scrollOffset).toBe(15);
     const updated = send(
-      reordered,
+      refreshed,
       observed(changed(fixture, "%10", "exits")),
       AppMessage.AdvancedAgentSpinner(),
     ).model;
     expect(updated.agentNav.scrollOffset).toBe(15);
     expect(selectedPane(updated)).toBe("%0");
-    expect(send(updated, key("down")).model.agentNav.scrollOffset).toBe(7);
+    expect(send(updated, key("down")).model.agentNav.scrollOffset).toBe(0);
   });
 
   test.each(["x", "c"])(
@@ -824,7 +958,7 @@ describe("agents viewport", () => {
       const confirming = send(model, key("end"), key(action)).model;
       expect(confirmationRows(confirming).length).toBeGreaterThan(0);
       const fixture = manyAgents();
-      fixture.observations.set("%11", observation("%11", "blocked"));
+      fixture.memberships["alpha-branch"]?.reverse();
       const reordered = send(confirming, observed(fixture)).model;
       const cancelled = send(reordered, key("escape")).model;
       expect(cancelled.agentNav.scrollOffset).toBe(0);
@@ -876,8 +1010,8 @@ describe("agents viewport", () => {
     expect(selectedPane(end)).toBe("%11");
     const selectedRow = statusRow(end, view.selectedIndex);
     expect(selectedRow).toBeLessThan(view.offset + view.viewportRows);
-    expect(selectedRow - 2).toBeGreaterThanOrEqual(view.offset);
-    expect(selectedPane(send(model, key("pagedown")).model)).toBe("%2");
+    expect(selectedRow - 1).toBeGreaterThanOrEqual(view.offset);
+    expect(selectedPane(send(model, key("pagedown")).model)).toBe("%3");
 
     const scrolled = send(end, AppMessage.ScrolledAgents({ delta: -1 })).model;
     expect(scrolled.agentNav.scrollOffset).toBe(view.offset - 1);
@@ -943,8 +1077,10 @@ describe("agents view mouse and header", () => {
     const view = agents();
     const click = agentClick(view, "%2", 1_000);
     const fixture = defaultFixture();
-    fixture.observations.set("%3", observation("%3", "blocked"));
-    const reordered = send(view, observed(fixture)).model;
+    const reordered = send(
+      view,
+      receivedRepos([...fixture.repos].reverse()),
+    ).model;
     expect(agentIndex(reordered, "%2")).toBe(2);
     const clicked = send(reordered, click).model;
     expect(selectedPane(clicked)).toBe("%2");
@@ -1166,6 +1302,7 @@ describe("agent presentation", () => {
     expect(list.items[0]?.title).toBe("Task name");
     expect(new Set(list.items.map((item) => item.id)).size).toBe(2);
     expect(list.items.map((item) => item.repoPath)).toEqual(["/a", "/b"]);
+    expect(list.rows.filter((row) => row.kind === "workspace")).toHaveLength(2);
   });
 
   test("agent pane titles replace C0, DEL, and C1 control characters", () => {

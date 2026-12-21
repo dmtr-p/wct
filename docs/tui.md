@@ -88,16 +88,15 @@ Queue submission reports a queued result until GitHub reports the merge.
 
 ## Agents view
 
-Agents appear in one list across Registered Projects, ordered by state
-(blocked, idle, unknown, working). When working agents appear alongside
-other states, a **Working** divider shows their count and separates them
-at the bottom of the list. Linked panes appear once per project. Each agent
-uses three lines.
+Each Workspace has one header with the project name, branch or detached
+checkout, and associated PR on the right. Each agent below it has two
+indented lines. The first shows the tmux pane title (`pane_title`, also
+`#T`), or **Untitled** if unavailable. The second shows the state, agent
+name, and any observation freshness warning.
 
-1. Project name and branch or detached checkout.
-2. Tmux pane title (`pane_title`, also `#T`), or **Untitled** if unavailable.
-3. State, agent name, and any observation freshness warning, with the
-   associated PR on the right.
+Groups follow project and checkout order. Agents within each group follow
+tmux pane order. Status changes update agents in place. Linked panes appear
+once per project.
 
 The spinner beside **Working** moves while the observation is fresh. A stale
 working agent shows a stationary dot.
@@ -119,9 +118,8 @@ freshness rules, and compatibility.
 
 Use Up/Down to select an agent and Enter, Space, or a double-click to switch
 the selected tmux client to its pane. Home/End and Page Up/Page Down navigate
-the list. Wheel scrolling preserves selection, and state changes that reorder
-the list preserve the scroll position. Selection follows the pane's foreground
-generation across refreshes.
+the list. Wheel scrolling preserves selection. Refreshes preserve the scroll
+position, and selection follows the pane's foreground generation.
 If that generation disappears or is replaced, selection clears. Use navigation
 or click a row to select an agent before jumping to or killing its pane.
 
@@ -132,8 +130,8 @@ and scrolls just enough to show the selected agent if it is off-screen.
 For panes shared by multiple projects, the confirmation stays below the
 selected project's entry.
 
-Long confirmation questions are truncated with an ellipsis to keep the action
-controls visible within the agent viewport.
+On short screens, confirmations can omit the blank line above the actions
+and truncate long questions to keep the controls and close progress visible.
 
 The confirmation names the checkout and pane title, keeps its target fixed
 across refreshes, and closes if that foreground agent exits or is replaced
@@ -145,10 +143,14 @@ to cancel. The confirmation appears below the agent and targets the Workspace
 identified by its project and checkout. Closing uses the shared
 [Workspace shutdown flow](workspace-operations.md), including moving the tmux
 client away and asking separately before force-removing uncommitted changes.
-While the agent is running, close progress appears below the list. When the
-pane disappears, its project and branch or detached checkout stay in the list
-with the current phase or force confirmation underneath. This row has no pane
-actions and disappears when the close finishes or you cancel the prompt.
+After confirmation, one progress line replaces the selected agent's title
+and status. Other agents stay under the same header until their panes exit.
+When the pane disappears, the checkout and PR stay in the list with the
+current phase or force confirmation underneath. During shutdown, the header
+keeps its PR link and ignores pane clicks. Escape cancels only the visible
+wait marked **(Esc cancels)**. While a confirmation is open, Escape applies
+to the dialog.
+The entry disappears when the close finishes or you cancel the force prompt.
 The Agents view stays open, and the Worktrees view retains its selection.
 
 Repository and tmux metadata follow the [TUI refresh loop](tui-refresh.md).

@@ -3,6 +3,7 @@ import type {
   RegistrationId,
   WorkspaceIdentityKey,
 } from "../services/identities";
+import type { PrFacts } from "../services/pr-model";
 import { TmuxClient } from "../services/terminal-attachments";
 import { TmuxSession } from "../services/tmux";
 import type { WorkspaceCloseResult } from "../services/workspace-service";
@@ -23,8 +24,7 @@ interface ShutdownDialogTarget extends WorkspaceDialogTarget {
 
 export interface AgentCloseAnchor {
   readonly id: string;
-  /** Fallback position once shutdown removes the foreground agent. */
-  readonly index: number;
+  readonly pr?: PrFacts;
 }
 
 export type Mode =

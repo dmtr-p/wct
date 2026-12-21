@@ -1,12 +1,13 @@
 import { OpenTuiCommand } from "@effect/ui-opentui";
+import type { WorkspaceIdentityKey } from "../../../services/identities";
 import { prIdentity } from "../../../services/pr-model";
-import { AGENT_ROWS, type AgentListItem } from "../../agent-view";
 import { isConfirmMode } from "../../confirm";
 import { detectDoubleClick } from "../../input/mouse";
 import { closeRetentionMessage, lifecycleIdentityKey } from "../../lifecycle";
 import {
   openPrActivation,
   scrollRangeToKeepVisible,
+  worktreeExpansionKey,
   worktreeLabel,
 } from "../../tree-helpers";
 import { Mode } from "../../types";
@@ -88,11 +89,21 @@ function revealAgent(
   offset = view.offset,
 ) {
   const start = view.rows.findIndex(
-    (row) => row.kind === "agent" && row.itemIndex === index,
+    (row) =>
+      (row.kind === "agent" || row.kind === "closeProgress") &&
+      row.itemIndex === index,
   );
   if (start < 0) return offset;
+  const end = view.rows[start]?.kind === "closeProgress" ? start : start + 1;
+  // Include the branch when it fits without clipping the selected pane.
+  const header = view.rows.findLastIndex(
+    (row, i) => i < start && row.kind === "workspace",
+  );
   return scrollRangeToKeepVisible(
-    { start, end: start + AGENT_ROWS - 1 },
+    {
+      start: header >= 0 && end - header < view.viewportRows ? header : start,
+      end,
+    },
     offset,
     view.viewportRows,
   );
@@ -109,10 +120,26 @@ function selectAgent(model: AppModel, index: number): AppModel {
   };
 }
 
-function openAgentPr(model: AppModel, item: AgentListItem): Transition {
-  return item.pr
-    ? activateDetail(model, openPrActivation(item.repoPath, item.pr))
-    : to(model);
+function openAgentPr(
+  model: AppModel,
+  workspaceKey: WorkspaceIdentityKey,
+  prKey?: string,
+): Transition {
+  const view = derive(model).agentView;
+  const header = view.rows.find(
+    (row) => row.kind === "workspace" && row.workspaceKey === workspaceKey,
+  );
+  const item = header?.kind === "workspace" ? header.workspace : undefined;
+  if (
+    !view.viewportRows ||
+    !item?.pr ||
+    (prKey !== undefined && prIdentity(item.pr) !== prKey)
+  )
+    return to(model);
+  return activateDetail(
+    { ...model, lastClick: null },
+    openPrActivation(item.repoPath, item.pr),
+  );
 }
 
 function handleAgentKey(model: AppModel, key: string): Transition {
@@ -127,22 +154,24 @@ function handleAgentKey(model: AppModel, key: string): Transition {
   if (key === "home") return to(selectAgent(model, 0));
   if (key === "end") return to(selectAgent(model, last));
   if (key === "pageup" || key === "pagedown") {
-    const delta = Math.max(1, Math.floor(view.viewportRows / AGENT_ROWS));
-    return to(
-      selectAgent(
-        model,
-        Math.max(
-          0,
-          Math.min(
-            last,
-            view.selectedIndex + (key === "pageup" ? -delta : delta),
-          ),
-        ),
-      ),
+    const starts = view.rows.flatMap((row, i) =>
+      (row.kind === "agent" && row.part === "title") ||
+      (row.kind === "closeProgress" && row.itemIndex !== undefined)
+        ? [i]
+        : [],
     );
+    const direction = key === "pageup" ? -1 : 1;
+    let index = Math.max(0, view.selectedIndex);
+    const origin = starts[index] ?? 0;
+    while (starts[index + direction] !== undefined) {
+      index += direction;
+      if (Math.abs((starts[index] ?? origin) - origin) >= view.viewportRows)
+        break;
+    }
+    return to(selectAgent(model, index));
   }
   if (!selected) return to(model);
-  if (key === "p") return openAgentPr(model, selected);
+  if (key === "p") return openAgentPr(model, worktreeExpansionKey(selected));
   if (key === "return" || key === "space")
     return jumpToPane(clearError(model), selected.paneId, true);
   if (key === "x") {
@@ -256,6 +285,13 @@ function clickAgentRow(
   const itemIndex = view.items.findIndex((entry) => entry.id === itemId);
   const item = view.items[itemIndex];
   if (!item || view.viewportRows <= 0) return to(model);
+  // A queued click may arrive after the pane was replaced by close progress.
+  if (
+    !view.rows.some(
+      (row) => row.kind === "agent" && row.itemIndex === itemIndex,
+    )
+  )
+    return to(model);
   const selected = selectAgent(model, itemIndex);
   const detection = detectDoubleClick(model.lastClick, item.id, at);
   const next = { ...selected, lastClick: detection.history };
@@ -279,13 +315,9 @@ export const inputHandlers = {
       ? model
       : navigate({ ...model, lastClick: null }, { type: "wheel", delta }),
   ClickedAgentRow: (model, { itemId, at }) => clickAgentRow(model, itemId, at),
-  ClickedAgentPr: (model, { itemId, prKey }) => {
+  ClickedAgentPr: (model, { workspaceKey, prKey }) => {
     if (model.quitting || !model.agentsView || !isTreeMode(model)) return model;
-    const view = derive(model).agentView;
-    const item = view.items.find((entry) => entry.id === itemId);
-    if (!view.viewportRows || !item?.pr || prIdentity(item.pr) !== prKey)
-      return model;
-    return openAgentPr({ ...model, lastClick: null }, item);
+    return openAgentPr(model, workspaceKey, prKey);
   },
   HoveredAgentRow: (model, { itemId, pr }) => ({
     ...model,
@@ -354,14 +386,12 @@ export function reconcileAgentNavigation(model: AppModel): AppModel {
       // The dialog takes priority when it cannot fit alongside its agent.
       const above = view.rows[start - 1];
       const base =
-        above?.kind === "agent" && above.itemIndex === view.selectedIndex
+        (above?.kind === "agent" || above?.kind === "closeProgress") &&
+        above.itemIndex === view.selectedIndex
           ? revealAgent(view, view.selectedIndex)
           : view.offset;
-      const includeHeader =
-        above?.kind === "closingWorkspace" &&
-        end - start + 2 <= view.viewportRows;
       scrollOffset = scrollRangeToKeepVisible(
-        { start: includeHeader ? start - 1 : start, end },
+        { start: start - view.confirmationContextRows, end },
         base,
         view.viewportRows,
       );

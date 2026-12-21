@@ -4,14 +4,15 @@ import type { WorkspaceIdentityKey } from "../services/identities";
 import type { PrFacts } from "../services/pr-model";
 import { worktreeSessionName } from "../services/session-identity";
 import type { TmuxPaneInfo } from "../services/tmux";
+import type { AgentCloseMode } from "./confirm";
 import {
   type LifecycleEntry,
-  type LifecyclePhase,
   workspaceIdentityKey,
   worktreeLifecycleTarget,
 } from "./lifecycle";
 import type { PrTone } from "./pr-status";
-import type { AgentCloseAnchor, RepoInfo } from "./types";
+import { compareWorktreeOrder, worktreeExpansionKey } from "./tree-helpers";
+import type { RepoInfo } from "./types";
 import { terminalSingleLine } from "./utils/truncate";
 
 export interface AgentListItem {
@@ -28,9 +29,7 @@ export interface AgentListItem {
   pr?: PrFacts;
 }
 
-const priority = { blocked: 0, idle: 1, unknown: 2, working: 3 };
-const agentParts = ["workspace", "title", "status"] as const;
-export const AGENT_ROWS = agentParts.length;
+const agentParts = ["title", "status"] as const;
 export const AGENT_SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 
 export function isLiveWorkingAgent(item: AgentListItem): boolean {
@@ -59,48 +58,131 @@ export function agentPrLabel(
 }
 
 export type AgentWorkspace = Pick<
-  LifecycleEntry,
-  "project" | "branch" | "worktreePath" | "isDetached"
+  AgentListItem,
+  "repoPath" | "project" | "branch" | "worktreePath" | "isDetached" | "pr"
 >;
 
 export type AgentListRow =
-  | { kind: "workingHeader"; count: number }
+  | {
+      kind: "workspace";
+      workspaceKey: WorkspaceIdentityKey;
+      workspace: AgentWorkspace;
+      /** A shared header cannot target a specific pane. */
+      itemIndex?: number;
+    }
   | { kind: "agent"; itemIndex: number; part: (typeof agentParts)[number] }
-  | { kind: "closingWorkspace"; itemId: string; workspace: AgentWorkspace }
-  | { kind: "closeProgress"; phase: LifecyclePhase }
+  | {
+      kind: "closeProgress";
+      entry: LifecycleEntry;
+      itemId: string;
+      itemIndex?: number;
+    }
   | { kind: "confirmation"; partIndex: number };
 
-/** Keep the checkout in the visual list without retaining an actionable pane. */
-export function insertClosingWorkspace(
-  rows: AgentListRow[],
-  anchor: AgentCloseAnchor,
-  workspace: AgentWorkspace,
-  phase?: LifecyclePhase,
-): AgentListRow[] {
-  const next = rows.findIndex(
-    (row) => row.kind === "agent" && row.itemIndex === anchor.index,
+/** Empty checkouts still have a position in the current repository scan. */
+function closingWorkspaceIndex(
+  rows: readonly AgentListRow[],
+  repos: readonly RepoInfo[],
+  mode: AgentCloseMode,
+): number {
+  const repoIndex = repos.findIndex((repo) => repo.repoPath === mode.repoPath);
+  const repo = repos[repoIndex];
+  if (!repo) return rows.length;
+  const laterRepos = new Set(
+    repos.slice(repoIndex + 1).map((item) => item.repoPath),
   );
-  const index = next < 0 ? rows.length : next;
-  const retained: AgentListRow[] = [
-    { kind: "closingWorkspace", itemId: anchor.id, workspace },
-  ];
-  if (phase) retained.push({ kind: "closeProgress", phase });
-  return [...rows.slice(0, index), ...retained, ...rows.slice(index)];
+  const order = new Map(repo.worktrees.map((wt, index) => [wt.path, index]));
+  const position = order.get(mode.worktreePath);
+  const next = rows.findIndex((row) => {
+    if (row.kind !== "workspace") return false;
+    const { repoPath, worktreePath, branch } = row.workspace;
+    if (repoPath !== mode.repoPath) return laterRepos.has(repoPath);
+    const other = order.get(worktreePath);
+    if (position !== undefined && other !== undefined) return other > position;
+    // Validation may already have removed the checkout from the scan.
+    return (
+      compareWorktreeOrder(
+        {
+          branch,
+          path: worktreePath,
+          isMainWorktree: worktreePath === repoPath,
+        },
+        {
+          branch: mode.branch,
+          path: mode.worktreePath,
+          isMainWorktree: mode.worktreePath === repo.repoPath,
+        },
+      ) > 0
+    );
+  });
+  return next < 0 ? rows.length : next;
 }
 
-export function insertAgentConfirmationRows(
+/** Keep one header even when the closing pane exits before its siblings. */
+export function insertClosingWorkspace(
   rows: AgentListRow[],
+  items: AgentListItem[],
+  repos: readonly RepoInfo[],
+  mode: AgentCloseMode,
+  prData: ReadonlyMap<WorkspaceIdentityKey, PrFacts>,
+  entry?: LifecycleEntry,
+): AgentListRow[] {
+  const { agentAnchor: anchor, workspaceKey } = mode;
+  const result = rows.slice();
+  const itemIndex = items.findIndex(
+    (item) =>
+      item.id === anchor.id && worktreeExpansionKey(item) === workspaceKey,
+  );
+  let header = result.findIndex(
+    (row) => row.kind === "workspace" && row.workspaceKey === workspaceKey,
+  );
+  // The last scan can drop the PR association before validation finishes.
+  const workspace = { ...mode, pr: prData.get(workspaceKey) ?? anchor.pr };
+  const existing = header >= 0;
+  if (!existing) header = closingWorkspaceIndex(rows, repos, mode);
+  // A closing header keeps its PR link but no longer targets a tmux pane.
+  result.splice(header, existing ? 1 : 0, {
+    kind: "workspace",
+    workspaceKey,
+    workspace,
+  });
+  if (entry) {
+    const title = result.findIndex(
+      (row) => row.kind === "agent" && row.itemIndex === itemIndex,
+    );
+    const progress: AgentListRow = {
+      kind: "closeProgress",
+      entry,
+      itemId: anchor.id,
+      itemIndex: itemIndex < 0 ? undefined : itemIndex,
+    };
+    if (title < 0) result.splice(header + 1, 0, progress);
+    else result.splice(title, agentParts.length, progress);
+  }
+  return result;
+}
+
+export function agentConfirmationAnchor(
+  rows: readonly AgentListRow[],
   itemIndex: number,
   itemId: string,
-  rowCount: number,
-): AgentListRow[] {
-  const anchor = rows.findIndex(
+  retainedKey?: WorkspaceIdentityKey,
+): number {
+  return rows.findLastIndex(
     (row) =>
       (row.kind === "agent" &&
         row.itemIndex === itemIndex &&
         row.part === "status") ||
-      (row.kind === "closingWorkspace" && row.itemId === itemId),
+      (row.kind === "workspace" && row.workspaceKey === retainedKey) ||
+      (row.kind === "closeProgress" && row.itemId === itemId),
   );
+}
+
+export function insertAgentConfirmationRows(
+  rows: AgentListRow[],
+  anchor: number,
+  rowCount: number,
+): AgentListRow[] {
   // A pane kill can still be pending after its agent disappears.
   const insertionIndex = anchor < 0 ? rows.length : anchor + 1;
   const confirmationRows: AgentListRow[] = Array.from(
@@ -120,7 +202,7 @@ export function buildAgentList(
   panes: ReadonlyMap<string, readonly TmuxPaneInfo[]>,
   prData?: ReadonlyMap<WorkspaceIdentityKey, PrFacts>,
 ): { items: AgentListItem[]; rows: AgentListRow[] } {
-  const items: AgentListItem[] = [];
+  const agents: AgentListItem[] = [];
   const rows: AgentListRow[] = [];
   for (const repo of repos) {
     const seen = new Set<string>();
@@ -136,7 +218,7 @@ export function buildAgentList(
         const observation = snapshot.observations.get(paneId);
         if (!observation || seen.has(paneId)) continue;
         seen.add(paneId);
-        items.push({
+        agents.push({
           id: JSON.stringify([repo.repoPath, paneId, observation.generation]),
           paneId,
           project: terminalSingleLine(repo.project),
@@ -152,13 +234,23 @@ export function buildAgentList(
       }
     }
   }
-  items.sort((a, b) => priority[a.state] - priority[b.state]);
-  const workingStart = items.findIndex((item) => item.state === "working");
-  for (const itemIndex of items.keys()) {
-    if (itemIndex > 0 && itemIndex === workingStart)
-      rows.push({ kind: "workingHeader", count: items.length - itemIndex });
-    for (const part of agentParts)
-      rows.push({ kind: "agent", itemIndex, part });
+  // Preserve checkout and pane order when observations change state.
+  const items: AgentListItem[] = [];
+  const groups = Map.groupBy(agents, (item) => worktreeExpansionKey(item));
+  for (const [workspaceKey, group] of groups) {
+    const workspace = group[0];
+    if (!workspace) continue;
+    rows.push({
+      kind: "workspace",
+      workspaceKey,
+      workspace,
+      itemIndex: group.length === 1 ? items.length : undefined,
+    });
+    for (const item of group) {
+      const itemIndex = items.push(item) - 1;
+      for (const part of agentParts)
+        rows.push({ kind: "agent", itemIndex, part });
+    }
   }
   return { items, rows };
 }

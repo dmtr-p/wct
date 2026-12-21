@@ -1,4 +1,5 @@
 import type { WorkspaceIdentityKey } from "../../../services/identities";
+import type { AgentListItem } from "../../agent-view";
 import { type ConfirmMode, isAgentClose, isConfirmMode } from "../../confirm";
 import {
   closeRetentionMessage,
@@ -845,7 +846,7 @@ export const actionHandlers = {
 
 export function closeWorktreeForAgent(
   model: AppModel,
-  item: { repoPath: string; worktreePath: string; branch: string; id: string },
+  item: AgentListItem,
 ): Transition {
   const repo = model.repos.find(
     (candidate) => candidate.repoPath === item.repoPath,
@@ -856,6 +857,6 @@ export function closeWorktreeForAgent(
   if (!repo || !worktree) return to(model);
   return handleCloseWorktree(clearError(model), repo, worktree, {
     id: item.id,
-    index: derive(model).agentView.selectedIndex,
+    pr: item.pr,
   });
 }

@@ -108,7 +108,7 @@ function blank(frame: string, from: number) {
 }
 
 describe("agents view rendering", () => {
-  test("renders three lines per agent and labels the header toggle", async () => {
+  test("renders one checkout header above its agents and labels the header toggle", async () => {
     const frames = await run(agentModel(), (app) =>
       Effect.gen(function* () {
         const worktrees = app.captureFrame();
@@ -128,26 +128,77 @@ describe("agents view rendering", () => {
     expect(lines(frames.agents)[0]).toContain("[Worktrees]");
     expect(
       lines(frames.agents)
-        .slice(2, 12)
+        .slice(2, 10)
         .map((line) => line.trim()),
     ).toEqual([
       "alpha \uf418 alpha-branch",
       "Add agents view toggle | wct",
       "◉ Blocked · Claude",
-      "alpha \uf418 alpha-branch",
       "Fix navigation",
       "○ Idle · Codex",
-      expect.stringMatching(/^─ Working \(1\) ─+$/),
       "beta \uf418 beta-branch",
       "Review changes",
       "⠋ Working · Claude",
     ]);
+    expect(frames.agents).not.toContain("─ Working");
+    expect(lines(frames.agents)[5]).toMatch(/^   Fix navigation/);
     expect(frames.agents).not.toContain("%1");
     expect(frames.agents).not.toContain("empty");
     expect(frames.next).toBe(frames.agents.replace("⠋", "⠙"));
   });
 
-  test("hover marks all three lines without moving text or underlining the title", async () => {
+  test("a shared PR opens from either agent and stays on one header during close", async () => {
+    const fixture = defaultFixture();
+    fixture.panes["beta-branch"] = [
+      pane("%3", "Review changes"),
+      pane("%4", "Check tests"),
+    ];
+    fixture.memberships["beta-branch"] = ["%3", "%4"];
+    fixture.observations.set("%4", observation("%4", "working"));
+    const model = send(
+      withAgentPr(agentModel(fixture), prFacts()),
+      key("g"),
+      key("end"),
+    ).model;
+    const originalRow = await run(model, (app, issued) =>
+      Effect.gen(function* () {
+        const frame = app.captureFrame();
+        expect(frame.match(/beta-branch/g)).toHaveLength(1);
+        expect(frame.match(/#42/g)).toHaveLength(1);
+        const header = rowOf(frame, "beta-branch");
+        expect(lines(frame)[header]).toContain("#42");
+        expect(rowOf(frame, "Review changes")).toBe(header + 1);
+        expect(rowOf(frame, "Check tests")).toBe(header + 3);
+        yield* clickLabel(app, "#42");
+        yield* app.pressKey("p");
+        yield* app.pressArrow("up");
+        yield* app.pressKey("p");
+        expect(issued).toEqual([
+          "wct/tui/OpenPrInBrowser",
+          "wct/tui/OpenPrInBrowser",
+          "wct/tui/OpenPrInBrowser",
+        ]);
+        return header;
+      }),
+    );
+    const submitted = send(model, key("c"), key("enter")).model;
+    const [id] = submitted.lifecycle.keys();
+    if (!id) throw new Error("no lifecycle entry");
+    const moved = send(
+      submitted,
+      AppMessage.MovedClientAway({ key: id }),
+    ).model;
+    const closing = await run(moved, (app) =>
+      Effect.succeed(app.captureFrame()),
+    );
+    expect(closing.match(/beta-branch/g)).toHaveLength(1);
+    expect(closing.match(/#42/g)).toHaveLength(1);
+    expect(rowOf(closing, "Review changes")).toBe(originalRow + 1);
+    expect(rowOf(closing, "Preparing Workspace…")).toBe(originalRow + 3);
+    expect(closing).not.toContain("Check tests");
+  });
+
+  test("hover marks a single-agent checkout without moving text or underlining the title", async () => {
     const fixture = defaultFixture();
     fixture.panes["alpha-branch"] = [pane("%1", "✳ Claude Code")];
     fixture.panes["beta-branch"] = [pane("%3", "Review Claude Code changes")];
@@ -166,10 +217,10 @@ describe("agents view rendering", () => {
         const title = app.setup
           .captureSpans()
           .lines[row]?.spans.find((span) => span.text.includes("Review"));
-        const link = yield* over(model.width - 1, row + 1);
+        const link = yield* over(model.width - 1, row - 1);
         const pr = app.setup
           .captureSpans()
-          .lines[row + 1]?.spans.find((span) => span.text.includes("#42"));
+          .lines[row - 1]?.spans.find((span) => span.text.includes("#42"));
         const current = app.root.model();
         const cleared = yield* over(4, 0);
         return {
@@ -186,7 +237,7 @@ describe("agents view rendering", () => {
     expect(result.frame).toContain("✳ Claude");
     expect(
       lines(result.hover)
-        .slice(9, 12)
+        .slice(7, 10)
         .map((line) => line[0]),
     ).toEqual(["▎", "▎", "▎"]);
     expect(result.hover.replaceAll("▎", " ")).toBe(result.frame);
@@ -223,7 +274,7 @@ describe("agents view rendering", () => {
         };
       }),
     );
-    expect(result.line).toMatch(/Working · Claude +\uf419 #42$/);
+    expect(result.line).toMatch(/beta \uf418 beta-branch +\uf419 #42$/);
     expect(result.line?.length).toBe(32);
     expect(result.issued).toEqual([
       "wct/tui/OpenPrInBrowser",
@@ -233,23 +284,24 @@ describe("agents view rendering", () => {
     expect(result.after).toBe("%3");
   });
 
-  test("a PR hover follows the same agent when a state change moves its row", async () => {
+  test("a PR stays under the pointer when its agent becomes blocked", async () => {
     const model = send(withAgentPr(agentModel(), prFacts()), key("g")).model;
     const target = derive(model).agentView.items[2];
     if (!target) throw new Error("missing beta agent");
     const fixture = defaultFixture();
+    fixture.observations.set("%1", observation("%1", "idle"));
     fixture.observations.set("%3", observation("%3", "blocked"));
-    const reordered = send(
+    const refreshed = send(
       model,
       AppMessage.HoveredAgentRow({ itemId: target.id, pr: true }),
       observed(fixture),
     ).model;
-    const frame = await run(reordered, (app) =>
+    const frame = await run(refreshed, (app) =>
       Effect.succeed(app.setup.captureSpans()),
     );
     const pr = frame.lines[7]?.spans.find((span) => span.text.includes("#42"));
     expect((pr?.attributes ?? 0) & TextAttributes.UNDERLINE).toBeTruthy();
-    expect(frame.lines[11]?.spans.some((span) => span.text.includes("▎"))).toBe(
+    expect(frame.lines[2]?.spans.some((span) => span.text.includes("▎"))).toBe(
       false,
     );
   });
@@ -277,7 +329,7 @@ describe("agents view rendering", () => {
     },
   );
 
-  test("a missing title and a long PR number keep their own lines on a narrow terminal", async () => {
+  test("a narrow checkout line keeps the full PR number and leaves the status line free", async () => {
     const fixture = defaultFixture();
     fixture.panes["beta-branch"] = [pane("%3", "  ")];
     const model = withAgentPr(
@@ -287,8 +339,9 @@ describe("agents view rendering", () => {
     const frame = await run(send(model, key("g")).model, (app) =>
       Effect.succeed(app.captureFrame()),
     );
-    expect(lines(frame)[10]?.trim()).toBe("Untitled");
-    expect(lines(frame)[11]).toMatch(/⠋.* ↗ #123456$/);
+    expect(lines(frame)[7]?.trim()).toBe("b… ⎇ b… ↗ #123456");
+    expect(lines(frame)[8]?.trim()).toBe("Untitled");
+    expect(lines(frame)[9]?.trim()).toBe("⠋ Claude");
   });
 
   test("shows an empty state when no agents run", async () => {
@@ -491,7 +544,7 @@ describe("agents view rendering", () => {
       expect(agentsHeader).toMatch(/\[(?:Worktrees|W)\]/);
       expect(agentsHeader.trimEnd().length).toBeLessThanOrEqual(columns);
       expect(lines(result.agents)[2]?.trim()).toContain("alpha \uf418 alpha");
-      expect(result.selected).toEqual(["%1", "%1", "%1", "%2", "%2", "%2"]);
+      expect(result.selected).toEqual(["%1", "%1", "%1", "%2", "%2", "%3"]);
       expect(result.add).toBeGreaterThan(0);
       expect(result.missed).toBe("Navigate");
       expect(result.opened).toBe("AddProjectModal");
@@ -519,14 +572,26 @@ describe("agents view rendering", () => {
     await run(closing, (app) =>
       Effect.gen(function* () {
         const frame = app.captureFrame();
-        expect(frame).toContain("alpha / alpha-branch: Down: Stop containers…");
+        expect(frame).not.toContain("Add agents view toggle");
+        expect(frame).not.toContain("Blocked · Claude");
+        expect(frame).toContain("Fix navigation");
+        expect(frame).toContain("Idle · Codex");
         expect(frame.match(/Down: Stop containers/g)).toHaveLength(1);
         expect(frame).not.toContain("Esc cancels");
 
         const header = "alpha \uf418 alpha-branch";
         const originalRow = rowOf(frame, header);
+        expect(rowOf(frame, "Down: Stop containers…")).toBe(originalRow + 1);
         const observations = new Map(fixture.observations);
         observations.delete("%1");
+        app.root.send(
+          observed({ ...fixture, observations: new Map(observations) }),
+        );
+        yield* app.settle;
+        const sibling = app.captureFrame();
+        expect(sibling.match(/alpha-branch/g)).toHaveLength(1);
+        expect(rowOf(sibling, "Down: Stop containers…")).toBe(originalRow + 1);
+        expect(rowOf(sibling, "Fix navigation")).toBe(originalRow + 2);
         observations.delete("%2");
         app.root.send(observed({ ...fixture, observations }));
         yield* app.settle;
@@ -570,6 +635,102 @@ describe("agents view rendering", () => {
     );
   });
 
+  test("a closing agent keeps its clickable PR on the checkout line after pane exit", async () => {
+    const fixture = defaultFixture();
+    const submitted = send(
+      withAgentPr(
+        { ...agentModel(fixture, { width: 32, height: 8 }), nerdFont: false },
+        prFacts({ number: 123456 }),
+      ),
+      key("g"),
+      key("end"),
+      key("c"),
+      key("enter"),
+    ).model;
+    const [id] = submitted.lifecycle.keys();
+    if (!id) throw new Error("no lifecycle entry");
+    const closing = send(
+      submitted,
+      AppMessage.MovedClientAway({ key: id }),
+      AppMessage.ChangedLifecyclePhase({
+        key: id,
+        phase: { _tag: "StoppingTmuxSession" },
+      }),
+    ).model;
+    await run(closing, (app, issued) =>
+      Effect.gen(function* () {
+        for (const live of [true, false]) {
+          if (!live) {
+            app.root.send(observed({ ...fixture, observations: new Map() }));
+            app.root.send(
+              AppMessage.ChangedPrState({
+                state: { ...closing.pr, associations: new Map() },
+              }),
+            );
+            yield* app.settle;
+          }
+          const frame = app.captureFrame();
+          const header = rowOf(frame, "beta ⎇ beta-branch");
+          expect(lines(frame)[header]).toMatch(
+            /beta ⎇ beta-branch +↗ #123456$/,
+          );
+          expect(rowOf(frame, "Stopping tmux session…")).toBe(header + 1);
+          expect(frame).not.toContain("Review changes");
+          expect(frame).not.toContain("Working · Claude");
+          expect(frame.match(/#123456/g)).toHaveLength(1);
+          yield* app.click(4, header);
+          yield* app.click(4, header);
+          expect(app.root.model()?.lastClick).toBeNull();
+          yield* clickLabel(app, "#123456");
+        }
+        expect(issued).toEqual([
+          "wct/tui/OpenPrInBrowser",
+          "wct/tui/OpenPrInBrowser",
+        ]);
+      }),
+    );
+  });
+
+  test("a kill prompt keeps the closing pane's progress and header on a 32×8 screen", async () => {
+    const submitted = send(
+      agentModel(defaultFixture(), { width: 32, height: 8 }),
+      key("g"),
+      key("end"),
+      key("c"),
+      key("enter"),
+    ).model;
+    const [id] = submitted.lifecycle.keys();
+    if (!id) throw new Error("no lifecycle entry");
+    const waiting = send(
+      submitted,
+      AppMessage.MovedClientAway({ key: id }),
+      AppMessage.ChangedLifecyclePhase({
+        key: id,
+        phase: {
+          _tag: "Waiting",
+          mainRepoPath: `${ROOT}/beta`,
+          branch: "beta-branch",
+        },
+      }),
+    ).model;
+    await run(waiting, (app) =>
+      Effect.gen(function* () {
+        expect(app.captureFrame()).toContain("(Esc cancels)");
+        yield* app.pressKey("x");
+        const frame = app.captureFrame();
+        expect(rowOf(frame, "beta-branch")).toBe(2);
+        expect(rowOf(frame, "Waiting")).toBe(3);
+        expect(rowOf(frame, "Kill Pane")).toBe(4);
+        expect(frame).not.toContain("Esc cancels");
+        expect(frame).toContain("enter:confirm");
+        expect(frame).toContain("esc:cancel");
+        expect(blank(frame, 8)).toBe(true);
+        yield* app.pressEscape;
+        expect(app.captureFrame()).toContain("(Esc cancels)");
+      }),
+    );
+  });
+
   test("a force close after shutdown removed every agent fits a 32×8 screen", async () => {
     const fixture = defaultFixture();
     const submitted = send(
@@ -603,5 +764,15 @@ describe("agents view rendering", () => {
     expect(frame).toContain("enter:force close");
     expect(frame).toContain("esc:cancel");
     expect(blank(frame, 8)).toBe(true);
+    const forced = send(blocked, key("enter")).model;
+    const pending = await run(forced, (app) =>
+      Effect.succeed(app.captureFrame()),
+    );
+    expect(rowOf(pending, "beta-branch")).toBe(2);
+    expect(rowOf(pending, "Preparing Workspace…")).toBe(3);
+    expect(rowOf(pending, "Force Close Worktree")).toBe(4);
+    expect(pending).toContain("enter:force close");
+    expect(pending).toContain("esc:cancel");
+    expect(blank(pending, 8)).toBe(true);
   });
 });

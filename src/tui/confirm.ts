@@ -27,12 +27,14 @@ export function isConfirmMode(mode: Mode): mode is ConfirmMode {
   );
 }
 
-export function isAgentClose(mode: Mode | null | undefined): mode is Extract<
+export type AgentCloseMode = Extract<
   Mode,
   { type: "ConfirmClose" | "ConfirmCloseForce" }
-> & {
-  agentAnchor: AgentCloseAnchor;
-} {
+> & { agentAnchor: AgentCloseAnchor };
+
+export function isAgentClose(
+  mode: Mode | null | undefined,
+): mode is AgentCloseMode {
   return (
     (mode?.type === "ConfirmClose" || mode?.type === "ConfirmCloseForce") &&
     mode.agentAnchor !== undefined
@@ -98,6 +100,10 @@ export function confirmModalRowCount(
   mode: ConfirmMode,
   width: number,
   maxQuestionRows?: number,
+  compact = false,
 ): number {
-  return confirmationQuestionLines(mode, width, maxQuestionRows).length + 4;
+  return (
+    confirmationQuestionLines(mode, width, maxQuestionRows).length +
+    (compact ? 3 : 4)
+  );
 }

@@ -265,7 +265,7 @@ it.effect(
       });
       const messages = yield* h.run(jumpToPane(agentClient, "%42", target));
       expect((yield* h.calls).switched).toEqual(["$7:.%42"]);
-      expect(messages.at(-1)).toMatchObject({ ok: true, report: true });
+      expect(messages.at(-1)).toMatchObject({ ok: true, agentTarget: target });
     }),
 );
 

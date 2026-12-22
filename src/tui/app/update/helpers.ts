@@ -89,6 +89,23 @@ export function claimLifecycle(
     return {
       refused: withError(model, lifecycleBusyMessage(entry.branch, held.phase)),
     };
+  // The jump already passed its lifecycle check. A claim must not overtake
+  // the asynchronous tmux switch, even if the user changed views meanwhile.
+  if (
+    model.pendingAgentJumps.some(
+      (target) =>
+        target.mainRepoPath === entry.repoPath &&
+        (entry.worktreePath === undefined
+          ? target.branch === entry.branch
+          : target.worktreePath === entry.worktreePath),
+    )
+  )
+    return {
+      refused: withError(
+        model,
+        `Switching to a pane in '${entry.branch}' — retry after the jump finishes`,
+      ),
+    };
   return {
     key,
     model: {

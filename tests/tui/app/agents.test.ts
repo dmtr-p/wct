@@ -7,7 +7,10 @@ import {
   type WorkspaceIdentityKey,
   worktreeIdentityKey,
 } from "../../../src/services/identities";
-import { workspaceSessionName } from "../../../src/services/session-identity";
+import {
+  workspaceSessionName,
+  type WorkspaceSessionTarget,
+} from "../../../src/services/session-identity";
 import type { WorkspaceCloseResult } from "../../../src/services/workspace-service";
 import { agentPrLabel, buildAgentList } from "../../../src/tui/agent-view";
 import { workspaceAgentSummaries } from "../../../src/tui/agents";
@@ -48,6 +51,14 @@ function agents(model = agentModel()): AppModel {
 
 function jumpTarget(transition: ReturnType<typeof send>) {
   return commandArgs<{ paneId: string }>(transition, JUMP).paneId;
+}
+
+function completedJump(jump: ReturnType<typeof send>, ok: boolean) {
+  const { agentTarget } = commandArgs<{ agentTarget: WorkspaceSessionTarget }>(
+    jump,
+    JUMP,
+  );
+  return AppMessage.CompletedPaneJump({ ok, agentTarget });
 }
 
 function agentClick(model: AppModel, paneId: string, at: number) {
@@ -248,12 +259,9 @@ describe("agents view navigation", () => {
   });
 
   test("a failed jump reports the error and ends the tracked work", () => {
-    const jumped = send(agents(), key("enter")).model;
-    expect(jumped.work).toBe(1);
-    const failed = send(
-      jumped,
-      AppMessage.CompletedPaneJump({ ok: false, report: true }),
-    ).model;
+    const jump = send(agents(), key("enter"));
+    expect(jump.model.work).toBe(1);
+    const failed = send(jump.model, completedJump(jump, false)).model;
     expect(failed.work).toBe(0);
     expect(failed.actionError?.message).toBe("Could not switch to agent pane");
   });
@@ -531,6 +539,58 @@ describe("agent pane kill", () => {
 
 describe("agent Workspace close", () => {
   const BETA_PATH = `${BETA}/beta-branch`;
+
+  test.each(["Agents", "Worktrees"])(
+    "a close from %s cannot claim the Workspace until its last agent jump finishes",
+    (view) => {
+      const first = send(agents(), key("enter"));
+      const second = send(first.model, key("down"), key("space"));
+      const model =
+        view === "Agents"
+          ? second.model
+          : send(second.model, key("g"), key("down")).model;
+      const blocked = send(model, key("c"), key("enter"));
+      expect(blocked.commands).toEqual([]);
+      expect(blocked.model.lifecycle.size).toBe(0);
+      expect(blocked.model.confirmPending).toBeNull();
+      expect(blocked.model.mode).toMatchObject({
+        type: "ConfirmClose",
+        repoPath: ALPHA,
+      });
+      expect(blocked.model.actionError?.message).toContain(
+        "retry after the jump",
+      );
+
+      const retry = send(
+        blocked.model,
+        completedJump(second, true),
+        key("enter"),
+      );
+      expect(retry.commands).toEqual([]);
+      expect(retry.model.work).toBe(1);
+      const closed = send(
+        retry.model,
+        completedJump(first, false),
+        key("enter"),
+      );
+      expect(commandNames(closed)).toEqual([RUN]);
+      expect(closed.model.work).toBe(0);
+      expect(closed.model.actionError).toBeNull();
+    },
+  );
+
+  test("a pending jump only blocks the destination checkout", () => {
+    const fixture: AgentFixture = {
+      ...defaultFixture(),
+      repos: [project("alpha", [`${ALPHA}/one`, `${ALPHA}/two`])],
+      memberships: { one: ["%1"], two: ["%2"] },
+    };
+    const jump = send(agents(agentModel(fixture)), key("enter"));
+    const close = send(jump.model, key("down"), key("c"), key("enter"));
+    expect(commandArgs(close, RUN)).toMatchObject({
+      request: { kind: "close", worktreePath: `${ALPHA}/two` },
+    });
+  });
 
   test.each(["keyboard", "mouse"] as const)(
     "%s close targets the selected agent's Workspace and keeps the Worktrees selection",
@@ -1144,7 +1204,7 @@ describe("quit with agent actions in flight", () => {
               attempt: commandArgs<{ attempt: number }>(pending, KILL).attempt,
               outcome: "killed",
             })
-          : AppMessage.CompletedPaneJump({ ok: true, report: true }),
+          : completedJump(pending, true),
       );
       expect(commandNames(done)).toEqual(["OpenTuiCommand.quit"]);
       expect(done.model.reports).toEqual([]);

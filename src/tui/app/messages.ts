@@ -105,7 +105,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   CompletedHandoff: { messages: Schema.Array(Schema.String) },
   CompletedSessionSwitch: { error: Schema.NullOr(Schema.String) },
-  CompletedPaneJump: { ok: Schema.Boolean, report: Schema.Boolean },
+  CompletedPaneJump: {
+    ok: Schema.Boolean,
+    agentTarget: Schema.optional(WorkspaceSessionTarget),
+  },
   CompletedPaneZoom: {},
   CompletedPrOpen: { error: Schema.NullOr(Schema.String) },
   CompletedPaneKill: {

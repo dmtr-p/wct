@@ -1,6 +1,7 @@
 import type { AgentSnapshot } from "../../services/agent-service";
 import { emptyAgentSnapshot } from "../../services/agent-service";
 import type { WorkspaceIdentityKey } from "../../services/identities";
+import type { WorkspaceSessionTarget } from "../../services/session-identity";
 import type { TmuxClient, TmuxPaneInfo } from "../../services/tmux";
 import type { MouseClickHistory } from "../input/mouse";
 import type { LifecycleState } from "../lifecycle";
@@ -102,6 +103,8 @@ export interface AppModel {
 
   readonly lifecycle: LifecycleState;
   readonly operations: Map<string, OperationContext>;
+  /** Each jump holds its destination through session resolution and switching. */
+  readonly pendingAgentJumps: readonly WorkspaceSessionTarget[];
   /** The submitted confirmation whose action still owns the dialog. */
   readonly confirmPending: Mode | null;
   readonly paneKillAttempt: number;
@@ -174,6 +177,7 @@ export function initialModel(
     openModal: null,
     lifecycle: new Map(),
     operations: new Map(),
+    pendingAgentJumps: [],
     confirmPending: null,
     paneKillAttempt: 0,
     work: 0,

@@ -1,4 +1,5 @@
 import type { WorkspaceIdentityKey } from "../../../services/identities";
+import { sameSessionTarget } from "../../../services/session-identity";
 import type { AgentListItem } from "../../agent-view";
 import {
   type ConfirmMode,
@@ -74,7 +75,8 @@ function startOperation(
 ): Transition {
   if (model.quitting) return to(model);
   const claimed = claimLifecycle(model, entry, context);
-  if ("refused" in claimed) return to(claimed.refused);
+  if ("refused" in claimed)
+    return to({ ...claimed.refused, confirmPending: null });
   return to(
     claimed.model,
     RunWorkspaceOperation.make({ key: claimed.key, request: request(entry) }),
@@ -133,8 +135,14 @@ function jumpToPane(
     return to(
       agentTarget ? withError(model, "No tmux client selected") : model,
     );
+  const next = agentTarget
+    ? {
+        ...clearError(model),
+        pendingAgentJumps: [...model.pendingAgentJumps, agentTarget],
+      }
+    : model;
   return to(
-    beginWork(agentTarget ? clearError(model) : model),
+    beginWork(next),
     JumpToPane.make({ client: model.client, paneId, agentTarget }),
   );
 }
@@ -773,10 +781,22 @@ export const actionHandlers = {
     withError(endWork(model), messages.join("\n")),
   CompletedSessionSwitch: (model, { error }) =>
     error ? withError(endWork(model), error) : endWork(model),
-  CompletedPaneJump: (model, { ok, report }) =>
-    !ok && report
-      ? withError(endWork(model), "Could not switch to agent pane")
-      : endWork(model),
+  CompletedPaneJump: (model, { ok, agentTarget }) => {
+    const done = endWork(model);
+    if (!agentTarget) return done;
+    // Several panes can be resolving in the same Workspace at once.
+    const index = done.pendingAgentJumps.findIndex((target) =>
+      sameSessionTarget(target, agentTarget),
+    );
+    const next =
+      index < 0
+        ? done
+        : {
+            ...done,
+            pendingAgentJumps: done.pendingAgentJumps.toSpliced(index, 1),
+          };
+    return ok ? next : withError(next, "Could not switch to agent pane");
+  },
   CompletedPaneZoom: (model) => endWork(model),
   CompletedPrOpen: (model, { error }) =>
     error ? withError(model, error) : model,

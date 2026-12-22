@@ -142,7 +142,9 @@ failed kills can be retried.
 Press `c` to close the selected agent's Workspace, Enter to confirm, or Escape
 to cancel. The confirmation appears below the agent and targets the Workspace
 identified by its project and checkout. If the pane moves to another
-checkout, the close prompt stays with the original Workspace. The shared
+checkout, the close prompt stays with the original Workspace. If an agent
+jump to that Workspace is still in progress, the prompt stays open. Press
+Enter again once the jump finishes to confirm the close. The shared
 [Workspace shutdown flow](workspace-operations.md) moves the tmux client
 away and asks separately before force-removing uncommitted changes.
 

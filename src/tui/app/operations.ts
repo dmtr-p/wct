@@ -494,9 +494,7 @@ export const jumpToPane = (
         return true;
       }).pipe(Effect.orElseSucceed(() => false));
       yield* publishClients(emit);
-      emit(
-        AppMessage.CompletedPaneJump({ ok, report: agentTarget !== undefined }),
-      );
+      emit(AppMessage.CompletedPaneJump({ ok, agentTarget }));
     }),
   );
 

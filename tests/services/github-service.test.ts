@@ -91,6 +91,7 @@ describe("GitHub raw PR fetching", () => {
       expect(exec).toHaveBeenCalledTimes(3);
       expect(exec).toHaveBeenNthCalledWith(2, "ssh", ["-G", "git@work"], {
         cwd: "/repo",
+        forceKillAfter: "1 second",
       });
     },
   );
@@ -186,7 +187,10 @@ describe("GitHub raw PR fetching", () => {
         ),
       ).toBe(expected);
       expect(exec).toHaveBeenCalledTimes(2);
-      expect(exec).toHaveBeenLastCalledWith("ssh", args, { cwd: "/repo" });
+      expect(exec).toHaveBeenLastCalledWith("ssh", args, {
+        cwd: "/repo",
+        forceKillAfter: "1 second",
+      });
     },
   );
 
@@ -216,6 +220,7 @@ describe("GitHub raw PR fetching", () => {
       ).toBe(expected);
       expect(exec).toHaveBeenLastCalledWith("ssh", ["-G", "work"], {
         cwd: "/repo",
+        forceKillAfter: "1 second",
       });
     },
   );

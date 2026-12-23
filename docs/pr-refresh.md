@@ -216,8 +216,9 @@ changes bypass the delay.
 
 ### Limits and failures
 
-Each service instance allows four concurrent Push Destination lookups and
-four concurrent GitHub reads across repositories and sessions. A GitHub
+Remote listing, SSH configuration probes, Push Destination lookups and
+GitHub reads each have a separate limit of four concurrent operations
+across repositories and sessions in a service instance. A GitHub
 permit covers one base resolution, branch scan, picker page, summary batch
 or detail batch, including follow-up pages. Deadlines start after acquiring
 the permit. These limits are independent of the
@@ -238,6 +239,10 @@ A saved link can retain its hint about a newer open PR while that candidate
 remains available.
 
 ## Persistence
+
+The TUI holds saved associations until the registration's first successful
+GitHub support check. A confirmed nonmatch suppresses hydration retries
+until a check finds a GitHub remote. Saved links remain in SQLite.
 
 Hydration reads picker choices and Workspace caches in one transaction per
 repository. Refresh also batches Workspace inputs by repository. Successful

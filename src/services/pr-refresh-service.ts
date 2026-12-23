@@ -61,6 +61,12 @@ export const RefreshKind = Schema.Literals([
 export type RefreshKind = typeof RefreshKind.Type;
 type Update<A> = (update: (previous: A) => A) => void;
 export interface PrRefreshObserver {
+  linkWritten?: (path: string, key: WorkspaceIdentityKey) => void;
+  supportResolved?: (
+    path: string,
+    registration: RegistrationId,
+    supported: boolean,
+  ) => void;
   baseResolved?: (
     path: string,
     registration: RegistrationId,
@@ -609,7 +615,8 @@ export const makePrRefreshService = Effect.gen(function* () {
       const restoring = new Map<WorkspaceIdentityKey, PendingRestore>();
       // Link writes can invalidate cached facts before a restore job exists.
       const linkWrites = new Set<WorkspaceIdentityKey>();
-      const linkWritten = (key: WorkspaceIdentityKey) => {
+      const linkWritten = (path: string, key: WorkspaceIdentityKey) => {
+        observer.linkWritten?.(path, key);
         linkWrites.add(key);
         restoring.delete(key);
       };
@@ -790,13 +797,12 @@ export const makePrRefreshService = Effect.gen(function* () {
               if (!active()) return;
               // Fresh snapshots and picker pages can bypass base resolution.
               if (picker) pickerStatus(repoPath, true);
-              const supported = yield* gitReads.withPermit(
-                github.supportsRepository(
-                  repoPath,
-                  requested === "manual" || requested === "pickerRefresh",
-                ),
+              const supported = yield* github.supportsRepository(
+                repoPath,
+                requested === "manual" || requested === "pickerRefresh",
               );
               if (!active()) return;
+              observer.supportResolved?.(repoPath, registrationId, supported);
               if (!supported) {
                 const pending = (picker ? inFlight : pickerFlights).get(
                   repoPath,
@@ -1116,7 +1122,7 @@ export const makePrRefreshService = Effect.gen(function* () {
             Effect.provideContext(context),
             Effect.tap(() =>
               Effect.sync(() =>
-                linkWritten(workspaceIdentityKey(path, branch)),
+                linkWritten(path, workspaceIdentityKey(path, branch)),
               ),
             ),
             Effect.andThen(() => refresh("action", path)),
@@ -1131,7 +1137,7 @@ export const makePrRefreshService = Effect.gen(function* () {
                 const running = inFlight.get(path);
                 if (running) running.cancelled = true;
                 const key = workspaceIdentityKey(path, branch);
-                linkWritten(key);
+                linkWritten(path, key);
                 observer.associations((previous) => {
                   const entry = previous.get(key);
                   if (!entry?.explicit) return previous;

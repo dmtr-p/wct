@@ -9,6 +9,7 @@ import {
   Option,
   Predicate,
   Result,
+  Semaphore,
 } from "effect";
 import {
   captureBunService,
@@ -155,11 +156,10 @@ function sshRemote(url: string, cwd?: string) {
 }
 
 function isGitHubSshTarget({ host, port, cwd }: SshTarget) {
-  return execProcess(
-    "ssh",
-    ["-G", ...(port ? ["-p", port] : []), host],
-    cwd ? { cwd } : undefined,
-  ).pipe(
+  return execProcess("ssh", ["-G", ...(port ? ["-p", port] : []), host], {
+    ...(cwd ? { cwd } : {}),
+    forceKillAfter: "1 second",
+  }).pipe(
     Effect.timeout("5 seconds"),
     Effect.map(({ stdout }) =>
       /^hostname (?:ssh\.)?github\.com$/im.test(stdout),
@@ -175,6 +175,7 @@ function githubSupport(
     target: SshTarget,
     refresh: boolean,
   ) => ReturnType<typeof isGitHubSshTarget>,
+  remoteReads?: Semaphore.Semaphore,
 ) {
   return (cwd?: string, refresh = false) => {
     const provider: PrProvider = {
@@ -198,7 +199,7 @@ function githubSupport(
         }),
     };
     return Effect.map(
-      selectPrProvider([provider], cwd),
+      selectPrProvider([provider], cwd, remoteReads),
       (match) => match?.provider === provider,
     );
   };
@@ -804,18 +805,25 @@ export function makeGitHubService(
   return Effect.gen(function* () {
     if (implementation !== liveGitHubService)
       return yield* captureBunService<GitHubService>(implementation);
-    // OpenSSH can evaluate Match exec rules. Share lookups across polls and picker requests.
-    const aliases = yield* Cache.makeWith(isGitHubSshTarget, {
-      capacity: 256,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? "10 minutes" : 0),
-    });
+    const remoteReads = yield* Semaphore.make(4);
+    const sshReads = yield* Semaphore.make(4);
+    // OpenSSH can evaluate Match exec rules. Share probes without holding Git permits.
+    const aliases = yield* Cache.makeWith(
+      (target: SshTarget) => sshReads.withPermit(isGitHubSshTarget(target)),
+      {
+        capacity: 256,
+        timeToLive: (exit) => (Exit.isSuccess(exit) ? "10 minutes" : 0),
+      },
+    );
     return yield* captureBunService<GitHubService>({
       ...implementation,
-      supportsRepository: githubSupport((target, refresh) =>
-        Effect.gen(function* () {
-          if (refresh) yield* Cache.invalidate(aliases, target);
-          return yield* Cache.get(aliases, target);
-        }),
+      supportsRepository: githubSupport(
+        (target, refresh) =>
+          Effect.gen(function* () {
+            if (refresh) yield* Cache.invalidate(aliases, target);
+            return yield* Cache.get(aliases, target);
+          }),
+        remoteReads,
       ),
     });
   });

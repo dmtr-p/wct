@@ -1,5 +1,5 @@
 import type { BunServices } from "@effect/platform-bun";
-import { Effect } from "effect";
+import { Effect, type Semaphore } from "effect";
 import { commandError, type WctError } from "../errors";
 import { execProcess } from "./process";
 
@@ -23,9 +23,10 @@ export interface PrProvider {
 export function selectPrProvider<P extends PrProvider>(
   providers: readonly P[],
   cwd?: string,
+  remoteReads?: Semaphore.Semaphore,
 ) {
   return Effect.gen(function* () {
-    const { stdout } = yield* execProcess("git", ["remote", "-v"], {
+    const read = execProcess("git", ["remote", "-v"], {
       ...(cwd ? { cwd } : {}),
       forceKillAfter: "1 second",
     }).pipe(
@@ -34,6 +35,7 @@ export function selectPrProvider<P extends PrProvider>(
         commandError("pr_error", "Unable to inspect Git remotes", error),
       ),
     );
+    const { stdout } = yield* remoteReads ? remoteReads.withPermit(read) : read;
     const remotes = stdout.split("\n").flatMap((line) => {
       const [, name, url] =
         /^(\S+)\s+(\S+)\s+\(fetch\)(?:\s|$)/.exec(line) ?? [];

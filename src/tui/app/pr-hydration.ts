@@ -15,6 +15,8 @@ import type { PrState } from "./services";
 
 interface HydratedRegistration {
   id: RegistrationId;
+  supported?: boolean;
+  pending: Map<WorkspaceIdentityKey, WorkspacePrEntry>;
   branches: Map<string, "hydrated" | "suppressed" | "unreadDefault">;
   openPrs: boolean;
   base?: string;
@@ -118,7 +120,11 @@ function readRepository(
       entries,
       choices: undefined,
     };
-    if (!includeOpenPrs && !requested.size) return result;
+    if (
+      registration.supported === false ||
+      (!includeOpenPrs && !requested.size)
+    )
+      return result;
     const cached = yield* cache
       .getHydration(repo.repoPath, [...requested], includeOpenPrs)
       .pipe(Effect.orElseSucceed(() => null));
@@ -149,6 +155,41 @@ export function makePrHydration(
   publish: (state: PrState) => void,
 ) {
   let registrations = new Map<string, HydratedRegistration>();
+
+  function supportResolved(
+    path: string,
+    id: RegistrationId,
+    supported: boolean,
+  ) {
+    const registration = registrations.get(path);
+    if (
+      !registration ||
+      registration.id !== id ||
+      registration.supported === supported
+    )
+      return;
+    registration.supported = supported;
+    if (!supported) {
+      registration.pending.clear();
+      for (const [branch, status] of registration.branches)
+        if (status === "hydrated") registration.branches.delete(branch);
+      registration.openPrs = false;
+      registration.cachedChoices = undefined;
+      registration.base = undefined;
+      return;
+    }
+    if (!registration.pending.size) return;
+    const state = current();
+    const associations = new Map(state.associations);
+    for (const [key, entry] of registration.pending)
+      if (!associations.has(key)) associations.set(key, entry);
+    registration.pending.clear();
+    publish({ ...state, associations });
+  }
+
+  function linkWritten(path: string, key: WorkspaceIdentityKey) {
+    registrations.get(path)?.pending.delete(key);
+  }
 
   function baseResolved(path: string, id: RegistrationId, base: string) {
     const registration = registrations.get(path);
@@ -182,7 +223,12 @@ export function makePrHydration(
           const registration: HydratedRegistration =
             previous?.id === repo.id
               ? previous
-              : { id: repo.id, branches: new Map(), openPrs: false };
+              : {
+                  id: repo.id,
+                  branches: new Map(),
+                  pending: new Map(),
+                  openPrs: false,
+                };
           next.set(repo.repoPath, registration);
           return readRepository(repo, registration, cache);
         },
@@ -210,6 +256,27 @@ export function makePrHydration(
             branches,
             entries,
           } = read;
+          // A support check can finish while the SQLite read is in progress.
+          if (registration.supported === false) continue;
+          if (registration.pending.size) {
+            const present = new Set(
+              read.repo.worktrees.map(({ branch }) =>
+                workspaceIdentityKey(repoPath, branch),
+              ),
+            );
+            for (const key of registration.pending.keys())
+              if (!present.has(key)) registration.pending.delete(key);
+            if (defaultBranch) {
+              const key = workspaceIdentityKey(repoPath, defaultBranch);
+              const saved = registration.pending.get(key);
+              if (saved) {
+                const choices = defaultBranchCandidates(saved);
+                if (choices.explicit || choices.candidates.length)
+                  registration.pending.set(key, choices);
+                else registration.pending.delete(key);
+              }
+            }
+          }
           for (const [branch, entry] of entries) {
             const key = workspaceIdentityKey(repoPath, branch);
             if (linkWrites.has(key)) continue;
@@ -229,8 +296,11 @@ export function makePrHydration(
               continue;
             const scoped = associationForBase(entry, registration.base);
             if (!scoped) continue;
-            if (formerDefault && !scoped.explicit && scoped.pr)
-              restores.set(key, scoped);
+            if (formerDefault && !scoped.explicit && scoped.pr) {
+              if (registration.supported) restores.set(key, scoped);
+              else branches.set(branch, "suppressed");
+            } else if (!registration.supported)
+              registration.pending.set(key, scoped);
             else
               (associations ??= new Map(state.associations)).set(key, scoped);
           }
@@ -261,5 +331,5 @@ export function makePrHydration(
       };
     });
 
-  return { baseResolved, prepareHydration };
+  return { baseResolved, supportResolved, linkWritten, prepareHydration };
 }

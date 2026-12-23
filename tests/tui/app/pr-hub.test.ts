@@ -207,8 +207,11 @@ const picker = vi.fn<GitHubService["listOpenPrs"]>(() =>
       })),
   }),
 );
+const supportsRepository = vi.fn<GitHubService["supportsRepository"]>(() =>
+  Effect.succeed(true),
+);
 const github = GitHubService.of({
-  supportsRepository: () => Effect.succeed(true),
+  supportsRepository,
   isGhInstalled: Effect.succeed(true),
   resolvePr: () =>
     Effect.succeed({
@@ -470,6 +473,7 @@ function holdHydration(path: string) {
 }
 
 beforeEach(() => {
+  supportsRepository.mockReset();
   vi.useFakeTimers({ toFake: ["Date"] });
   history = [];
   listError = detailError = getError = baseError = null;
@@ -509,6 +513,47 @@ afterEach(async () => {
 });
 
 describe("PrHub hydration", () => {
+  test("holds saved associations until support is confirmed", async () => {
+    const path = "/tmp/repo";
+    const held = gate();
+    const saved = cachedWorkspace(7);
+    workspaceCache.set(key(path, "feature"), saved);
+    supportsRepository.mockReturnValueOnce(
+      Effect.promise(() => held.promise).pipe(Effect.as(false)),
+    );
+    const hub = mount([repo(path, ["feature"])]);
+    try {
+      await vi.waitFor(() => expect(supportsRepository).toHaveBeenCalled());
+      expect((await hub.state()).associations.size).toBe(0);
+    } finally {
+      held.release();
+    }
+    await hub.waitForIdle();
+    expect((await hub.state()).associations.size).toBe(0);
+    expect(workspaceCache.get(key(path, "feature"))).toBe(saved);
+  });
+
+  test("an unchanged scan cannot restore a saved link after a failed read and unsupported check", async () => {
+    const path = "/tmp/repo";
+    const project = repo(path, ["feature"]);
+    const identity = key(path, "feature");
+    const saved = { ...cachedWorkspace(7), explicit: true };
+    workspaceCache.set(identity, saved);
+    hydrationRead.mockReturnValueOnce(
+      Effect.fail(commandError("pr_cache_error", "unavailable")),
+    );
+    supportsRepository.mockReturnValueOnce(Effect.succeed(false));
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    await hub.update([project]);
+    expect((await hub.state()).associations.has(identity)).toBe(false);
+    expect(workspaceCache.get(identity)).toBe(saved);
+    baseError = "offline";
+    await hub.refresh("manual");
+    await hub.update([project]);
+    expect((await hub.prData()).get(identity)?.number).toBe(7);
+  });
+
   test("does not read the cache or GitHub for an empty registry", async () => {
     const hub = mount([]);
     await hub.waitForIdle();

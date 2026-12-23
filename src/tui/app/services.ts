@@ -237,13 +237,12 @@ export const PrHubLayer = Layer.effect(
       <K extends keyof PrState>(field: K) =>
       (update: (previous: PrState[K]) => PrState[K]) =>
         publish({ ...current, [field]: update(current[field]) });
-    const { baseResolved, prepareHydration } = makePrHydration(
-      cache,
-      () => current,
-      publish,
-    );
+    const { baseResolved, supportResolved, linkWritten, prepareHydration } =
+      makePrHydration(cache, () => current, publish);
     const session = yield* refreshService.openSession({
       baseResolved,
+      supportResolved,
+      linkWritten,
       associations: observe("associations"),
       picker: (update) =>
         publish({

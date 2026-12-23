@@ -50,7 +50,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   HoveredTreeRow: { itemIndex: Schema.NullOr(Schema.Int) },
   ScrolledTree: { delta: Schema.Int },
   ClickedAgentRow: { itemId: Schema.String, at: Schema.Int },
-  ClickedAgentPr: { itemId: Schema.String, prKey: Schema.String },
+  ClickedAgentPr: {
+    workspaceKey: WorkspaceIdentityKeySchema,
+    prKey: Schema.String,
+  },
   HoveredAgentRow: {
     itemId: Schema.NullOr(Schema.String),
     pr: Schema.optional(Schema.Boolean),
@@ -102,7 +105,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   CompletedHandoff: { messages: Schema.Array(Schema.String) },
   CompletedSessionSwitch: { error: Schema.NullOr(Schema.String) },
-  CompletedPaneJump: { ok: Schema.Boolean, report: Schema.Boolean },
+  CompletedPaneJump: {
+    outcome: Schema.Literals(["switched", "failed", "timeout"]),
+    agentTarget: Schema.optional(WorkspaceSessionTarget),
+  },
   CompletedPaneZoom: {},
   CompletedPrOpen: { error: Schema.NullOr(Schema.String) },
   CompletedPaneKill: {

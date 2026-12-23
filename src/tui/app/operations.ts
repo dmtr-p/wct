@@ -474,20 +474,43 @@ export const switchToSession = (
     }),
   );
 
+const AGENT_JUMP_READ_TIMEOUT = "5 seconds";
+
 export const jumpToPane = (
   client: TmuxClient,
   paneId: string,
-  report: boolean,
+  agentTarget?: WorkspaceSessionTarget,
 ) =>
   emitting((emit) =>
     Effect.gen(function* () {
       const tmux = yield* TmuxService;
-      const ok = yield* tmux.switchClientToPane(client, paneId).pipe(
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
+      const outcome = yield* Effect.gen(function* () {
+        let destination = paneId;
+        if (agentTarget) {
+          const session = yield* tmux
+            .resolveSession(agentTarget)
+            .pipe(Effect.timeout(AGENT_JUMP_READ_TIMEOUT));
+          if (!session?.id || session.server !== client.server)
+            return "failed" as const;
+          // A bare pane ID lets tmux choose among sessions sharing its window.
+          destination = `${session.id}:.${paneId}`;
+        }
+        yield* tmux.switchClientToPane(
+          client,
+          destination,
+          agentTarget ? AGENT_JUMP_READ_TIMEOUT : undefined,
+        );
+        return "switched" as const;
+      }).pipe(
+        Effect.catchTag("TimeoutError", () =>
+          Effect.succeed("timeout" as const),
+        ),
+        Effect.orElseSucceed(() => "failed" as const),
       );
-      yield* publishClients(emit);
-      emit(AppMessage.CompletedPaneJump({ ok, report }));
+      // A stalled tmux server can also block rediscovery. The next poll retries.
+      if (outcome !== "timeout")
+        yield* publishClients(emit).pipe(Effect.timeoutOption("1 second"));
+      emit(AppMessage.CompletedPaneJump({ outcome, agentTarget }));
     }),
   );
 

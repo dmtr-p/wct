@@ -88,16 +88,19 @@ Queue submission reports a queued result until GitHub reports the merge.
 
 ## Agents view
 
-Agents appear in one list across Registered Projects, ordered by state
-(blocked, idle, unknown, working). When working agents appear alongside
-other states, a **Working** divider shows their count and separates them
-at the bottom of the list. Linked panes appear once per project. Each agent
-uses three lines.
+Each Workspace has one header with the project name, branch or detached
+checkout, and associated PR on the right. Each agent below it has two
+indented lines. The first shows the tmux pane title (`pane_title`, also
+`#T`), or **Untitled** if unavailable. The second shows the state, agent
+name, and any observation freshness warning.
 
-1. Project name and branch or detached checkout.
-2. Tmux pane title (`pane_title`, also `#T`), or **Untitled** if unavailable.
-3. State, agent name, and any observation freshness warning, with the
-   associated PR on the right.
+Groups follow project and checkout order. Agents within each group follow
+tmux pane order. Status changes update agents in place. Linked panes appear
+once per project. Jumping to a linked pane opens it in the selected
+Workspace's tmux session. Session ownership verification and the subsequent
+tmux client checks each have a five-second limit. If either times out,
+the client stays put and you can retry the jump or close the Workspace.
+Once tmux receives the switch, shutdown waits for it to finish.
 
 The spinner beside **Working** moves while the observation is fresh. A stale
 working agent shows a stationary dot.
@@ -119,9 +122,8 @@ freshness rules, and compatibility.
 
 Use Up/Down to select an agent and Enter, Space, or a double-click to switch
 the selected tmux client to its pane. Home/End and Page Up/Page Down navigate
-the list. Wheel scrolling preserves selection, and state changes that reorder
-the list preserve the scroll position. Selection follows the pane's foreground
-generation across refreshes.
+the list. Wheel scrolling preserves selection. Refreshes preserve the scroll
+position, and selection follows the pane's foreground generation.
 If that generation disappears or is replaced, selection clears. Use navigation
 or click a row to select an agent before jumping to or killing its pane.
 
@@ -132,8 +134,8 @@ and scrolls just enough to show the selected agent if it is off-screen.
 For panes shared by multiple projects, the confirmation stays below the
 selected project's entry.
 
-Long confirmation questions are truncated with an ellipsis to keep the action
-controls visible within the agent viewport.
+On short screens, confirmations can omit the blank line above the actions
+and truncate long questions to keep the controls and close progress visible.
 
 The confirmation names the checkout and pane title, keeps its target fixed
 across refreshes, and closes if that foreground agent exits or is replaced
@@ -142,11 +144,27 @@ failed kills can be retried.
 
 Press `c` to close the selected agent's Workspace, Enter to confirm, or Escape
 to cancel. The confirmation appears below the agent and targets the Workspace
-identified by its project and checkout. Closing uses the shared
-[Workspace shutdown flow](workspace-operations.md), including moving the tmux
-client away and asking separately before force-removing uncommitted changes.
-The force confirmation remains available after shutdown removes the agent pane.
+identified by its project and checkout. If the pane moves to another
+checkout, the close prompt stays with the original Workspace. If an agent
+jump to that Workspace is still in progress, the prompt stays open. Press
+Enter again once the jump finishes to confirm the close. The shared
+[Workspace shutdown flow](workspace-operations.md) moves the tmux client
+away and asks separately before force-removing uncommitted changes.
+
+After confirmation, a Lifecycle Progress Row replaces the selected agent's
+title and status. Other agents stay under the same header until their panes exit.
+When the pane disappears, the checkout and PR stay in the list with the
+current phase or force confirmation underneath. You can click the retained PR
+link without dismissing the force prompt. During shutdown, the header
+ignores pane clicks. You can still select other agents in a busy Workspace,
+but switching to its panes is blocked until the operation finishes.
+The entry disappears when the close finishes or you cancel the force prompt.
 The Agents view stays open, and the Worktrees view retains its selection.
+
+Escape cancels only the wait marked **(Esc cancels)**. The selected agent's
+wait takes priority if visible. Otherwise, the first visible wait gets the
+marker. If the terminal is too narrow to show the marker, Escape leaves
+waits alone. While a confirmation is open, Escape applies to the dialog.
 
 Repository and tmux metadata follow the [TUI refresh loop](tui-refresh.md).
 PR discovery and updates follow [PR refresh](pr-refresh.md). Agent observations
@@ -190,11 +208,12 @@ quit reports the retained worktree and asks for an explicit retry; it does not
 open an inaccessible force confirmation or authorize removal. Quitting from an
 already visible force confirmation reports the retained worktree as well.
 
-Cross-process lifecycle conflicts show a Waiting phase. Escape on the selected
-Workspace cancels only its waiting action. When that selection has no wait,
-Escape cancels the first Pending Open waiter in the selected repository. Agents
-view routes Escape to the selected agent's waiting Workspace, or its first listed
-waiter when that selection has no wait. The next cancellation target is marked
-`Esc cancels`; repeated Escape cancels one waiting action at a time. Quit also cancels acquisition for actions
-still preparing, and drains active mutations. Fenced errors direct recovery to the owner-local CLI; see
+Cross-process lifecycle conflicts show a Waiting phase. In the Worktrees
+view, Escape cancels the selected Workspace's waiting action. When that
+selection has no wait, Escape cancels the first Pending Open waiter in the
+selected repository. The [Agents view](#agents-view) limits cancellation
+to visible waits. Each press of Escape cancels at most one wait.
+
+Quit also cancels acquisition for actions still preparing and drains active
+mutations. Fenced errors direct recovery to the owner-local CLI. See
 [Workspace recovery](workspace-operations.md#cross-process-ownership-and-recovery).

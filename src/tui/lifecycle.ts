@@ -160,16 +160,21 @@ export function lifecycleValidationWarning(
 }
 
 export const LIFECYCLE_ROW_PREFIX = "     └ ";
+export const WAIT_CANCEL_HINT = " (Esc cancels)";
 
 export function lifecycleProgressContent(
   phase: LifecyclePhase,
   maxWidth: number,
   canCancel = false,
 ): string {
-  const label =
-    lifecyclePhaseLabel(phase) +
-    (canCancel && phase._tag === "Waiting" ? " (Esc cancels)" : "");
-  const available = maxWidth - LIFECYCLE_ROW_PREFIX.length;
+  const label = lifecyclePhaseLabel(phase);
+  const hint = canCancel && phase._tag === "Waiting" ? WAIT_CANCEL_HINT : "";
+  const prefix =
+    hint && maxWidth <= LIFECYCLE_ROW_PREFIX.length + hint.length
+      ? ""
+      : LIFECYCLE_ROW_PREFIX;
+  const available = maxWidth - prefix.length;
   if (available <= 0) return "";
-  return `${LIFECYCLE_ROW_PREFIX}${truncateBranch(label, available)}`;
+  if (available <= hint.length) return truncateBranch(label, available);
+  return `${prefix}${truncateBranch(label, available - hint.length)}${hint}`;
 }

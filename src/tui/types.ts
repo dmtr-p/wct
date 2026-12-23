@@ -3,6 +3,7 @@ import type {
   RegistrationId,
   WorkspaceIdentityKey,
 } from "../services/identities";
+import type { PrFacts } from "../services/pr-model";
 import { TmuxClient } from "../services/terminal-attachments";
 import { TmuxSession } from "../services/tmux";
 import type { WorkspaceCloseResult } from "../services/workspace-service";
@@ -19,6 +20,11 @@ interface WorkspaceDialogTarget {
 
 interface ShutdownDialogTarget extends WorkspaceDialogTarget {
   sessionName: string;
+}
+
+export interface AgentCloseAnchor {
+  readonly id: string;
+  readonly pr?: PrFacts;
 }
 
 export type Mode =
@@ -50,13 +56,13 @@ export type Mode =
   | (ShutdownDialogTarget & {
       type: "ConfirmClose";
       confirmation?: WorkspaceConfirmation;
-      agentItemId?: string;
+      agentAnchor?: AgentCloseAnchor;
       changedFiles: number;
     })
   | (ShutdownDialogTarget & {
       type: "ConfirmCloseForce";
       previousClose?: WorkspaceCloseResult;
-      agentItemId?: string;
+      agentAnchor?: AgentCloseAnchor;
     })
   | {
       type: "ConfirmRemoveProject";

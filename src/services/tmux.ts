@@ -1,5 +1,12 @@
 import type { BunServices } from "@effect/platform-bun";
-import { Config, Context, Effect, PlatformError, Schema } from "effect";
+import {
+  Config,
+  Context,
+  type Duration,
+  Effect,
+  PlatformError,
+  Schema,
+} from "effect";
 import type { TmuxConfig, TmuxWindow } from "../config/schema";
 import { loadRuntimeConfig } from "../effect/config";
 import {
@@ -219,6 +226,7 @@ export interface TmuxService {
   switchClientToPane: (
     client: TmuxClient,
     target: string,
+    preflightTimeout?: Duration.Input,
   ) => Effect.Effect<void, WctError>;
   togglePaneZoom: (paneId: string) => Effect.Effect<void, WctError>;
   killPane: (paneId: string) => Effect.Effect<void, WctError>;
@@ -292,7 +300,9 @@ export function parseSessionVariable(
 }
 
 function readSessionVariable(id: string, key: string) {
-  return execProcess("tmux", ["show-environment", "-t", id, key]).pipe(
+  return execProcess("tmux", ["show-environment", "-t", id, key], {
+    forceKillAfter: "1 second",
+  }).pipe(
     Effect.flatMap(({ stdout }) =>
       Effect.try({
         try: () => parseSessionVariable(key, stdout),
@@ -353,11 +363,15 @@ function listSessionsImpl({
 } = {}) {
   return Effect.gen(function* () {
     const lease = yield* CurrentWorkspaceLease;
-    const result = yield* execProcess("tmux", [
-      "list-sessions",
-      "-F",
-      "#{session_name}:#{session_attached}:#{session_windows}\t#{session_id}\t#{socket_path}|#{pid}|#{start_time}",
-    ]);
+    const result = yield* execProcess(
+      "tmux",
+      [
+        "list-sessions",
+        "-F",
+        "#{session_name}:#{session_attached}:#{session_windows}\t#{session_id}\t#{socket_path}|#{pid}|#{start_time}",
+      ],
+      { forceKillAfter: "1 second" },
+    );
     return yield* Effect.forEach(
       parseSessionListOutput(result.stdout.trim()),
       (session) => {
@@ -854,13 +868,15 @@ export const liveTmuxService: TmuxServiceImplementation = {
     Effect.mapError(nativeClientAction(client), (error) =>
       commandError("tmux_error", "Failed to detach tmux client", error),
     ),
-  switchClientToPane: (client, target) =>
-    Effect.mapError(nativeClientAction(client, target), (error) =>
-      commandError(
-        "tmux_error",
-        `Failed to switch client to '${target}'`,
-        error,
-      ),
+  switchClientToPane: (client, target, preflightTimeout) =>
+    Effect.mapError(
+      nativeClientAction(client, target, preflightTimeout),
+      (error) =>
+        commandError(
+          "tmux_error",
+          `Failed to switch client to '${target}'`,
+          error,
+        ),
     ),
   togglePaneZoom: (paneId) =>
     Effect.mapError(togglePaneZoomImpl(paneId), (error) =>

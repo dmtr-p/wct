@@ -1,3 +1,4 @@
+import { resolveWorktreeTarget } from "../../tree-helpers";
 import { Mode } from "../../types";
 import { derive } from "../derive";
 import type { AppMessage } from "../messages";
@@ -63,21 +64,15 @@ function settle(model: AppModel): Transition {
     )
   )
     next = returnFromConfirmation(next, derived.confirmationMode);
-  const agentMode = derived.agentConfirmationMode;
-  if (
-    agentMode &&
-    agentMode.type !== "ConfirmAgentKill" &&
-    !derived.agentCloseTargetExists &&
-    next.confirmPending !== agentMode
-  )
-    next = returnFromConfirmation(next, agentMode);
-  if (
-    agentMode?.type === "ConfirmAgentKill" &&
-    next.confirmPending !== agentMode &&
-    derived.agents.observations.get(agentMode.paneId)?.generation !==
-      agentMode.generation
-  )
-    next = returnFromConfirmation(next, agentMode);
+  const agentMode = derived.agentView.confirmation?.mode;
+  if (agentMode && next.confirmPending !== agentMode) {
+    const exists =
+      agentMode.type === "ConfirmAgentKill"
+        ? derived.agents.observations.get(agentMode.paneId)?.generation ===
+          agentMode.generation
+        : resolveWorktreeTarget(next.repos, agentMode) !== undefined;
+    if (!exists) next = returnFromConfirmation(next, agentMode);
+  }
 
   return finishQuit(reconcileAgentNavigation(next));
 }

@@ -1,5 +1,12 @@
 import type { WorkspaceIdentityKey } from "../../../services/identities";
-import { type ConfirmMode, isConfirmMode } from "../../confirm";
+import { sameSessionTarget } from "../../../services/session-identity";
+import type { AgentListItem } from "../../agent-view";
+import {
+  type ConfirmMode,
+  isAgentClose,
+  isAgentConfirmation,
+  isConfirmMode,
+} from "../../confirm";
 import {
   closeRetentionMessage,
   lifecycleBusyMessage,
@@ -11,9 +18,11 @@ import type { OpenModalResult } from "../../modals/OpenModal";
 import { resolveWorktreeSession } from "../../session-utils";
 import {
   resolveTreeReturnMode,
+  resolveWorktreeTarget,
   worktreeExpansionKey,
 } from "../../tree-helpers";
 import {
+  type AgentCloseAnchor,
   type DetailActivation,
   Mode,
   type RepoInfo,
@@ -41,6 +50,7 @@ import {
   beginWork,
   clearError,
   endWork,
+  type OperationContext,
   withError,
   withMode,
   withReport,
@@ -61,11 +71,12 @@ function startOperation(
   model: AppModel,
   entry: LifecycleEntry,
   request: (entry: LifecycleEntry) => OperationRequest,
-  context: { confirm: Mode | null; agentItemId?: string } = { confirm: null },
+  context: OperationContext = { confirm: null },
 ): Transition {
   if (model.quitting) return to(model);
   const claimed = claimLifecycle(model, entry, context);
-  if ("refused" in claimed) return to(claimed.refused);
+  if ("refused" in claimed)
+    return to({ ...claimed.refused, confirmPending: null });
   return to(
     claimed.model,
     RunWorkspaceOperation.make({ key: claimed.key, request: request(entry) }),
@@ -107,17 +118,32 @@ function startWorkspace(
   );
 }
 
-export function jumpToPane(
+export function jumpToAgent(model: AppModel, item: AgentListItem): Transition {
+  const refused = refuseIfBusy(model, item);
+  return refused
+    ? to(refused)
+    : jumpToPane(model, item.paneId, item.sessionTarget);
+}
+
+function jumpToPane(
   model: AppModel,
   paneId: string,
-  report: boolean,
+  agentTarget?: AgentListItem["sessionTarget"],
 ): Transition {
   if (model.quitting) return to(model);
   if (!model.client)
-    return to(report ? withError(model, "No tmux client selected") : model);
+    return to(
+      agentTarget ? withError(model, "No tmux client selected") : model,
+    );
+  const next = agentTarget
+    ? {
+        ...clearError(model),
+        pendingAgentJumps: [...model.pendingAgentJumps, agentTarget],
+      }
+    : model;
   return to(
-    beginWork(report ? clearError(model) : model),
-    JumpToPane.make({ client: model.client, paneId, report }),
+    beginWork(next),
+    JumpToPane.make({ client: model.client, paneId, agentTarget }),
   );
 }
 
@@ -136,7 +162,7 @@ export function activateDetail(
         }),
       );
     case "jump-pane":
-      return jumpToPane(model, activation.paneId, false);
+      return jumpToPane(model, activation.paneId);
   }
 }
 
@@ -148,7 +174,8 @@ export function handleSpaceSwitch(model: AppModel): Transition {
     return activateDetail(model, item.activation);
   if (!target) return to(model);
   const { repo, worktree } = target;
-  const refused = refuseIfBusy(model, repo.repoPath, worktree);
+  const lifecycleTarget = worktreeLifecycleTarget(repo.repoPath, worktree);
+  const refused = refuseIfBusy(model, lifecycleTarget);
   if (refused) return to(refused);
   const {
     name,
@@ -167,7 +194,7 @@ export function handleSpaceSwitch(model: AppModel): Transition {
     );
   }
   return startWorkspace(clearError(model), {
-    ...worktreeLifecycleTarget(repo.repoPath, worktree),
+    ...lifecycleTarget,
     project: repo.project,
     autoSwitch: model.client !== null,
   });
@@ -223,9 +250,9 @@ export function handleDownSelectedWorktree(model: AppModel): Transition {
   const target = derive(model).selectedWorktree;
   if (!target) return to(model);
   const { repo, worktree } = target;
-  const refused = refuseIfBusy(model, repo.repoPath, worktree);
-  if (refused) return to(refused);
   const confirm = confirmTarget(model, repo, worktree);
+  const refused = refuseIfBusy(model, confirm.fields);
+  if (refused) return to(refused);
   const captured = withReturnMode(
     capturePosition(model, "down"),
     "confirmDown",
@@ -244,16 +271,16 @@ function handleCloseWorktree(
   model: AppModel,
   repo: RepoInfo,
   worktree: WorktreeInfo,
-  agentItemId?: string,
+  agentAnchor?: AgentCloseAnchor,
 ): Transition {
-  const refused = refuseIfBusy(model, repo.repoPath, worktree);
-  if (refused) return to(refused);
   const confirm = confirmTarget(model, repo, worktree);
+  const refused = refuseIfBusy(model, confirm.fields);
+  if (refused) return to(refused);
   const current = model.mode;
   const captured = withReturnMode(
-    agentItemId ? model : capturePosition(model, "close"),
+    agentAnchor ? model : capturePosition(model, "close"),
     "confirmClose",
-    agentItemId || current.type === "Navigate"
+    agentAnchor || current.type === "Navigate"
       ? current
       : current.type === "Expanded"
         ? Mode.Expanded(confirm.fields.workspaceKey)
@@ -263,7 +290,7 @@ function handleCloseWorktree(
     captured,
     {
       type: "ConfirmClose",
-      ...(agentItemId ? { agentItemId } : {}),
+      ...(agentAnchor ? { agentAnchor } : {}),
       ...confirm.fields,
       changedFiles: worktree.changedFiles,
     },
@@ -339,9 +366,9 @@ export function prepareUpModal(model: AppModel): Transition {
   const target = derive(model).selectedWorktree;
   if (!target) return to(model);
   const { repo, worktree } = target;
-  const refused = refuseIfBusy(model, repo.repoPath, worktree);
-  if (refused) return to(refused);
   const lifecycleTarget = worktreeLifecycleTarget(repo.repoPath, worktree);
+  const refused = refuseIfBusy(model, lifecycleTarget);
+  if (refused) return to(refused);
   const workspaceKey = worktreeExpansionKey(lifecycleTarget);
   const next = withReturnMode(
     capturePosition(model, "up"),
@@ -413,11 +440,8 @@ export function returnFromConfirmation(
   mode: ConfirmMode,
 ): AppModel {
   let next = model;
-  const fromAgents =
-    mode.type === "ConfirmAgentKill" ||
-    ((mode.type === "ConfirmClose" || mode.type === "ConfirmCloseForce") &&
-      mode.agentItemId);
-  if (!fromAgents) next = restorePosition(next, confirmationSlot(mode));
+  if (!isAgentConfirmation(mode))
+    next = restorePosition(next, confirmationSlot(mode));
   if (mode.type === "ConfirmKill" || mode.type === "ConfirmAgentKill")
     next = { ...next, paneKillAttempt: next.paneKillAttempt + 1 };
   if (next.confirmPending === mode) next = { ...next, confirmPending: null };
@@ -526,10 +550,7 @@ export function submitConfirm(model: AppModel): Transition {
           ...(confirmation ? { confirmation } : {}),
           activeEntries: [...model.lifecycle.values()],
         }),
-        {
-          confirm: mode,
-          ...(mode.agentItemId ? { agentItemId: mode.agentItemId } : {}),
-        },
+        { confirm: mode },
       );
     }
     case "ConfirmRemoveProject":
@@ -640,7 +661,7 @@ function finishLifecycle(
 function closeBlocked(
   model: AppModel,
   entry: LifecycleEntry,
-  context: { agentItemId?: string; restoredMode?: Mode } | undefined,
+  context: OperationContext | undefined,
   followUp: Extract<LifecycleFollowUp, { type: "close-blocked" }>,
   messages: string[],
 ): AppModel {
@@ -657,15 +678,18 @@ function closeBlocked(
   }
   const worktreePath = entry.worktreePath ?? "";
   const workspaceKey = worktreeExpansionKey(entry);
+  const agentAnchor = isAgentClose(context.confirm)
+    ? context.confirm.agentAnchor
+    : undefined;
   const captured = withReturnMode(
-    context.agentItemId ? model : capturePosition(model, "close", true),
+    agentAnchor ? model : capturePosition(model, "close", true),
     "confirmClose",
     model.mode,
   );
   return withMode(captured, {
     type: "ConfirmCloseForce",
     previousClose: followUp.result,
-    ...(context.agentItemId ? { agentItemId: context.agentItemId } : {}),
+    ...(agentAnchor ? { agentAnchor } : {}),
     sessionName: entry.shutdownSession?.name ?? "",
     branch: entry.branch,
     isDetached: entry.isDetached,
@@ -690,7 +714,7 @@ function movedClientAway(model: AppModel, key: WorkspaceIdentityKey): AppModel {
     next = restorePosition(next, "down", "owning-worktree");
     return withMode(next, next.returnModes.confirmDown);
   }
-  if (!context.agentItemId)
+  if (!isAgentClose(context.confirm))
     next = restorePosition(next, "close", "owning-worktree");
   // Concurrent closes can both return to Navigate. Each restored mode is a
   // distinct object so an earlier close cannot open its force prompt over a
@@ -757,10 +781,29 @@ export const actionHandlers = {
     withError(endWork(model), messages.join("\n")),
   CompletedSessionSwitch: (model, { error }) =>
     error ? withError(endWork(model), error) : endWork(model),
-  CompletedPaneJump: (model, { ok, report }) =>
-    !ok && report
-      ? withError(endWork(model), "Could not switch to agent pane")
-      : endWork(model),
+  CompletedPaneJump: (model, { outcome, agentTarget }) => {
+    const done = endWork(model);
+    if (!agentTarget) return done;
+    // Several panes can be resolving in the same Workspace at once.
+    const index = done.pendingAgentJumps.findIndex((target) =>
+      sameSessionTarget(target, agentTarget),
+    );
+    const next =
+      index < 0
+        ? done
+        : {
+            ...done,
+            pendingAgentJumps: done.pendingAgentJumps.toSpliced(index, 1),
+          };
+    switch (outcome) {
+      case "switched":
+        return next;
+      case "failed":
+        return withError(next, "Could not switch to agent pane");
+      case "timeout":
+        return withError(next, "Timed out verifying the agent's tmux session");
+    }
+  },
   CompletedPaneZoom: (model) => endWork(model),
   CompletedPrOpen: (model, { error }) =>
     error ? withError(model, error) : model,
@@ -846,14 +889,12 @@ export const actionHandlers = {
 
 export function closeWorktreeForAgent(
   model: AppModel,
-  item: { repoPath: string; worktreePath: string; branch: string; id: string },
+  item: AgentListItem,
 ): Transition {
-  const repo = model.repos.find(
-    (candidate) => candidate.repoPath === item.repoPath,
-  );
-  const worktree = repo?.worktrees.find(
-    (wt) => wt.path === item.worktreePath && wt.branch === item.branch,
-  );
-  if (!repo || !worktree) return to(model);
-  return handleCloseWorktree(clearError(model), repo, worktree, item.id);
+  const target = resolveWorktreeTarget(model.repos, item);
+  if (!target) return to(model);
+  return handleCloseWorktree(clearError(model), target.repo, target.worktree, {
+    id: item.id,
+    pr: item.pr,
+  });
 }

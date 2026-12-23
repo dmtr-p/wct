@@ -4,7 +4,7 @@ import {
   type LifecycleEntry,
   lifecycleEntryFor,
   lifecycleIdentityKey,
-  worktreeLifecycleTarget,
+  type LifecycleTarget,
 } from "../../lifecycle";
 import type {
   ReturnDestination,
@@ -12,7 +12,6 @@ import type {
   TreeNavigationIntent,
 } from "../../tree-navigation";
 import { transitionTreeNavigation } from "../../tree-navigation";
-import type { WorktreeInfo } from "../../types";
 import { derive } from "../derive";
 import { type AppModel, type OperationContext, withError } from "../model";
 
@@ -57,10 +56,8 @@ export const restorePosition = (
  */
 export function refuseIfBusy(
   model: AppModel,
-  repoPath: string,
-  worktree: Pick<WorktreeInfo, "branch" | "path" | "isDetached">,
+  target: LifecycleTarget,
 ): AppModel | null {
-  const target = worktreeLifecycleTarget(repoPath, worktree);
   const entry = lifecycleEntryFor(model.lifecycle, target);
   return entry
     ? withError(model, lifecycleBusyMessage(target.branch, entry.phase))
@@ -91,6 +88,23 @@ export function claimLifecycle(
   if (held)
     return {
       refused: withError(model, lifecycleBusyMessage(entry.branch, held.phase)),
+    };
+  // The jump already passed its lifecycle check. A claim must not overtake
+  // the asynchronous tmux switch, even if the user changed views meanwhile.
+  if (
+    model.pendingAgentJumps.some(
+      (target) =>
+        target.mainRepoPath === entry.repoPath &&
+        (entry.worktreePath === undefined
+          ? target.branch === entry.branch
+          : target.worktreePath === entry.worktreePath),
+    )
+  )
+    return {
+      refused: withError(
+        model,
+        `Switching to a pane in '${entry.branch}' — retry after the jump finishes`,
+      ),
     };
   return {
     key,

@@ -10,9 +10,9 @@ import {
 import { formatSync } from "../../services/worktree-service";
 import {
   AGENT_SPINNER,
-  type AgentListItem,
   type AgentListRow,
   agentPrLabel,
+  type AgentWorkspace,
   isLiveWorkingAgent,
 } from "../agent-view";
 import { colors } from "../colors";
@@ -20,12 +20,14 @@ import {
   confirmationQuestionLines,
   type ConfirmMode,
   copyFor,
+  isConfirmMode,
 } from "../confirm";
 import { getHeaderLayout, HEADER_ROWS } from "../header";
 import { wheelDirection } from "../input/mouse";
 import {
   lifecyclePhaseLabel,
   lifecycleProgressContent,
+  WAIT_CANCEL_HINT,
   workspaceIdentityKey,
   worktreeLifecycleTarget,
 } from "../lifecycle";
@@ -162,6 +164,7 @@ function confirmBox(
   model: AppModel,
   mode: ConfirmMode,
   maxQuestionRows?: number,
+  compact = false,
 ) {
   const { width, hoveredConfirmAction } = model;
   const { title, confirmLabel } = copyFor(mode);
@@ -207,7 +210,7 @@ function confirmBox(
           // Narrow dialogs tighten the gap so both actions stay readable.
           gap:
             confirmLabel.length + "esc:cancel".length + 2 <= width - 4 ? 2 : 1,
-          marginTop: 1,
+          marginTop: compact ? 0 : 1,
           height: 1,
         })
         .children(action("confirm"), action("cancel")),
@@ -656,74 +659,104 @@ const agentStates = {
   { marker: string; label: string; tone: PrTone }
 >;
 
+function agentWorkspaceSpans(
+  h: H,
+  model: AppModel,
+  derived: Derived,
+  item: AgentWorkspace,
+  width: number,
+  selected: boolean,
+  hovered: boolean,
+) {
+  const tones = selected ? selectedAgentColors : colors;
+  const branch = terminalSingleLine(
+    worktreeLabel(item, derived.detachedPaths.has(item.worktreePath)),
+  );
+  const separator = item.isDetached
+    ? " · "
+    : model.nerdFont
+      ? " \uf418 "
+      : " ⎇ ";
+  const project = truncateBranch(
+    terminalSingleLine(item.project),
+    Math.max(
+      Math.floor((width - 1) * 0.4),
+      width - 1 - displayWidth(separator + branch),
+    ),
+  );
+  return [
+    span(h, project, { fg: tones.accent, bold: true }),
+    span(
+      h,
+      truncateBranch(separator + branch, width - displayWidth(project) - 1),
+      {
+        fg: selected ? tones.muted : tones.text,
+        dim: !selected && !hovered,
+        bold: hovered,
+      },
+    ),
+  ];
+}
+
 function agentRow(
   h: H,
   model: AppModel,
   derived: Derived,
-  row: Extract<AgentListRow, { kind: "agent" }>,
-  item: AgentListItem,
+  row: Extract<AgentListRow, { kind: "agent" | "workspace" }>,
   active: boolean,
 ) {
-  const { itemIndex, part } = row;
+  const { itemIndex } = row;
+  const live =
+    itemIndex === undefined ? undefined : derived.agentView.items[itemIndex];
+  const itemId =
+    live?.id ?? (row.kind === "workspace" ? row.workspaceKey : undefined);
+  if (!itemId) return null;
+  const part = row.kind === "workspace" ? "workspace" : row.part;
   const selected = itemIndex === derived.agentView.selectedIndex;
-  const hovered = active && model.hoveredAgent?.itemId === item.id;
+  const hovered = active && model.hoveredAgent?.itemId === itemId;
   const tones = selected ? selectedAgentColors : colors;
   const fg = tones.text;
-  const { observation, pr } = item;
-  const name = observation.agent === "claude" ? "Claude" : "Codex";
-  const link =
-    part === "status" && pr ? agentPrLabel(pr, model.nerdFont) : null;
+  const pr = row.kind === "workspace" ? row.workspace.pr : undefined;
+  const link = pr && agentPrLabel(pr, model.nerdFont);
   const linkWidth = link ? displayWidth(link.text) : 0;
-  // Keep the number whole and leave at least the agent state marker visible.
-  const showLink = link && model.width >= linkWidth + 4;
+  // Allow two cells each for project and branch, plus separator and margins.
+  const showLink = link && model.width >= linkWidth + 9;
   const width = model.width - (showLink ? linkWidth : 0);
   const content = [span(h, hovered ? "▎" : " ", { fg: tones.accent })];
-  if (part === "workspace") {
-    const branch = terminalSingleLine(
-      worktreeLabel(item, derived.detachedPaths.has(item.worktreePath)),
-    );
-    const separator = item.isDetached
-      ? " · "
-      : model.nerdFont
-        ? " \uf418 "
-        : " ⎇ ";
-    const project = truncateBranch(
-      item.project,
-      Math.max(
-        Math.floor(width * 0.4),
-        width - 1 - displayWidth(separator + branch),
-      ),
-    );
+  const indent = part === "workspace" || width < 5 ? "" : "  ";
+  if (indent) content.push(span(h, indent));
+  const available = width - 1 - indent.length;
+  if (row.kind === "workspace") {
     content.push(
-      span(h, project, { fg: tones.accent, bold: true }),
-      span(
+      ...agentWorkspaceSpans(
         h,
-        truncateBranch(separator + branch, width - displayWidth(project) - 1),
-        {
-          fg: selected ? tones.muted : fg,
-          dim: !selected && !hovered,
-          bold: hovered,
-        },
+        model,
+        derived,
+        row.workspace,
+        width - (showLink ? 1 : 0),
+        selected,
+        hovered,
       ),
     );
-  } else if (part === "title") {
+  } else if (live && part === "title") {
     const title =
-      observation.agent === "claude"
-        ? item.title.replace(/^(✳\s+)?Claude Code$/u, `$1${name}`)
-        : item.title;
+      live.observation.agent === "claude"
+        ? live.title.replace(/^(✳\s+)?Claude Code$/u, "$1Claude")
+        : live.title;
     content.push(
-      span(h, truncateBranch(title || "Untitled", width - 1), {
+      span(h, truncateBranch(title || "Untitled", available), {
         fg,
         bold: true,
         dim: !title,
       }),
     );
-  } else {
-    const { marker, label, tone } = agentStates[item.state];
-    const icon = isLiveWorkingAgent(item)
+  } else if (live) {
+    const { observation } = live;
+    const name = observation.agent === "claude" ? "Claude" : "Codex";
+    const { marker, label, tone } = agentStates[live.state];
+    const icon = isLiveWorkingAgent(live)
       ? AGENT_SPINNER.charAt(model.agentSpinnerFrame)
       : marker;
-    const available = width - 1 - (showLink ? 1 : 0);
     const freshness =
       observation.freshness === "fresh" ? "" : ` (${observation.freshness})`;
     const compact =
@@ -740,17 +773,19 @@ function agentRow(
   }
   // Sibling hit targets prevent a PR click from also counting as a pane click.
   const leave = AppMessage.HoveredAgentRow({ itemId: null });
-  const body = line(h, ...content)
-    .style({ selectable: false, width })
-    .on("mouseover", AppMessage.HoveredAgentRow({ itemId: item.id }))
-    .on("mouseout", leave)
-    .on("mousedown", (payload) =>
-      payload.button === 0
-        ? AppMessage.ClickedAgentRow({ itemId: item.id, at: Date.now() })
-        : undefined,
-    );
+  const text = line(h, ...content).style({ selectable: false, width });
+  const body = live
+    ? text
+        .on("mouseover", AppMessage.HoveredAgentRow({ itemId }))
+        .on("mouseout", leave)
+        .on("mousedown", (payload) =>
+          payload.button === 0
+            ? AppMessage.ClickedAgentRow({ itemId, at: Date.now() })
+            : undefined,
+        )
+    : text;
   const button =
-    showLink && pr
+    showLink && pr && row.kind === "workspace"
       ? line(
           h,
           span(h, link.text, {
@@ -763,19 +798,16 @@ function agentRow(
           .on("mousedown", (payload) =>
             payload.button === 0
               ? AppMessage.ClickedAgentPr({
-                  itemId: item.id,
+                  workspaceKey: row.workspaceKey,
                   prKey: prIdentity(pr),
                 })
               : undefined,
           )
-          .on(
-            "mouseover",
-            AppMessage.HoveredAgentRow({ itemId: item.id, pr: true }),
-          )
+          .on("mouseover", AppMessage.HoveredAgentRow({ itemId, pr: true }))
           .on("mouseout", leave)
       : null;
   return rowBox(h, selected, selectedAgentColors.background)
-    .key(`agent:${item.id}:${part}`)
+    .key(`agent:${itemId}:${part}`)
     .children(body, button);
 }
 
@@ -784,27 +816,34 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
   const maxWidth = model.width;
   const active =
     model.mode.type === "Navigate" || model.mode.type === "Expanded";
-  const waitRows = view.shownWaiting.map((entry) =>
-    line(
-      h,
-      span(
-        h,
-        truncateBranch(
-          `${toSingleLine(
-            worktreeLabel(
-              entry,
-              entry.worktreePath !== undefined &&
-                derived.detachedPaths.has(entry.worktreePath),
-            ),
-          )}: ${lifecyclePhaseLabel(entry.phase)}${
-            entry === view.cancellationTarget ? " (Esc cancels)" : ""
-          }`,
-          maxWidth,
-        ),
-        { fg: colors.yellow },
+  const progressRows = view.shownProgress.map((entry) => {
+    const checkout = terminalSingleLine(
+      worktreeLabel(
+        entry,
+        entry.worktreePath !== undefined &&
+          derived.detachedPaths.has(entry.worktreePath),
       ),
-    ),
-  );
+    );
+    const hint = entry === view.cancellationTarget ? WAIT_CANCEL_HINT : "";
+    const phase = lifecyclePhaseLabel(entry.phase);
+    const available = maxWidth - hint.length;
+    // Long checkout names should leave the current phase visible.
+    const labelWidth = Math.max(
+      Math.floor(available / 3),
+      available - displayWidth(phase) - 2,
+    );
+    const qualified = `${terminalSingleLine(entry.project)} / ${checkout}`;
+    const label =
+      displayWidth(qualified) <= labelWidth
+        ? qualified
+        : truncateBranch(checkout, labelWidth);
+    return line(
+      h,
+      span(h, truncateBranch(`${label}: ${phase}`, available) + hint, {
+        fg: colors.yellow,
+      }),
+    );
+  });
   if (!view.rows.length)
     return h.box
       .style({ flexDirection: "column", flexShrink: 0 })
@@ -814,42 +853,47 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
             h,
             span(h, " No running agents in registered projects", { dim: true }),
           ),
-        ...waitRows,
+        ...progressRows,
       );
   const rows = visibleAgentRows(view);
   const elements = [];
   let confirmationShown = false;
   for (const row of rows) {
-    if (row.kind === "workingHeader") {
-      const label = `─ Working (${row.count}) `;
+    if (row.kind === "closeProgress") {
+      const selected = row.itemIndex === view.selectedIndex;
+      const tones = selected ? selectedAgentColors : colors;
       elements.push(
-        line(
-          h,
-          span(h, label.padEnd(maxWidth, "─").slice(0, maxWidth), {
-            fg: colors.muted,
-            bold: true,
-          }),
-        )
-          .style({ selectable: false })
-          .key("working-header"),
+        rowBox(h, selected, selectedAgentColors.background)
+          .key(`agent:${row.itemId}:close`)
+          .children(
+            line(
+              h,
+              span(
+                h,
+                lifecycleProgressContent(
+                  row.entry.phase,
+                  maxWidth,
+                  row.entry === view.cancellationTarget,
+                ),
+                { fg: tones.yellow },
+              ),
+            ),
+          ),
       );
       continue;
     }
     if (row.kind === "confirmation") {
-      if (confirmationShown || !derived.agentConfirmationMode) continue;
+      if (confirmationShown || !view.confirmation) continue;
       confirmationShown = true;
+      const { mode, maxQuestionRows, compact } = view.confirmation;
       elements.push(
-        confirmBox(
-          h,
-          model,
-          derived.agentConfirmationMode,
-          view.maxQuestionRows,
-        ).key("agent-confirmation"),
+        confirmBox(h, model, mode, maxQuestionRows, compact).key(
+          "agent-confirmation",
+        ),
       );
       continue;
     }
-    const item = view.items[row.itemIndex];
-    if (item) elements.push(agentRow(h, model, derived, row, item, active));
+    elements.push(agentRow(h, model, derived, row, active));
   }
   return h.box
     .style({ flexDirection: "column", flexShrink: 0 })
@@ -859,7 +903,7 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
         ? undefined
         : AppMessage.ScrolledAgents({ delta });
     })
-    .children(...elements, ...waitRows);
+    .children(...elements, ...progressRows);
 }
 
 // --- Footer -----------------------------------------------------------------
@@ -1088,8 +1132,6 @@ function footer(h: H, model: AppModel, derived: Derived) {
       .key("pr-menu")
       .style({ flexShrink: 0 })
       .children(prMenuModal(h, model));
-  const confirming =
-    derived.confirmationMode !== null || derived.agentConfirmationMode !== null;
   return h.box
     .key("status")
     .style({ flexDirection: "column", flexShrink: 0 })
@@ -1114,7 +1156,7 @@ function footer(h: H, model: AppModel, derived: Derived) {
             span(h, toSingleLine(derived.removalStatus), { fg: colors.yellow }),
           )
         : null,
-      confirming ? null : statusBar(h, model, derived),
+      isConfirmMode(mode) ? null : statusBar(h, model, derived),
     );
 }
 

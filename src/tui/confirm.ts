@@ -1,5 +1,5 @@
 import { worktreeLabel } from "./tree-helpers";
-import type { Mode } from "./types";
+import type { AgentCloseAnchor, Mode } from "./types";
 import { truncateBranch } from "./utils/truncate";
 import { wrapText } from "./utils/wrap-text";
 
@@ -25,6 +25,27 @@ export function isConfirmMode(mode: Mode): mode is ConfirmMode {
     mode.type === "ConfirmCloseForce" ||
     mode.type === "ConfirmRemoveProject"
   );
+}
+
+export type AgentCloseMode = Extract<
+  Mode,
+  { type: "ConfirmClose" | "ConfirmCloseForce" }
+> & { agentAnchor: AgentCloseAnchor };
+
+export type AgentConfirmMode =
+  Extract<Mode, { type: "ConfirmAgentKill" }> | AgentCloseMode;
+
+export function isAgentClose(
+  mode: Mode | null | undefined,
+): mode is AgentCloseMode {
+  return (
+    (mode?.type === "ConfirmClose" || mode?.type === "ConfirmCloseForce") &&
+    mode.agentAnchor !== undefined
+  );
+}
+
+export function isAgentConfirmation(mode: Mode): mode is AgentConfirmMode {
+  return mode.type === "ConfirmAgentKill" || isAgentClose(mode);
 }
 
 export function copyFor(mode: ConfirmMode): {
@@ -86,6 +107,10 @@ export function confirmModalRowCount(
   mode: ConfirmMode,
   width: number,
   maxQuestionRows?: number,
+  compact = false,
 ): number {
-  return confirmationQuestionLines(mode, width, maxQuestionRows).length + 4;
+  return (
+    confirmationQuestionLines(mode, width, maxQuestionRows).length +
+    (compact ? 3 : 4)
+  );
 }

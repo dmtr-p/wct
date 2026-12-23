@@ -7,6 +7,7 @@
   },
   "plugins": ["typescript", "unicorn", "oxc", "effecttsgo"],
   "rules": {
+    "no-unused-private-class-members": "error",
     "typescript/no-deprecated": "error",
     "typescript/no-explicit-any": "warn",
     "typescript/no-misused-promises": "error",

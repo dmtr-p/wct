@@ -292,7 +292,9 @@ export function parseSessionVariable(
 }
 
 function readSessionVariable(id: string, key: string) {
-  return execProcess("tmux", ["show-environment", "-t", id, key]).pipe(
+  return execProcess("tmux", ["show-environment", "-t", id, key], {
+    forceKillAfter: "1 second",
+  }).pipe(
     Effect.flatMap(({ stdout }) =>
       Effect.try({
         try: () => parseSessionVariable(key, stdout),
@@ -353,11 +355,15 @@ function listSessionsImpl({
 } = {}) {
   return Effect.gen(function* () {
     const lease = yield* CurrentWorkspaceLease;
-    const result = yield* execProcess("tmux", [
-      "list-sessions",
-      "-F",
-      "#{session_name}:#{session_attached}:#{session_windows}\t#{session_id}\t#{socket_path}|#{pid}|#{start_time}",
-    ]);
+    const result = yield* execProcess(
+      "tmux",
+      [
+        "list-sessions",
+        "-F",
+        "#{session_name}:#{session_attached}:#{session_windows}\t#{session_id}\t#{socket_path}|#{pid}|#{start_time}",
+      ],
+      { forceKillAfter: "1 second" },
+    );
     return yield* Effect.forEach(
       parseSessionListOutput(result.stdout.trim()),
       (session) => {

@@ -58,7 +58,10 @@ function completedJump(jump: ReturnType<typeof send>, ok: boolean) {
     jump,
     JUMP,
   );
-  return AppMessage.CompletedPaneJump({ ok, agentTarget });
+  return AppMessage.CompletedPaneJump({
+    outcome: ok ? "switched" : "failed",
+    agentTarget,
+  });
 }
 
 function agentClick(model: AppModel, paneId: string, at: number) {

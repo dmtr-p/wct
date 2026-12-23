@@ -179,6 +179,7 @@ export function parseAttachmentClients(output: string): ObservedClient[] {
 function tmux(args: string[], env?: Record<string, string>) {
   return execProcess("tmux", args, {
     maxOutputBytes: 1024 * 1024,
+    forceKillAfter: "1 second",
     ...(env ? { env } : {}),
   }).pipe(
     Effect.mapError((error) =>

@@ -781,7 +781,7 @@ export const actionHandlers = {
     withError(endWork(model), messages.join("\n")),
   CompletedSessionSwitch: (model, { error }) =>
     error ? withError(endWork(model), error) : endWork(model),
-  CompletedPaneJump: (model, { ok, agentTarget }) => {
+  CompletedPaneJump: (model, { outcome, agentTarget }) => {
     const done = endWork(model);
     if (!agentTarget) return done;
     // Several panes can be resolving in the same Workspace at once.
@@ -795,7 +795,14 @@ export const actionHandlers = {
             ...done,
             pendingAgentJumps: done.pendingAgentJumps.toSpliced(index, 1),
           };
-    return ok ? next : withError(next, "Could not switch to agent pane");
+    switch (outcome) {
+      case "switched":
+        return next;
+      case "failed":
+        return withError(next, "Could not switch to agent pane");
+      case "timeout":
+        return withError(next, "Timed out verifying the agent's tmux session");
+    }
   },
   CompletedPaneZoom: (model) => endWork(model),
   CompletedPrOpen: (model, { error }) =>

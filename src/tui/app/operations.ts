@@ -482,19 +482,30 @@ export const jumpToPane = (
   emitting((emit) =>
     Effect.gen(function* () {
       const tmux = yield* TmuxService;
-      const ok = yield* Effect.gen(function* () {
+      const outcome = yield* Effect.gen(function* () {
         let destination = paneId;
         if (agentTarget) {
-          const session = yield* tmux.resolveSession(agentTarget);
-          if (!session?.id || session.server !== client.server) return false;
+          // Bound the read only. Once a switch starts, shutdown must wait for it.
+          const session = yield* tmux
+            .resolveSession(agentTarget)
+            .pipe(Effect.timeout("5 seconds"));
+          if (!session?.id || session.server !== client.server)
+            return "failed" as const;
           // A bare pane ID lets tmux choose among sessions sharing its window.
           destination = `${session.id}:.${paneId}`;
         }
         yield* tmux.switchClientToPane(client, destination);
-        return true;
-      }).pipe(Effect.orElseSucceed(() => false));
-      yield* publishClients(emit);
-      emit(AppMessage.CompletedPaneJump({ ok, agentTarget }));
+        return "switched" as const;
+      }).pipe(
+        Effect.catchTag("TimeoutError", () =>
+          Effect.succeed("timeout" as const),
+        ),
+        Effect.orElseSucceed(() => "failed" as const),
+      );
+      // A stalled tmux server can also block rediscovery. The next poll retries.
+      if (outcome !== "timeout")
+        yield* publishClients(emit).pipe(Effect.timeoutOption("1 second"));
+      emit(AppMessage.CompletedPaneJump({ outcome, agentTarget }));
     }),
   );
 

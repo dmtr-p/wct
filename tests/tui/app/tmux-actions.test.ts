@@ -1,5 +1,6 @@
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, Layer, Ref, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { expect } from "vitest";
 import { commandError } from "../../../src/errors";
 import { LocalObservationService } from "../../../src/services/local-observation-service";
@@ -23,7 +24,8 @@ import {
   TuiObservationLayer,
 } from "../../../src/tui/app/services";
 import { noopTmuxService } from "../../helpers/services";
-import { loaded, send } from "./fixtures";
+import { agentModel } from "./agents-fixtures";
+import { commandNames, key, loaded, send } from "./fixtures";
 
 const client: TmuxClient = { tty: "/dev/ttys001", session: "main" };
 const target = workspaceSessionTarget("/repo", {
@@ -254,6 +256,71 @@ const agentSession = {
 };
 
 it.effect(
+  "a stalled ownership lookup releases the Workspace and lets quit drain",
+  () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const h = yield* harness(
+        {
+          resolveSession: () =>
+            Effect.andThen(Deferred.succeed(started, undefined), Effect.never),
+        },
+        Effect.never,
+      );
+      const jumping = send(agentModel(), key("g"), key("enter")).model;
+      const [destination] = jumping.pendingAgentJumps;
+      if (!destination) throw new Error("missing jump destination");
+      const jump = yield* Effect.forkChild(
+        h.run(jumpToPane(agentClient, "%1", destination)),
+      );
+      yield* Deferred.await(started);
+      const blocked = send(jumping, key("c"), key("enter"));
+      expect(blocked.commands).toEqual([]);
+      yield* TestClock.adjust("5 seconds");
+      const messages = yield* Fiber.join(jump);
+      expect(yield* h.calls).toMatchObject({ switched: [], clientReads: 0 });
+      expect(tags(messages)).toEqual(["CompletedPaneJump"]);
+      const released = send(blocked.model, ...messages).model;
+      expect(released.pendingAgentJumps).toEqual([]);
+      expect(released.work).toBe(0);
+      expect(released.actionError?.message).toContain("Timed out verifying");
+      expect(commandNames(send(released, key("enter")))).toEqual([
+        "wct/tui/RunWorkspaceOperation",
+      ]);
+      const quitting = send(jumping, key("q")).model;
+      const drained = send(quitting, ...messages);
+      expect(commandNames(drained)).toEqual(["OpenTuiCommand.quit"]);
+      expect(drained.model.reports).toEqual([released.actionError?.message]);
+    }),
+);
+
+it.effect(
+  "a slow switch finishes even when subsequent client discovery stalls",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness(
+        {
+          resolveSession: () => Effect.succeed(agentSession),
+          switchClientToPane: () => Effect.sleep("6 seconds"),
+        },
+        Effect.never,
+      );
+      const jump = yield* Effect.forkChild(
+        h.run(jumpToPane(agentClient, "%42", target)),
+      );
+      yield* TestClock.adjust("7 seconds");
+      const messages = yield* Fiber.join(jump);
+      expect((yield* h.calls).clientReads).toBe(1);
+      expect(messages).toEqual([
+        AppMessage.CompletedPaneJump({
+          outcome: "switched",
+          agentTarget: target,
+        }),
+      ]);
+    }),
+);
+
+it.effect(
   "an agent jump binds a linked pane to the resolved Workspace session",
   () =>
     Effect.gen(function* () {
@@ -265,7 +332,10 @@ it.effect(
       });
       const messages = yield* h.run(jumpToPane(agentClient, "%42", target));
       expect((yield* h.calls).switched).toEqual(["$7:.%42"]);
-      expect(messages.at(-1)).toMatchObject({ ok: true, agentTarget: target });
+      expect(messages.at(-1)).toMatchObject({
+        outcome: "switched",
+        agentTarget: target,
+      });
     }),
 );
 

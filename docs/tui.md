@@ -97,7 +97,9 @@ name, and any observation freshness warning.
 Groups follow project and checkout order. Agents within each group follow
 tmux pane order. Status changes update agents in place. Linked panes appear
 once per project. Jumping to a linked pane opens it in the selected
-Workspace's tmux session.
+Workspace's tmux session. If verifying session ownership takes more than
+five seconds, the jump times out without switching the client. You can
+retry the jump or close the Workspace.
 
 The spinner beside **Working** moves while the observation is fresh. A stale
 working agent shows a stationary dot.

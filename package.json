@@ -22,22 +22,22 @@
     "prepare": "bun run --bun effect-tsgo patch --typescript --oxlint"
   },
   "devDependencies": {
-    "@effect/tsgo": "0.76.0",
+    "@effect/tsgo": "0.79.0",
     "@effect/vitest": "4.2.1",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "@vitest/coverage-istanbul": "5.1.2",
-    "oxlint": "1.96.0",
-    "oxlint-tsgolint": "7.0.2009",
-    "typescript": "7.0.2",
+    "oxlint": "1.98.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "typescript": "7.1.2",
     "vitest": "5.1.2"
   },
   "peerDependencies": {
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "dependencies": {
     "@effect/platform-bun": "4.2.1",
-    "@effect/ui-opentui": "4.2.0",
-    "@opentui/core": "0.9.13",
+    "@effect/ui-opentui": "4.2.1",
+    "@opentui/core": "0.9.17",
     "effect": "4.2.1"
   }
 }

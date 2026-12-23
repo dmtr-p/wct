@@ -43,6 +43,8 @@
           "tryCatchInEffectGen": "warning",
           "runEffectInsideEffect": "warning",
           "leakingRequirements": "warning",
+          "optionMatchBooleanToPredicate": "warning",
+          "optionMatchToCombinator": "warning",
           "unsafeEffectTypeAssertion": "warning",
           "extendsNativeError": "warning"
         },

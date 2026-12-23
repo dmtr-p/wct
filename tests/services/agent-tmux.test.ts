@@ -1,6 +1,8 @@
-import { Effect } from "effect";
+import { it } from "@effect/vitest";
+import { Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { describe, expect, test, vi } from "vitest";
-import { runBunPromise } from "../../src/effect/runtime";
+import { provideBunServices, runBunPromise } from "../../src/effect/runtime";
 import { commandError } from "../../src/errors";
 import {
   ProcessExitError,
@@ -30,6 +32,60 @@ vi.mock("../../src/services/process", async () => ({
 }));
 const { captureAgentPane, discoverAgentPanes, liveTmuxService } =
   await import("../../src/services/tmux");
+
+describe("native pane jump preflight", { concurrent: false }, () => {
+  const client = {
+    server: "/socket|1|2",
+    session: "main",
+    name: "client-3",
+    tty: "",
+    pid: "3",
+    created: "4",
+  };
+  const identity = `${client.server}\tclient-3\t\t3\t4`;
+  const steps = [
+    ["probe", `${client.server}\t`],
+    ["sessions", "$0"],
+    ["target", identity],
+    ["legacy snapshot", `\tmain\t${identity}\t$0\t`],
+    ["switch", ""],
+  ] as const;
+
+  it.effect.each(steps.map(([name]) => name))(
+    "only read operations time out when the %s is slow",
+    (slow) =>
+      Effect.gen(function* () {
+        const start = exec.mock.calls.length;
+        for (const [name, stdout] of steps) {
+          const response = Effect.succeed({ stdout, stderr: "", exitCode: 0 });
+          exec.mockReturnValueOnce(
+            name === slow ? Effect.delay(response, "6 seconds") : response,
+          );
+          if (name === slow) break;
+        }
+        const jump = yield* Effect.forkChild(
+          provideBunServices(
+            liveTmuxService.switchClientToPane(client, "$0:.%42", "5 seconds"),
+          ).pipe(Effect.result),
+        );
+        yield* TestClock.adjust("6 seconds");
+        const result = yield* Fiber.join(jump);
+        const commands = exec.mock.calls
+          .slice(start)
+          .map(([, args]) => args?.[0]);
+        if (slow === "switch") {
+          expect(commands.at(-1)).toBe("switch-client");
+          expect(result._tag).toBe("Success");
+        } else {
+          expect(commands).not.toContain("switch-client");
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: { code: "tmux_error", cause: { _tag: "TimeoutError" } },
+          });
+        }
+      }),
+  );
+});
 
 const processFailure = (
   stderr: string,

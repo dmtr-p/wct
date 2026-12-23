@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { type Duration, Effect, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { commandError } from "../errors";
 import { execProcess } from "./process";
@@ -342,16 +342,7 @@ export const listAttachmentClients = Effect.gen(function* () {
   );
 });
 
-/** Native actions revalidate the observed connection in the same tmux queue. */
-export function nativeClientAction(client: TmuxClient, target?: string) {
-  if (!identity(client) || client.attachment)
-    return Effect.fail(
-      commandError("tmux_error", "A verified native tmux client is required"),
-    );
-  const action =
-    target === undefined
-      ? ["detach-client", "-t", client.name ?? client.tty]
-      : ["switch-client", "-c", client.name ?? client.tty, "-t", target];
+function verifyNativeClient(client: TmuxClient) {
   return Effect.gen(function* () {
     const capability = yield* probeClientFormats();
     if (capability.server !== client.server)
@@ -360,12 +351,7 @@ export function nativeClientAction(client: TmuxClient, target?: string) {
         "Native tmux server changed; rediscover before retrying",
       );
     yield* preflightClientTarget(client);
-    if (capability.supported) {
-      yield* guarded(
-        clientCondition(client, client.connectionMarker ?? ""),
-        action,
-      );
-    } else {
+    if (!capability.supported) {
       const snapshot = yield* tmux([
         "list-clients",
         "-F",
@@ -380,8 +366,38 @@ export function nativeClientAction(client: TmuxClient, target?: string) {
           "tmux_error",
           "Native tmux client disappeared; rediscover before retrying",
         );
-      // Older servers cannot create wct attachments. Preserve their existing
-      // explicit native target after preflight without unsupported formats.
+    }
+    return capability.supported;
+  });
+}
+
+/** Native actions revalidate the observed connection in the same tmux queue. */
+export function nativeClientAction(
+  client: TmuxClient,
+  target?: string,
+  preflightTimeout?: Duration.Input,
+) {
+  if (!identity(client) || client.attachment)
+    return Effect.fail(
+      commandError("tmux_error", "A verified native tmux client is required"),
+    );
+  const action =
+    target === undefined
+      ? ["detach-client", "-t", client.name ?? client.tty]
+      : ["switch-client", "-c", client.name ?? client.tty, "-t", target];
+  return Effect.gen(function* () {
+    // Only the reads can be interrupted safely. A submitted action must drain.
+    const preflight = verifyNativeClient(client);
+    const supportsGuard = yield* preflightTimeout === undefined
+      ? preflight
+      : Effect.timeout(preflight, preflightTimeout);
+    if (supportsGuard) {
+      yield* guarded(
+        clientCondition(client, client.connectionMarker ?? ""),
+        action,
+      );
+    } else {
+      // Older servers cannot create wct attachments or evaluate the guard.
       yield* tmux(action);
     }
   });

@@ -474,6 +474,8 @@ export const switchToSession = (
     }),
   );
 
+const AGENT_JUMP_READ_TIMEOUT = "5 seconds";
+
 export const jumpToPane = (
   client: TmuxClient,
   paneId: string,
@@ -485,16 +487,19 @@ export const jumpToPane = (
       const outcome = yield* Effect.gen(function* () {
         let destination = paneId;
         if (agentTarget) {
-          // Bound the read only. Once a switch starts, shutdown must wait for it.
           const session = yield* tmux
             .resolveSession(agentTarget)
-            .pipe(Effect.timeout("5 seconds"));
+            .pipe(Effect.timeout(AGENT_JUMP_READ_TIMEOUT));
           if (!session?.id || session.server !== client.server)
             return "failed" as const;
           // A bare pane ID lets tmux choose among sessions sharing its window.
           destination = `${session.id}:.${paneId}`;
         }
-        yield* tmux.switchClientToPane(client, destination);
+        yield* tmux.switchClientToPane(
+          client,
+          destination,
+          agentTarget ? AGENT_JUMP_READ_TIMEOUT : undefined,
+        );
         return "switched" as const;
       }).pipe(
         Effect.catchTag("TimeoutError", () =>

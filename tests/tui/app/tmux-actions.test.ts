@@ -363,8 +363,10 @@ it.effect.each([true, false])(
     Effect.gen(function* () {
       const h = yield* harness({
         resolveSession: () => Effect.succeed(agentSession),
-        switchClientToPane: () =>
-          Effect.fail(commandError("tmux_error", "switch failed")),
+        switchClientToPane: (_client, _pane, preflightTimeout) => {
+          expect(preflightTimeout).toBe(report ? "5 seconds" : undefined);
+          return Effect.fail(commandError("tmux_error", "switch failed"));
+        },
       });
       const messages = yield* h.run(
         jumpToPane(agentClient, "%42", report ? target : undefined),

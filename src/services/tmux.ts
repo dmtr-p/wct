@@ -1,5 +1,12 @@
 import type { BunServices } from "@effect/platform-bun";
-import { Config, Context, Effect, PlatformError, Schema } from "effect";
+import {
+  Config,
+  Context,
+  type Duration,
+  Effect,
+  PlatformError,
+  Schema,
+} from "effect";
 import type { TmuxConfig, TmuxWindow } from "../config/schema";
 import { loadRuntimeConfig } from "../effect/config";
 import {
@@ -219,6 +226,7 @@ export interface TmuxService {
   switchClientToPane: (
     client: TmuxClient,
     target: string,
+    preflightTimeout?: Duration.Input,
   ) => Effect.Effect<void, WctError>;
   togglePaneZoom: (paneId: string) => Effect.Effect<void, WctError>;
   killPane: (paneId: string) => Effect.Effect<void, WctError>;
@@ -860,13 +868,15 @@ export const liveTmuxService: TmuxServiceImplementation = {
     Effect.mapError(nativeClientAction(client), (error) =>
       commandError("tmux_error", "Failed to detach tmux client", error),
     ),
-  switchClientToPane: (client, target) =>
-    Effect.mapError(nativeClientAction(client, target), (error) =>
-      commandError(
-        "tmux_error",
-        `Failed to switch client to '${target}'`,
-        error,
-      ),
+  switchClientToPane: (client, target, preflightTimeout) =>
+    Effect.mapError(
+      nativeClientAction(client, target, preflightTimeout),
+      (error) =>
+        commandError(
+          "tmux_error",
+          `Failed to switch client to '${target}'`,
+          error,
+        ),
     ),
   togglePaneZoom: (paneId) =>
     Effect.mapError(togglePaneZoomImpl(paneId), (error) =>

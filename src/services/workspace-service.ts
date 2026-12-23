@@ -22,6 +22,7 @@ import {
   GitHubService,
   type GitHubService as GitHubServiceApi,
   parsePrArg,
+  requireGitHubRemote,
 } from "./github-service";
 import { getIncludeCopyState } from "./include-copy-state";
 import { PrCacheService, type PrCacheServiceApi } from "./pr-cache-service";
@@ -740,6 +741,7 @@ function resolveOpenIntent(
 
     if (pr) {
       const prNumber = pr.number;
+      yield* GitHubService.use((github) => requireGitHubRemote(github, cwd));
       const resolvedPr = yield* GitHubService.use((service) =>
         service.resolvePr(prNumber, cwd, options.prBaseRepository),
       );
@@ -1703,6 +1705,9 @@ function coordinatedOpen(options: WorkspaceOpenOptions) {
             "pr_error",
             `Invalid --pr value: '${options.pr}'\n\nExpected a PR number or GitHub URL (e.g. 123 or https://github.com/user/repo/pull/123)`,
           );
+        yield* GitHubService.use((github) =>
+          requireGitHubRemote(github, options.cwd),
+        );
         const installed = yield* GitHubService.use(
           (service) => service.isGhInstalled,
         );

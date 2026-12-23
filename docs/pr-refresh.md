@@ -7,6 +7,20 @@ Push Destination and PR Association.
 
 ## Discovery and polling
 
+Before discovery, picker requests, or repository-based PR actions, wct checks the
+fetch URLs from `git remote -v`. Any GitHub fetch remote qualifies, including
+a non-origin remote in a mixed-host repository. A push-only GitHub URL
+doesn't qualify. With no matching remote, refresh skips GitHub CLI calls
+and clears the displayed PRs. Adding a GitHub remote enables the next refresh.
+Opening a known PR URL in a browser does not require a local remote.
+
+If no URL matches directly, wct checks SSH aliases with `ssh -G`. This can
+run commands from OpenSSH `Match exec` rules during background polling.
+wct caches successful host checks for ten minutes. Manual refresh and
+**Refresh PRs** recheck aliases immediately. If a check fails and no other
+remote matches, wct keeps displayed PRs and retries on the next refresh.
+Custom GitHub Enterprise hosts are unsupported.
+
 The TUI refreshes Workspace PRs every two minutes, when the set of checkouts
 or the Git default branch changes, and on explicit refresh actions. Detached
 checkouts have no branch to match. Main and linked worktrees follow the same

@@ -1,5 +1,15 @@
 import type { BunServices } from "@effect/platform-bun";
-import { Clock, Context, Effect, Option, Predicate, Result } from "effect";
+import {
+  Cache,
+  Clock,
+  Context,
+  Data,
+  Effect,
+  Exit,
+  Option,
+  Predicate,
+  Result,
+} from "effect";
 import {
   captureBunService,
   type ServiceImplementation,
@@ -11,6 +21,7 @@ import {
   type WctError,
 } from "../errors";
 import { graphQlAliasError, queryGitHub } from "./github-graphql";
+import { type PrProvider, selectPrProvider } from "./pr-provider";
 import { execProcess, getProcessErrorMessage, runProcess } from "./process";
 import { withRepositoryMutation } from "./repository-mutation";
 
@@ -38,6 +49,10 @@ export interface BranchPrResult {
 }
 
 export interface GitHubService {
+  supportsRepository: (
+    cwd?: string,
+    refresh?: boolean,
+  ) => Effect.Effect<boolean, WctError>;
   isGhInstalled: Effect.Effect<boolean, WctError>;
   resolvePr: (
     prNumber: number,
@@ -108,7 +123,7 @@ export function parsePrArg(value: string): number | null {
 }
 
 const GITHUB_REMOTE_PATTERN =
-  /(?:^git@github\.com:|\/\/(?:[^@]+@)?github\.com(?::\d+)?[:/])([^/]+)\/([^/\s]+?)(?:\.git)?$/;
+  /^(?:(?:[\w.-]+@)?(?:ssh\.)?github\.com:\/?|(?:https?|ssh|git|git\+ssh|ssh\+git):\/\/(?:[^/@\s]+@)?(?:(?:www|ssh)\.)?github\.com(?::\d+)?\/)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
 
 export function parseRemoteOwnerRepo(
   url: string,
@@ -116,6 +131,87 @@ export function parseRemoteOwnerRepo(
   const match = url.match(GITHUB_REMOTE_PATTERN);
   if (match?.[1] && match[2]) return { owner: match[1], repo: match[2] };
   return null;
+}
+
+class SshTarget extends Data.Class<{
+  host: string;
+  port: string | undefined;
+  cwd: string | undefined;
+}> {}
+
+function sshRemote(url: string, cwd?: string) {
+  const normalized = url.replace(/^(?:git\+ssh|ssh\+git):\/\//i, "ssh://");
+  const match = normalized.startsWith("ssh://")
+    ? /^ssh:\/\/((?:\w[\w.-]*@)?\w[\w.-]*)(?::(\d+))?\/([^/]+\/[^/]+)\/?$/.exec(
+        normalized,
+      )
+    : /^((?:\w[\w.-]*@)?\w[\w.-]*):\/?([^/]+\/[^/]+)\/?$/.exec(url);
+  if (!match) return;
+  const host = match[1];
+  const path = match.at(-1);
+  if (!host || !path) return;
+  const port = match.length === 4 ? match[2] : undefined;
+  return { target: new SshTarget({ host, port, cwd }), path };
+}
+
+function isGitHubSshTarget({ host, port, cwd }: SshTarget) {
+  return execProcess(
+    "ssh",
+    ["-G", ...(port ? ["-p", port] : []), host],
+    cwd ? { cwd } : undefined,
+  ).pipe(
+    Effect.timeout("5 seconds"),
+    Effect.map(({ stdout }) =>
+      /^hostname (?:ssh\.)?github\.com$/im.test(stdout),
+    ),
+    Effect.mapError((error) =>
+      commandError("pr_error", "Unable to inspect SSH configuration", error),
+    ),
+  );
+}
+
+function githubSupport(
+  lookup: (
+    target: SshTarget,
+    refresh: boolean,
+  ) => ReturnType<typeof isGitHubSshTarget>,
+) {
+  return (cwd?: string, refresh = false) => {
+    const provider: PrProvider = {
+      matchesRemote: (url) => parseRemoteOwnerRepo(url) !== null,
+      resolveRemote: (remotes, cwd) =>
+        Effect.gen(function* () {
+          let failure: WctError | undefined;
+          const checked = new Set<string>();
+          for (const remote of remotes) {
+            const ssh = sshRemote(remote.url, cwd);
+            if (!ssh) continue;
+            const key = ssh.target.host + ":" + (ssh.target.port ?? "");
+            if (checked.has(key)) continue;
+            checked.add(key);
+            const result = yield* Effect.result(lookup(ssh.target, refresh));
+            if (Result.isFailure(result)) failure ??= result.failure;
+            else if (result.success) return remote;
+          }
+          if (failure) return yield* failure;
+          return undefined;
+        }),
+    };
+    return Effect.map(
+      selectPrProvider([provider], cwd),
+      (match) => match?.provider === provider,
+    );
+  };
+}
+
+export function requireGitHubRemote(github: GitHubService, cwd?: string) {
+  return Effect.flatMap(github.supportsRepository(cwd), (supported) =>
+    supported
+      ? Effect.void
+      : Effect.fail(
+          commandError("pr_error", "No GitHub fetch remote configured"),
+        ),
+  );
 }
 
 export function findMatchingRemote(
@@ -159,24 +255,11 @@ function findSshAliasRemote(
     for (const line of output.split("\n")) {
       const [name, url, tag] = line.split(/\s+/);
       if (!name || !url || tag !== "(fetch)") continue;
-      const match = url.startsWith("ssh://")
-        ? /^ssh:\/\/(?<host>(?:git@)?\w[\w.-]*)(?::(?<port>\d+))?\/(?<path>[^/]+\/[^/]+)$/.exec(
-            url,
-          )
-        : /^(?<host>(?:git@)?\w[\w.-]*):\/?(?<path>[^/]+\/[^/]+)$/.exec(url);
-      if (!match?.groups) continue;
-      const { host, port, path } = match.groups;
-      if (!host || path?.toLowerCase().replace(/\.git$/, "") !== expected)
+      const ssh = sshRemote(url, cwd);
+      if (!ssh || ssh.path.toLowerCase().replace(/\.git$/, "") !== expected)
         continue;
-      const args = ["-G", ...(port ? ["-p", port] : []), host];
-      const config = yield* execProcess(
-        "ssh",
-        args,
-        cwd ? { cwd } : undefined,
-      ).pipe(Effect.timeout("5 seconds"), Effect.option);
       if (
-        Option.isSome(config) &&
-        /^hostname (?:ssh\.)?github\.com$/im.test(config.value.stdout)
+        yield* Effect.orElseSucceed(isGitHubSshTarget(ssh.target), () => false)
       )
         return name;
     }
@@ -446,6 +529,7 @@ export type GitHubServiceImplementation = ServiceImplementation<
 >;
 
 export const liveGitHubService: GitHubServiceImplementation = {
+  supportsRepository: githubSupport(isGitHubSshTarget),
   openPrInBrowser: (repoPath, number, url) => {
     // gh pr view resolves the canonical PR URL and drops review fragments.
     const review =
@@ -717,5 +801,22 @@ export const liveGitHubService: GitHubServiceImplementation = {
 export function makeGitHubService(
   implementation: GitHubServiceImplementation = liveGitHubService,
 ) {
-  return captureBunService<GitHubService>(implementation);
+  return Effect.gen(function* () {
+    if (implementation !== liveGitHubService)
+      return yield* captureBunService<GitHubService>(implementation);
+    // OpenSSH can evaluate Match exec rules. Share lookups across polls and picker requests.
+    const aliases = yield* Cache.makeWith(isGitHubSshTarget, {
+      capacity: 256,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? "10 minutes" : 0),
+    });
+    return yield* captureBunService<GitHubService>({
+      ...implementation,
+      supportsRepository: githubSupport((target, refresh) =>
+        Effect.gen(function* () {
+          if (refresh) yield* Cache.invalidate(aliases, target);
+          return yield* Cache.get(aliases, target);
+        }),
+      ),
+    });
+  });
 }

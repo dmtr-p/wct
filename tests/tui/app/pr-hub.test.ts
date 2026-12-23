@@ -208,6 +208,7 @@ const picker = vi.fn<GitHubService["listOpenPrs"]>(() =>
   }),
 );
 const github = GitHubService.of({
+  supportsRepository: () => Effect.succeed(true),
   isGhInstalled: Effect.succeed(true),
   resolvePr: () =>
     Effect.succeed({

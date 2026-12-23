@@ -617,6 +617,29 @@ describe("WorkspaceService open", () => {
     expect(upResult.env.WCT_PROJECT).toBe("myapp");
   });
 
+  const githubWithRemote = {
+    ...liveGitHubService,
+    supportsRepository: () => Effect.succeed(true),
+  };
+
+  test("rejects PR checkout without a GitHub remote before checking gh", async () => {
+    await expect(
+      runBunPromise(
+        withTestServices(
+          WorkspaceService.use((service) =>
+            service.open({ pr: "1", cwd: repoDir }),
+          ),
+          {
+            github: {
+              ...liveGitHubService,
+              isGhInstalled: Effect.die("unexpected gh invocation"),
+            },
+          },
+        ),
+      ),
+    ).rejects.toThrow("No GitHub fetch remote configured");
+  });
+
   test("resolves PR branches and adds fork remotes before creating the worktree", async () => {
     await writeConfig(
       repoDir,
@@ -624,7 +647,7 @@ describe("WorkspaceService open", () => {
     );
     const calls: string[] = [];
     const github: GitHubService = {
-      ...liveGitHubService,
+      ...githubWithRemote,
       isGhInstalled: Effect.succeed(true),
       resolveBaseRepo: () => Effect.succeed("acme/wct"),
       resolvePr: () =>
@@ -768,7 +791,7 @@ describe("WorkspaceService open", () => {
             ),
             {
               github: {
-                ...liveGitHubService,
+                ...githubWithRemote,
                 isGhInstalled: Effect.succeed(true),
                 resolvePr: () =>
                   Effect.succeed({
@@ -812,7 +835,7 @@ describe("WorkspaceService open", () => {
       const resolveBaseRepo = vi.fn(() => Effect.succeed("acme/wct"));
       const prCache = prBranchCache(explicit);
       const github: GitHubService = {
-        ...liveGitHubService,
+        ...githubWithRemote,
         isGhInstalled: Effect.succeed(true),
         resolveBaseRepo,
         resolvePr: (prNumber) =>
@@ -881,7 +904,7 @@ describe("WorkspaceService open", () => {
     const calls: string[] = [];
     let resolves = 0;
     const github: GitHubService = {
-      ...liveGitHubService,
+      ...githubWithRemote,
       isGhInstalled: Effect.succeed(true),
       resolvePr: (prNumber) =>
         Effect.sync(() => {
@@ -939,7 +962,7 @@ describe("WorkspaceService open", () => {
         ),
         {
           github: {
-            ...liveGitHubService,
+            ...githubWithRemote,
             isGhInstalled: Effect.succeed(true),
             resolveBaseRepo: () => Effect.succeed("changed/repo"),
             resolvePr: (prNumber, _cwd, base) => {
@@ -990,7 +1013,7 @@ describe("WorkspaceService open", () => {
           ),
           {
             github: {
-              ...liveGitHubService,
+              ...githubWithRemote,
               isGhInstalled: Effect.succeed(true),
               resolvePr: () =>
                 Effect.succeed({
@@ -1018,7 +1041,7 @@ describe("WorkspaceService open", () => {
   test("handles same-repo PRs without adding fork remotes", async () => {
     const calls: string[] = [];
     const github: GitHubService = {
-      ...liveGitHubService,
+      ...githubWithRemote,
       isGhInstalled: Effect.succeed(true),
       resolveBaseRepo: () => Effect.succeed("acme/wct"),
       resolvePr: () =>
@@ -1076,7 +1099,7 @@ setup:
       );
       const calls: string[] = [];
       const github: GitHubService = {
-        ...liveGitHubService,
+        ...githubWithRemote,
         isGhInstalled: Effect.succeed(true),
         resolvePr: () =>
           Effect.succeed({
@@ -1160,7 +1183,7 @@ setup:
           ),
           {
             github: {
-              ...liveGitHubService,
+              ...githubWithRemote,
               isGhInstalled: Effect.succeed(false),
             },
           },
@@ -1176,7 +1199,7 @@ setup:
           ),
           {
             github: {
-              ...liveGitHubService,
+              ...githubWithRemote,
               isGhInstalled: Effect.succeed(true),
               resolvePr: () =>
                 Effect.succeed({
@@ -1203,7 +1226,7 @@ setup:
           ),
           {
             github: {
-              ...liveGitHubService,
+              ...githubWithRemote,
               isGhInstalled: Effect.succeed(true),
               resolvePr: () =>
                 Effect.succeed({
@@ -1232,7 +1255,7 @@ setup:
           ),
           {
             github: {
-              ...liveGitHubService,
+              ...githubWithRemote,
               isGhInstalled: Effect.succeed(true),
               resolvePr: () =>
                 Effect.fail(

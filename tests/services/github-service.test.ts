@@ -21,7 +21,8 @@ vi.mock("../../src/services/process", async () => ({
   execProcess: (...args: Parameters<ExecProcess>) =>
     Effect.suspend(() => exec(...args)),
 }));
-const { liveGitHubService } = await import("../../src/services/github-service");
+const { liveGitHubService, makeGitHubService } =
+  await import("../../src/services/github-service");
 const { fetchPrDetails } = await import("../../src/services/pr-details");
 const { fetchMergeSnapshot, submitPrMerge, makeMergeMenuLookup } =
   await import("../../src/services/pr-merge-service");
@@ -40,7 +41,120 @@ describe("GitHub raw PR fetching", () => {
   beforeEach(() => exec.mockReset());
 
   test.each([
+    ["", false],
+    ["origin\thttps://gitlab.com/owner/repo.git (fetch)", false],
+    ["origin\thttps://github.com.example.org/owner/repo (fetch)", false],
+    ["origin\tfile:///tmp/github.com/owner/repo (fetch)", false],
+    ["origin\thttps://github.com/owner/repo (push)", false],
+    ["origin\tgit@github.com:owner/repo.git (fetch)", true],
+    ["origin\torg-123@github.com:owner/repo.git (fetch) [blob:none]", true],
+    ["origin\tgit@github.com:/owner/repo.git (fetch)", true],
+    ["origin\thttps://www.github.com/owner/repo (fetch)", true],
+    ["origin\tssh://git@ssh.github.com:443/owner/repo.git (fetch)", true],
+    ["origin\tgit+ssh://git@github.com/owner/repo.git (fetch)", true],
+    ["origin\tssh+git://git@github.com/owner/repo.git (fetch)", true],
+    [
+      "origin\thttps://example.org/a/b (fetch)\nupstream\thttps://GitHub.com/a/b.git/ (fetch)",
+      true,
+    ],
+  ] as const)("checks only fetch remotes in %j", async (stdout, expected) => {
+    exec.mockReturnValueOnce(
+      Effect.succeed({ stdout, stderr: "", exitCode: 0 }),
+    );
+    expect(
+      await runBunPromise(liveGitHubService.supportsRepository("/repo")),
+    ).toBe(expected);
+    expect(exec).toHaveBeenCalledExactlyOnceWith(
+      "git",
+      ["remote", "-v"],
+      expect.objectContaining({ cwd: "/repo" }),
+    );
+  });
+
+  test.each([
+    ["github.com", true],
+    ["gitlab.com", false],
+  ] as const)(
+    "shares SSH alias checks for %s across refreshes",
+    async (host, expected) => {
+      const remotes =
+        "origin\tgit@work:a/b.git (fetch)\nother\tgit@work:a/c.git (fetch)";
+      exec
+        .mockReturnValueOnce(ok(remotes))
+        .mockReturnValueOnce(ok("hostname " + host))
+        .mockReturnValueOnce(ok(remotes));
+      const github = await runBunPromise(makeGitHubService());
+      for (let i = 0; i < 2; i++)
+        expect(await runBunPromise(github.supportsRepository("/repo"))).toBe(
+          expected,
+        );
+      expect(exec).toHaveBeenCalledTimes(3);
+      expect(exec).toHaveBeenNthCalledWith(2, "ssh", ["-G", "git@work"], {
+        cwd: "/repo",
+      });
+    },
+  );
+
+  test("retries failed SSH checks and refreshes cached nonmatches on demand", async () => {
+    const remotes = ok("origin\tgit@work:a/b.git (fetch)");
+    exec
+      .mockReturnValueOnce(remotes)
+      .mockReturnValueOnce(
+        Effect.fail(
+          new ProcessExitError({
+            command: "ssh",
+            args: ["-G", "git@work"],
+            stdout: "",
+            stderr: "bad config",
+            exitCode: 255,
+          }),
+        ),
+      )
+      .mockReturnValueOnce(remotes)
+      .mockReturnValueOnce(ok("hostname gitlab.com"))
+      .mockReturnValueOnce(remotes)
+      .mockReturnValueOnce(ok("hostname github.com"));
+    const github = await runBunPromise(makeGitHubService());
+    await expect(
+      runBunPromise(github.supportsRepository("/repo")),
+    ).rejects.toThrow("Unable to inspect SSH configuration");
+    expect(await runBunPromise(github.supportsRepository("/repo"))).toBe(false);
+    expect(await runBunPromise(github.supportsRepository("/repo", true))).toBe(
+      true,
+    );
+    expect(exec).toHaveBeenCalledTimes(6);
+  });
+
+  test("continues to other aliases after a failed SSH check", async () => {
+    exec
+      .mockReturnValueOnce(
+        ok("origin\tbroken:a/b.git (fetch)\nupstream\twork:a/b.git (fetch)"),
+      )
+      .mockReturnValueOnce(
+        Effect.fail(
+          new ProcessExitError({
+            command: "ssh",
+            args: ["-G", "broken"],
+            stdout: "",
+            stderr: "bad config",
+            exitCode: 255,
+          }),
+        ),
+      )
+      .mockReturnValueOnce(ok("hostname github.com"));
+    expect(
+      await runBunPromise(liveGitHubService.supportsRepository("/repo")),
+    ).toBe(true);
+  });
+
+  test.each([
     ["gh:user/repo.git", "github.com", ["-G", "gh"], "origin"],
+    [
+      "git+ssh://git@work/user/repo.git",
+      "github.com",
+      ["-G", "git@work"],
+      "origin",
+    ],
     [
       "ssh://git@work:443/user/repo",
       "ssh.github.com",

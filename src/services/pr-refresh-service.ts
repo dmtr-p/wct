@@ -661,7 +661,6 @@ export const makePrRefreshService = Effect.gen(function* () {
       const loadPicker = (task: RefreshTask) =>
         Effect.gen(function* () {
           const { repoPath, flight, active } = task;
-          pickerStatus(repoPath, true);
           const key = baseRepositoryKey(repoPath, flight.registrationId);
           if (flight.kind === "pickerRefresh")
             yield* Cache.invalidate(baseRepositories, key);
@@ -789,18 +788,38 @@ export const makePrRefreshService = Effect.gen(function* () {
             };
             const task = Effect.gen(function* () {
               if (!active()) return;
-              if (picker) {
-                return yield* loadPicker(refreshTask).pipe(
-                  Effect.matchCause({
-                    onFailure: (cause) => {
-                      if (active())
-                        pickerStatus(repoPath, false, causeMessage(cause));
-                    },
-                    onSuccess: () => {
-                      if (active()) pickerStatus(repoPath, false);
-                    },
-                  }),
+              // Fresh snapshots and picker pages can bypass base resolution.
+              if (picker) pickerStatus(repoPath, true);
+              const supported = yield* gitReads.withPermit(
+                github.supportsRepository(
+                  repoPath,
+                  requested === "manual" || requested === "pickerRefresh",
+                ),
+              );
+              if (!active()) return;
+              if (!supported) {
+                const pending = (picker ? inFlight : pickerFlights).get(
+                  repoPath,
                 );
+                if (pending) pending.cancelled = true;
+                discardRestores(repoPath);
+                pages.delete(repoPath);
+                discovery.delete(repoPath);
+                discoveryRetries.delete(repoPath);
+                publishOpenPrs(observer, repoPath, []);
+                publishWorkspaceEntries(observer, repoPath, new Map(), null);
+                pickerStatus(repoPath, false);
+                yield* Cache.invalidate(
+                  baseRepositories,
+                  baseRepositoryKey(repoPath, registrationId),
+                );
+                if (pending?.fiber) yield* Fiber.interrupt(pending.fiber);
+                return;
+              }
+              if (picker) {
+                yield* loadPicker(refreshTask);
+                if (active()) pickerStatus(repoPath, false);
+                return;
               }
               const prepared = yield* prepareDiscovery(
                 refreshTask,
@@ -837,15 +856,20 @@ export const makePrRefreshService = Effect.gen(function* () {
               );
               if (flight.published) discardRestores(repoPath);
             }).pipe(
-              Effect.catchCause((cause) =>
-                recoverRefreshFailure(
+              Effect.catchCause((cause) => {
+                if (picker)
+                  return Effect.sync(() => {
+                    if (active())
+                      pickerStatus(repoPath, false, causeMessage(cause));
+                  });
+                return recoverRefreshFailure(
                   refreshTask,
                   cacheState,
                   currentRepo,
                   observer,
                   cause,
-                ),
-              ),
+                );
+              }),
               Effect.provideContext(context),
             );
             // Completion observers also run when cancellation precedes task startup.

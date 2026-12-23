@@ -65,6 +65,8 @@ function fixture(
   fail = false,
   options: {
     waitForStart?: boolean;
+    supportsRepository?: GitHubService["supportsRepository"];
+    pickerPrs?: unknown[];
     stopping?: Deferred.Deferred<void>;
     cleanup?: Deferred.Deferred<void>;
     resolveBaseRepo?: () => Effect.Effect<string, WctError>;
@@ -84,11 +86,17 @@ function fixture(
     let publications = 0;
     let workspacePublications = 0;
     const openPublications: number[][] = [];
+    let picker: ReadonlyMap<
+      string,
+      { loading: boolean; hasMore: boolean; error?: string }
+    > = new Map();
     const errors = new Map<string, string>();
     let associations: ReadonlyMap<WorkspaceIdentityKey, WorkspacePrEntry> =
       new Map();
     const layer = wctTestLayer({
       github: {
+        supportsRepository:
+          options.supportsRepository ?? (() => Effect.succeed(true)),
         isGhInstalled: Effect.succeed(true),
         resolvePr: () => Effect.die("unused"),
         addForkRemote: () => Effect.void,
@@ -99,7 +107,12 @@ function fixture(
             resolutions++;
             return options.resolveBaseRepo?.() ?? Effect.succeed("owner/repo");
           }),
-        listOpenPrs: () => Effect.succeed({ nodes: [] }),
+        listOpenPrs: () =>
+          Effect.succeed(
+            options.pickerPrs
+              ? { nodes: options.pickerPrs, cursor: "next" }
+              : { nodes: [] },
+          ),
         listBranchPrs: (_cwd, base, branches) =>
           Effect.gen(function* () {
             scans++;
@@ -152,6 +165,9 @@ function fixture(
         const scope = yield* Scope.fork(yield* Effect.scope);
         const session = yield* service
           .openSession({
+            picker: (update) => {
+              picker = update(picker);
+            },
             associations: (update) => {
               associations = update(associations);
               workspacePublications++;
@@ -198,9 +214,95 @@ function fixture(
       publications: () => publications,
       workspacePublications: () => workspacePublications,
       openPublications,
+      picker: () => picker.get(repo.repoPath),
     };
   });
 }
+
+it.effect(
+  "skips unsupported remotes and detects a newly added GitHub remote",
+  () =>
+    Effect.gen(function* () {
+      const { prCache } = yield* workspaceCache;
+      let support: Effect.Effect<boolean, WctError> = Effect.succeed(false);
+      const pr = {
+        number: 7,
+        title: "Feature",
+        headRefName: "feature",
+        updatedAt: "2026-10-15T00:00:00Z",
+      };
+      const f = yield* fixture(false, {
+        waitForStart: false,
+        supportsRepository: () => support,
+        repository: {
+          ...repo,
+          worktrees: [
+            {
+              branch: "feature",
+              path: "/missing-wct-repo",
+              isMainWorktree: true,
+            },
+          ],
+        },
+        prCache,
+        discoveryPrs: [{ ...pr, state: "MERGED" }],
+        pickerPrs: [{ ...pr, state: "OPEN" }],
+      });
+      yield* Fiber.join(f.initial);
+      yield* f.session.refresh("manual");
+      yield* f.session.refresh("picker");
+      expect(f.resolutions()).toBe(0);
+      expect(f.scans()).toBe(0);
+      expect(f.errors.size).toBe(0);
+      support = Effect.succeed(true);
+      yield* Deferred.succeed(f.release, undefined);
+      yield* f.session.refresh("poll");
+      expect(f.resolutions()).toBe(1);
+      expect(f.scans()).toBe(1);
+      yield* f.session.refresh("picker");
+      expect(f.openPublications.at(-1)).toEqual([7]);
+      expect(f.picker()?.hasMore).toBe(true);
+      expect(f.association("feature")?.candidates[0]?.number).toBe(7);
+      support = Effect.fail(
+        commandError("pr_error", "Unable to inspect Git remotes"),
+      );
+      yield* f.session.refresh("poll");
+      expect(f.errors.get(repo.repoPath)).toContain(
+        "Unable to inspect Git remotes",
+      );
+      expect(f.association("feature")?.candidates[0]?.number).toBe(7);
+      support = Effect.succeed(false);
+      yield* f.session.refresh("manual");
+      expect(f.picker()).toEqual({
+        loading: false,
+        hasMore: false,
+        error: undefined,
+      });
+      expect(f.openPublications.at(-1)).toEqual([]);
+      expect(f.association("feature")).toBeUndefined();
+      expect(f.errors.size).toBe(0);
+      yield* f.session.refresh("pickerRefresh");
+      expect(f.resolutions()).toBe(1);
+      expect(f.scans()).toBe(1);
+    }),
+);
+
+it.effect(
+  "picker cancels a pending tree scan when the GitHub remote disappears",
+  () =>
+    Effect.gen(function* () {
+      let supported = true;
+      const f = yield* fixture(false, {
+        supportsRepository: () => Effect.succeed(supported),
+      });
+      supported = false;
+      yield* f.session.refresh("picker");
+      expect(yield* Deferred.isDone(f.stopped)).toBe(true);
+      yield* Fiber.join(f.initial);
+      expect(f.workspacePublications()).toBe(1);
+      expect(f.errors.size).toBe(0);
+    }),
+);
 
 it.effect(
   "refresh replaces corrupt Workspace caches without blocking healthy branches",

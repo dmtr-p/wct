@@ -39,7 +39,7 @@ function viewOf(initial: AppModel, issued: string[]) {
     init: ($) => $.set(initial),
     subscriptions: () => [
       OpenTuiSubscription.onKeyPress(({ key, ctrl }) =>
-        AppMessage.PressedKey({ key, ctrl }),
+        AppMessage.PressedKey({ key, ctrl, at: Date.now() }),
       ),
       OpenTuiSubscription.onResize(({ width, height }) =>
         AppMessage.ResizedTerminal({ width, height }),

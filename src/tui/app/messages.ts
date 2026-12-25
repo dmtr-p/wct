@@ -38,7 +38,7 @@ export type LifecycleFollowUp = typeof LifecycleFollowUp.Type;
 export const AppMessage = UiSchema.TaggedEnum({
   // Terminal
   ResizedTerminal: { width: Schema.Int, height: Schema.Int },
-  PressedKey: { key: Schema.String, ctrl: Schema.Boolean },
+  PressedKey: { key: Schema.String, ctrl: Schema.Boolean, at: Schema.Int },
   AdvancedAgentSpinner: {},
 
   // Mouse
@@ -68,6 +68,13 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedConfirm: {},
   ClickedCancelConfirm: {},
   HoveredPrMenuOption: { index: Schema.NullOr(Schema.Int) },
+  HoveredPrMenuAction: {
+    target: Schema.NullOr(Schema.Literals(["confirm", "cancel"])),
+  },
+  ClickedPrMenuAction: {
+    target: Schema.Literals(["confirm", "cancel"]),
+    at: Schema.Int,
+  },
   ClickedPrMenuOption: { index: Schema.Int, at: Schema.Int },
   ClickedCloseShortcuts: {},
   UpdatedSearch: { value: Schema.String },
@@ -83,6 +90,11 @@ export const AppMessage = UiSchema.TaggedEnum({
     client: Schema.NullOr(TmuxClient),
   },
   ChangedPrState: { state: PrState },
+  /** Carries the state it produced, which can arrive before `ChangedPrState`. */
+  CompletedPrMenuRefresh: {
+    token: Schema.Int,
+    state: Schema.NullOr(PrState),
+  },
   ObservedAgents: { observation: AgentObservation },
   AgedAgents: { now: Schema.Int },
   ExpiredActionError: { id: Schema.Int },

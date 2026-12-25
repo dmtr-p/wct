@@ -49,8 +49,11 @@ export interface PrMenuModel {
   readonly anchor: PrMenuAnchor;
   /** The Workspace's PR association was removed while the menu was open. */
   readonly unlinked: boolean;
-  /** The option under the pointer. Hovering leaves `selected` alone. */
-  readonly hovered: number | null;
+  /** The option index or action under the pointer. Hovering leaves
+   * `selected` alone. */
+  readonly hovered: number | "confirm" | "cancel" | null;
+  /** Enter and clicks before this time belong to the previous screen. */
+  readonly readyAt: number;
   readonly selected: number;
   /** Results for an older request are dropped. */
   readonly token: number;

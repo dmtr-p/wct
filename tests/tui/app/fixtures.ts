@@ -101,11 +101,19 @@ export function send(model: AppModel, ...messages: AppMessage[]): Transition {
   return transition;
 }
 
+let clock = 1_000_000;
+/** Input times two seconds apart, so separate inputs never form a burst. */
+export const tick = () => (clock += 2000);
+
 /** A key press as the OpenTUI host reports it. */
-export function key(name: string, { ctrl = false } = {}): AppMessage {
+export function key(
+  name: string,
+  { ctrl = false, at = tick() } = {},
+): AppMessage {
   return AppMessage.PressedKey({
     key: name === "enter" ? "return" : name,
     ctrl,
+    at,
   });
 }
 

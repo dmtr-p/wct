@@ -81,15 +81,20 @@ text first and keep the confirmation actions and merge blockers visible. Hoverin
 underlines an available action without changing the keyboard selection.
 
 **Ready** describes the available PR facts.
-The menu checks branch rules before offering **Review merge…** or **Review
-queue submission…**. If the PR is blocked, the menu shows why. **Refresh**
-updates PRs for the selected project. Press `r` in the tree to also recheck
-the GitHub base repository.
+The menu checks branch rules before offering **Merge…** or **Add to merge
+queue…**. If the PR is blocked, the menu shows why. **Refresh** updates PRs
+for the selected project. The menu stays open with a progress indicator, then
+shows the Workspace's current PR and rechecks its merge rules. If the refresh
+fails, the menu shows the error. The merge action comes first and is selected
+once its rules are checked, unless you have moved the selection. Press `r` in
+the tree to also recheck the GitHub base repository.
 
-The review screen shows the source, destination and commit. Use the arrow
-keys to change methods when several are available. Press `y` or click the
-named action to confirm, or Escape to go back. Neither Enter nor a double-click
-on the action that opens the review can submit a merge.
+The next screen shows the source, destination and commit. Use the arrow
+keys to change methods when several are available. Press Enter or click the
+named action to confirm, or Escape to go back. After Enter opens a menu screen,
+further Enter presses are ignored for one second unless you press another key.
+After a click, the pause is 400 ms. Holding Enter or double-clicking the action
+that opened the screen therefore cannot submit a merge.
 The TUI verifies the PR and branch rules before submitting. A changed commit,
 new failure or different merge options require another review. An optional
 check finishing successfully can proceed without a second confirmation.

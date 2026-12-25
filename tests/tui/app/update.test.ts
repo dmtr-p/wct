@@ -411,14 +411,9 @@ describe("PR actions", () => {
     const confirming = checking.model;
     expect(confirming.prMenu?.state.screen).toBe("confirm");
 
-    const confirmIndex = confirming.prMenu
-      ? prMenuOptions(confirming.prMenu.state).findIndex(
-          (option) => option.id === "confirm",
-        )
-      : -1;
     const submitting = send(
       confirming,
-      AppMessage.ClickedPrMenuOption({ index: confirmIndex, at: 1500 }),
+      AppMessage.ClickedPrMenuAction({ target: "confirm", at: 1500 }),
     );
     expect(commandNames(submitting)).toEqual(["wct/tui/SubmitMerge"]);
     expect(submitting.model.prMenu?.state.screen).toBe("submitting");
@@ -462,7 +457,7 @@ describe("PR actions", () => {
       ready,
       AppMessage.ClickedPrMenuOption({ index: mergeIndex, at: 1000 }),
     );
-    const submitting = send(checking.model, key("y"));
+    const submitting = send(checking.model, key("enter"));
     const changed = send(
       submitting.model,
       AppMessage.CompletedMerge({

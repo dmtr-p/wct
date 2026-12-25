@@ -39,31 +39,33 @@ function texts(state: PrMenuState, selected: number, w: number, max: number) {
 
 describe("prMenuLayout", () => {
   test.each([70, 40, 30, 24])(
-    "confirmation stays last and within its budget at width %i",
+    "the merge actions stay visible within the budget at width %i",
     (width) => {
       const full = prMenuLayout(confirm, 0, width, 100);
-      expect(full.rows.at(-1)?.id).toBe("confirm");
+      expect(full.actions).toMatchObject({ cancel: "esc:back", spaced: true });
       for (let max = full.count; max >= 4; max--) {
         const layout = prMenuLayout(confirm, 0, width, max);
         expect(layout.count).toBe(max);
-        expect(layout.rows.slice(-2).map((row) => row.id)).toEqual([
-          "cancel",
-          "confirm",
-        ]);
+        const { actions } = layout;
+        if (!actions?.confirm) throw new Error("no confirm action");
+        expect(actions.confirm).toMatch(/^enter:/);
+        expect(
+          actions.confirm.length + actions.gap + actions.cancel.length,
+        ).toBeLessThanOrEqual(width - 4);
         for (const text of texts(confirm, 0, width, max))
           expect(displayWidth(text)).toBeLessThanOrEqual(width - 4);
       }
     },
   );
 
-  test("short menus drop explanations before the PR details", () => {
+  test("short menus drop spacing and explanations before the PR details", () => {
     const full = prMenuLayout(confirm, 0, 70, 100);
-    const ids = prMenuLayout(confirm, 0, 70, full.count - 2).rows.map(
-      (row) => row.id,
-    );
-    expect(ids).not.toContain("hint");
-    expect(ids).not.toContain("description");
-    expect(ids).toEqual(expect.arrayContaining(["summary", "target", "head"]));
+    const at = (max: number) => prMenuLayout(confirm, 0, 70, max);
+    expect(at(full.count - 1).actions?.spaced).toBe(false);
+    expect(at(full.count - 1).rows).toEqual(full.rows);
+    expect(full.rows.map((row) => row.id)).not.toContain("description");
+    const ids = at(full.count - 2).rows.map((row) => row.id);
+    expect(ids).toEqual(["summary", "target", "target", "head", "methods"]);
   });
 
   test.each([24, 70])(
@@ -77,25 +79,22 @@ describe("prMenuLayout", () => {
       };
       const { count } = prMenuLayout(state, 0, width, 100);
       for (let max = count - 1; max >= 4; max--)
-        for (const selected of [0, 3]) {
+        for (const selected of [1, 4]) {
           const layout = prMenuLayout(state, selected, width, max);
           expect(layout.count).toBe(max);
           const ids = layout.rows.map((row) => row.id);
           expect(ids).toContain("notice");
           expect(ids).toContain(
-            ["choose", "open", "refresh", "clear"][selected],
+            ["blocked", "choose", "open", "refresh", "clear"][selected],
           );
         }
       const blocked = { ...state, notice: undefined };
-      expect(texts(blocked, 0, 70, 5)).toEqual([
-        "▸ Change PR…",
-        "  Merge: changes requested",
-      ]);
-      expect(texts(blocked, 0, 70, 4)).toEqual([
-        "▸ Change PR…",
-        "  Merge: changes requested",
-      ]);
-      expect(prMenuLayout(blocked, 0, 70, 4).closeHint).toBe(false);
+      for (const max of [5, 4])
+        expect(texts(blocked, 1, 70, max)).toEqual([
+          "  Merge: changes requested",
+          "▸ Change PR…",
+        ]);
+      expect(prMenuLayout(blocked, 0, 70, 4).actions).toBeNull();
     },
   );
 

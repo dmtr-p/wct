@@ -159,6 +159,45 @@ function header(h: H, model: AppModel) {
 
 // --- Confirmation -----------------------------------------------------------
 
+interface DialogAction {
+  readonly label: string;
+  /** Actions without a color stay dim until hovered. */
+  readonly fg: ColorInput | undefined;
+  readonly hovered: boolean;
+  readonly onClick: (button: number) => AppMessage | undefined;
+  readonly onHover: AppMessage;
+  readonly onLeave: AppMessage;
+}
+
+/** The bottom row shared by confirmations and PR menus. */
+function dialogActions(
+  h: H,
+  actions: readonly DialogAction[],
+  { gap, spaced }: { readonly gap: number; readonly spaced: boolean },
+) {
+  return h.box
+    .key("actions")
+    .style({
+      flexDirection: "row",
+      gap,
+      marginTop: spaced ? 1 : 0,
+      height: 1,
+      flexShrink: 0,
+    })
+    .children(
+      ...actions.map(({ label, fg, hovered, onClick, onHover, onLeave }) =>
+        h.text
+          .style({ selectable: false, wrapMode: "none" })
+          .on("mousedown", (payload) => onClick(payload.button))
+          .on("mouseover", onHover)
+          .on("mouseout", onLeave)
+          .children(
+            span(h, label, { fg, dim: !fg && !hovered, bold: hovered }),
+          ),
+      ),
+    );
+}
+
 function confirmBox(
   h: H,
   model: AppModel,
@@ -169,27 +208,17 @@ function confirmBox(
   const { width, hoveredConfirmAction } = model;
   const { title, confirmLabel } = copyFor(mode);
   const lines = confirmationQuestionLines(mode, width, maxQuestionRows);
-  const action = (target: "confirm" | "cancel") => {
-    const confirm = target === "confirm";
-    const hovered = hoveredConfirmAction === target;
-    return h.text
-      .style({ selectable: false, wrapMode: "none" })
-      .on(
-        "mousedown",
-        confirm
-          ? AppMessage.ClickedConfirm()
-          : AppMessage.ClickedCancelConfirm(),
-      )
-      .on("mouseover", AppMessage.HoveredConfirmAction({ target }))
-      .on("mouseout", AppMessage.HoveredConfirmAction({ target: null }))
-      .children(
-        span(h, confirm ? confirmLabel : "esc:cancel", {
-          fg: confirm ? colors.red : colors.text,
-          dim: !confirm && !hovered,
-          bold: hovered,
-        }),
-      );
-  };
+  const action = (target: "confirm" | "cancel"): DialogAction => ({
+    label: target === "confirm" ? confirmLabel : "esc:cancel",
+    fg: target === "confirm" ? colors.red : undefined,
+    hovered: hoveredConfirmAction === target,
+    onClick: () =>
+      target === "confirm"
+        ? AppMessage.ClickedConfirm()
+        : AppMessage.ClickedCancelConfirm(),
+    onHover: AppMessage.HoveredConfirmAction({ target }),
+    onLeave: AppMessage.HoveredConfirmAction({ target: null }),
+  });
   return h.box
     .style({
       border: true,
@@ -204,16 +233,11 @@ function confirmBox(
     .title(title)
     .children(
       ...lines.map((text) => line(h, span(h, toSingleLine(text)))),
-      h.box
-        .style({
-          flexDirection: "row",
-          // Narrow dialogs tighten the gap so both actions stay readable.
-          gap:
-            confirmLabel.length + "esc:cancel".length + 2 <= width - 4 ? 2 : 1,
-          marginTop: compact ? 0 : 1,
-          height: 1,
-        })
-        .children(action("confirm"), action("cancel")),
+      dialogActions(h, [action("confirm"), action("cancel")], {
+        // Narrow dialogs tighten the gap so both actions stay readable.
+        gap: confirmLabel.length + "esc:cancel".length + 2 <= width - 4 ? 2 : 1,
+        spaced: !compact,
+      }),
     );
 }
 
@@ -236,8 +260,24 @@ const modalBox = (h: H, title: string, width: number) =>
 function prMenuBox(
   h: H,
   { state, hovered }: PrMenuModel,
+  spinnerFrame: number,
   layout: PrMenuLayout,
 ) {
+  const { actions } = layout;
+  const action = (
+    target: "confirm" | "cancel",
+    label: string,
+  ): DialogAction => ({
+    label,
+    fg: target === "confirm" ? colors.accent : undefined,
+    hovered: hovered === target,
+    onClick: (button) =>
+      button === 0
+        ? AppMessage.ClickedPrMenuAction({ target, at: Date.now() })
+        : undefined,
+    onHover: AppMessage.HoveredPrMenuAction({ target }),
+    onLeave: AppMessage.HoveredPrMenuAction({ target: null }),
+  });
   return modalBox(h, prMenuTitle(state), layout.width)
     .key("pr-menu")
     .children(
@@ -247,12 +287,27 @@ function prMenuBox(
           .style({ flexDirection: "row", gap: 2, height: 1, flexShrink: 0 })
           .children(
             ...cells.map(
-              ({ index, key, prefix, text, tone, bold, disabled }) => {
+              ({
+                index,
+                key,
+                prefix,
+                progress,
+                text,
+                tone,
+                bold,
+                disabled,
+              }) => {
                 const isHovered = !disabled && index === hovered;
                 const fg = tone && colors[tone];
                 const cell = line(
                   h,
-                  span(h, prefix, { fg, bold }),
+                  span(
+                    h,
+                    progress
+                      ? `${AGENT_SPINNER.charAt(spinnerFrame)} `
+                      : prefix,
+                    { fg, bold },
+                  ),
                   span(h, text, {
                     fg,
                     bold: bold || isHovered,
@@ -286,7 +341,15 @@ function prMenuBox(
             ),
           ),
       ),
-      layout.closeHint && line(h, span(h, "esc:close", { fg: colors.muted })),
+      actions &&
+        dialogActions(
+          h,
+          [
+            ...(actions.confirm ? [action("confirm", actions.confirm)] : []),
+            action("cancel", actions.cancel),
+          ],
+          actions,
+        ),
     );
 }
 
@@ -678,7 +741,9 @@ function treeView(h: H, model: AppModel, derived: Derived) {
             .children(confirmBox(h, model, derived.confirmationMode)),
         );
       else if (model.prMenu && derived.prMenu)
-        elements.push(prMenuBox(h, model.prMenu, derived.prMenu));
+        elements.push(
+          prMenuBox(h, model.prMenu, model.agentSpinnerFrame, derived.prMenu),
+        );
       continue;
     }
     const content = treeRowContent(h, row, ctx) ?? line(h);
@@ -969,7 +1034,9 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
           ),
         );
       } else if (model.prMenu && derived.prMenu)
-        elements.push(prMenuBox(h, model.prMenu, derived.prMenu));
+        elements.push(
+          prMenuBox(h, model.prMenu, model.agentSpinnerFrame, derived.prMenu),
+        );
       continue;
     }
     elements.push(agentRow(h, model, derived, row, active));

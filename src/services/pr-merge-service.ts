@@ -10,22 +10,19 @@ export const MergeMethod = Schema.Literals(["SQUASH", "REBASE", "MERGE"]);
 export type MergeMethod = typeof MergeMethod.Type;
 export const MERGE_METHODS: Record<
   MergeMethod,
-  { label: string; short: string; explanation: string }
+  { label: string; short: string }
 > = {
   SQUASH: {
     label: "Squash and merge",
     short: "Squash",
-    explanation: "Combine the changes into one commit.",
   },
   REBASE: {
     label: "Rebase and merge",
     short: "Rebase",
-    explanation: "Replay each commit on the target branch.",
   },
   MERGE: {
     label: "Create a merge commit",
     short: "Merge commit",
-    explanation: "Keep all commits and join the histories.",
   },
 };
 

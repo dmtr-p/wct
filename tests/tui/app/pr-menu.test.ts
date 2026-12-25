@@ -31,12 +31,14 @@ import {
   REPO,
   repo,
   send,
+  tick,
 } from "./fixtures";
 
 const FETCH = "wct/tui/FetchMergeSnapshot";
 const SUBMIT = "wct/tui/SubmitMerge";
 const WRITE = "wct/tui/WritePrAssociation";
 const REFRESH = "wct/tui/RefreshPrs";
+const REFRESH_MENU = "wct/tui/RefreshPrMenu";
 const QUIT = "OpenTuiCommand.quit";
 
 const PR = prFacts({ number: 7, headRefName: "feature" });
@@ -176,11 +178,9 @@ function optionIds(model: AppModel): string[] {
     : [];
 }
 
-function choose(
-  model: AppModel,
-  id: string,
-  at = (model.lastClick?.timestamp ?? 0) + 500,
-): Transition {
+function choose(model: AppModel, id: string, at = tick()): Transition {
+  if (id === "confirm" || id === "cancel")
+    return send(model, AppMessage.ClickedPrMenuAction({ target: id, at }));
   const index = optionIds(model).indexOf(id);
   if (index < 0)
     throw new Error(`No ${id} option in ${optionIds(model).join(", ")}`);
@@ -221,17 +221,12 @@ describe("PR merge", () => {
 
   test("review opens immediately and only an explicit confirmation submits", () => {
     const menu = readyMenu();
-    const review = send(menu, ...keys("down", "down", "enter", "enter"));
+    const review = send(menu, ...keys("enter", "y"));
     expect(commandNames(review)).toEqual([]);
     expect(review.model.prMenu?.state.screen).toBe("confirm");
-    expect(prMenuOptions(review.model.prMenu?.state ?? null)).toContainEqual({
-      id: "confirm",
-      label: "y: Squash and merge",
-      compactLabel: "y: Squash",
-    });
     const submitted = send(
       review.model,
-      ...keys("y", "y", "enter", "escape", "p"),
+      ...keys("enter", "enter", "escape", "p"),
     );
     expect(commandNames(submitted)).toEqual([SUBMIT]);
     expect(submitted.model.prMenu?.state).toMatchObject({
@@ -270,9 +265,31 @@ describe("PR merge", () => {
         ]);
       }
       expect(commandNames(choose(review, "confirm", 1500))).toEqual([SUBMIT]);
-      expect(commandNames(send(review, key("y")))).toEqual([SUBMIT]);
+      expect(commandNames(send(review, key("enter")))).toEqual([SUBMIT]);
     },
   );
+
+  test("holding or repeating Enter cannot run through the merge screen", () => {
+    const at = 5_000_000;
+    const menu = readyMenu();
+    const enter = (delay: number) => key("enter", { at: at + delay });
+    const opened = send(menu, enter(0)).model;
+    expect(opened.prMenu?.state.screen).toBe("confirm");
+    // A slow repeat delay, then a stream of repeats past the first pause.
+    const held = send(
+      opened,
+      enter(900),
+      ...Array.from({ length: 40 }, (_, i) => enter(930 + i * 90)),
+    );
+    expect(commandNames(held)).toEqual([]);
+    expect(held.model.prMenu?.state.screen).toBe("confirm");
+    expect(commandNames(send(opened, enter(1000)))).toEqual([SUBMIT]);
+    // A click right after Enter belongs to the same burst.
+    expect(commandNames(choose(opened, "confirm", at + 300))).toEqual([]);
+    // Another key shows the user has moved on.
+    const method = send(opened, key("right", { at: at + 100 }), enter(200));
+    expect(commandNames(method)).toEqual([SUBMIT]);
+  });
 
   test("double-clicking Choose PR cannot link a candidate", () => {
     const other = prFacts({ number: 8, headRefName: "feature" });
@@ -288,6 +305,31 @@ describe("PR merge", () => {
     expect(commandNames(second)).toEqual([]);
     expect(second.model.prMenu?.state.screen).toBe("choose");
     expect(commandNames(choose(second.model, "use:7", 1600))).toEqual([WRITE]);
+  });
+
+  test("merge comes first and is selected once its rules are checked", () => {
+    const opened = send(select(withAssociation({ pr: PR }), "pr"), key("p"));
+    const selectedId = (model: AppModel) =>
+      optionIds(model)[model.prMenu?.selected ?? -1];
+    expect(selectedId(opened.model)).toBe("refreshing");
+    expect(commandNames(send(opened.model, key("enter")))).toEqual([]);
+    const loadedWith = (model: AppModel, result: MergeSnapshot | null) =>
+      send(
+        model,
+        AppMessage.LoadedMergeSnapshot({
+          token: tokenOf(opened),
+          snapshot: result,
+          error: result ? null : "offline",
+        }),
+      ).model;
+    const ready = loadedWith(opened.model, snapshot());
+    expect(optionIds(ready)).toEqual(["merge", "open", "refresh"]);
+    expect(selectedId(ready)).toBe("merge");
+    // A selection made during the check stays where it is.
+    const moved = send(opened.model, key("down")).model;
+    expect(selectedId(loadedWith(moved, snapshot()))).toBe("open");
+    // An unavailable merge cannot be selected.
+    expect(selectedId(loadedWith(opened.model, null))).toBe("open");
   });
 
   test("known blockers show a reason without reading settings", () => {
@@ -325,7 +367,7 @@ describe("PR merge", () => {
   test("selects an enabled direct merge method and submits with it", () => {
     const current = snapshot({ methods: ["SQUASH", "REBASE", "MERGE"] });
     const review = confirmMenu(current);
-    expect(prMenuTitle(review.prMenu?.state ?? null)).toBe("Review merge");
+    expect(prMenuTitle(review.prMenu?.state ?? null)).toBe("Merge PR");
     expect(
       choose(review, "method:MERGE", 550).model.prMenu?.state,
     ).toMatchObject({
@@ -346,7 +388,7 @@ describe("PR merge", () => {
     const current = snapshot({ queueRequired: true, methods: null });
     const confirming = confirmMenu(current);
     expect(prMenuTitle(confirming.prMenu?.state ?? null)).toBe(
-      "Review queue submission",
+      "Add to merge queue",
     );
     expect(confirming.prMenu?.state).toMatchObject({ route: "queue" });
     expect(confirming.prMenu?.state).not.toHaveProperty("method");
@@ -367,7 +409,7 @@ describe("PR merge", () => {
   test("a status change preserves reviewer warnings for the same commit", () => {
     const submitting = send(
       confirmMenu(snapshot({ pr: reviewedPr })),
-      key("y"),
+      key("enter"),
     );
     const changed = snapshot({ pr: { ...PR, mergeStateStatus: "UNSTABLE" } });
     const notice = send(
@@ -392,7 +434,7 @@ describe("PR merge", () => {
   test("a changed head needs a new confirmation and reuses the verified facts", () => {
     const submitting = send(
       confirmMenu(snapshot({ pr: reviewedPr })),
-      key("y"),
+      key("enter"),
     );
     const changed = snapshot({ pr: { ...PR, headOid: "new-head" } });
     const notice = send(
@@ -504,6 +546,114 @@ describe("stale PR menu results", () => {
       }),
     );
     expect(late.model.prMenu?.state.screen).toBe("choose");
+  });
+});
+
+describe("Refresh in the PR menu", () => {
+  const other = prFacts({ number: 8, headRefName: "feature" });
+  const option = (model: AppModel, id: string) =>
+    prMenuOptions(model.prMenu?.state ?? null).find((item) => item.id === id);
+  const finish = (
+    refreshing: Transition,
+    association: Parameters<typeof withAssociation>[0] | null,
+    error?: string,
+  ) => {
+    const { pr } = withAssociation(association ?? { pr: PR });
+    return send(
+      refreshing.model,
+      AppMessage.CompletedPrMenuRefresh({
+        token: tokenOf(refreshing, REFRESH_MENU),
+        state: {
+          ...pr,
+          ...(association ? {} : { associations: new Map() }),
+          errors: new Map(error ? [[REPO, error]] : []),
+        },
+      }),
+    );
+  };
+
+  test("keeps the menu open, shows progress, then rechecks the merge", () => {
+    const refreshing = send(readyMenu(), ...keys("down", "down", "enter"));
+    expect(commandNames(refreshing)).toEqual([REFRESH_MENU]);
+    expect(refreshing.model.mode.type).toBe("PrMenu");
+    expect(option(refreshing.model, "refresh")).toMatchObject({
+      label: "Refreshing…",
+      disabled: true,
+      progress: true,
+    });
+    // The old merge check cannot be used while its facts are refreshed.
+    expect(option(refreshing.model, "merge")).toBeUndefined();
+    expect(send(refreshing.model, key("enter")).commands).toEqual([]);
+
+    const renamed = { ...PR, title: "Renamed" };
+    const done = finish(refreshing, { pr: renamed });
+    expect(option(done.model, "refresh")?.label).toBe("Refresh");
+    expect(optionIds(done.model)[done.model.prMenu?.selected ?? -1]).toBe(
+      "refresh",
+    );
+    expect(done.model.prMenu?.state.target).toMatchObject({ pr: renamed });
+    expect(commandNames(done)).toEqual([FETCH]);
+    const ready = send(
+      done.model,
+      AppMessage.LoadedMergeSnapshot({
+        token: tokenOf(done),
+        snapshot: snapshot({ pr: renamed }),
+        error: null,
+      }),
+    ).model;
+    expect(option(ready, "merge")).toBeDefined();
+  });
+
+  test("follows a replaced, unlinked or removed PR instead of closing", () => {
+    const refreshing = choose(readyMenu(), "refresh");
+    // PR state is also published separately, before the refresh completes.
+    const published = send(
+      refreshing.model,
+      AppMessage.ChangedPrState({ state: withAssociation({ pr: other }).pr }),
+    ).model;
+    expect(published.mode.type).toBe("PrMenu");
+    const replaced = finish({ ...refreshing, model: published }, { pr: other });
+    expect(replaced.model.prMenu?.state.target).toMatchObject({
+      kind: "pr",
+      pr: { number: 8 },
+    });
+    const unlinked = finish(refreshing, { pr: null, candidates: [other] });
+    expect(optionIds(unlinked.model)).toEqual(["choose", "refresh"]);
+    expect(commandNames(unlinked)).toEqual([]);
+    expect(optionIds(finish(refreshing, null).model)).toEqual(["refresh"]);
+  });
+
+  test("a group that gains a PR shows that PR's actions", () => {
+    const group = send(
+      select(
+        withAssociation({ pr: null, candidates: [PR, other] }),
+        "candidate-group",
+      ),
+      key("p"),
+    ).model;
+    const done = finish(choose(group, "refresh"), { pr: PR });
+    expect(done.model.prMenu?.state.target.kind).toBe("pr");
+    expect(commandNames(done)).toEqual([FETCH]);
+  });
+
+  test("reports a failed refresh in the menu", () => {
+    const done = finish(
+      choose(readyMenu(), "refresh"),
+      { pr: { ...PR, lastError: "offline" } },
+      "offline",
+    ).model;
+    expect(done.mode.type).toBe("PrMenu");
+    expect(option(done, "notice")?.label).toBe("Refresh failed: offline");
+    expect(option(done, "blocked")).toBeDefined();
+  });
+
+  test("Escape closes the menu and a late result changes nothing", () => {
+    const refreshing = choose(readyMenu(), "refresh");
+    const closed = send(refreshing.model, key("escape")).model;
+    expect(closed.prMenu).toBeNull();
+    expect(finish({ ...refreshing, model: closed }, { pr: other }).model).toBe(
+      closed,
+    );
   });
 });
 
@@ -760,8 +910,7 @@ describe("PR associations from the menu", () => {
       number: 7,
       url: PR.url,
     });
-    expect(commandArgs(choose(opened, "refresh"), REFRESH)).toEqual({
-      kind: "action",
+    expect(commandArgs(choose(opened, "refresh"), REFRESH_MENU)).toMatchObject({
       repoPath: REPO,
     });
   });

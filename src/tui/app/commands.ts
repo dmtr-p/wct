@@ -1,4 +1,4 @@
-import { Effect, Layer, Schema, Stream } from "effect";
+import { Effect, Layer, Option, Schema, Stream } from "effect";
 import { Command } from "effect/ui";
 import { toWctError } from "../../errors";
 import {
@@ -347,6 +347,31 @@ export class RefreshPrs extends Command.Service<RefreshPrs>()(
   );
 }
 
+/** Refresh a repository for an open PR menu, which waits for the result. */
+export class RefreshPrMenu extends Command.Service<RefreshPrMenu>()(
+  "wct/tui/RefreshPrMenu",
+  {
+    args: { token: Schema.Int, repoPath: Schema.String },
+    success: AppMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    PrHub.useSync(
+      (hub) =>
+        ({ token, repoPath }) =>
+          hub.refresh("action", repoPath).pipe(
+            Effect.andThen(Stream.runHead(hub.state)),
+            Effect.map((state) =>
+              AppMessage.CompletedPrMenuRefresh({
+                token,
+                state: Option.getOrNull(state),
+              }),
+            ),
+          ),
+    ),
+  );
+}
+
 export const AssociationWrite = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("set"),
@@ -592,6 +617,7 @@ export const CommandsLayer = Layer.mergeAll(
   CancelAllWaits.layer,
   UpdatePrRepositories.layer,
   RefreshPrs.layer,
+  RefreshPrMenu.layer,
   WritePrAssociation.layer,
   FetchMergeSnapshot.layer,
   SubmitMerge.layer,

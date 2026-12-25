@@ -370,7 +370,6 @@ describe("agent PR menu", () => {
         },
         error: null,
       }),
-      key("up"),
       key("enter"),
     ).model;
   }
@@ -406,32 +405,33 @@ describe("agent PR menu", () => {
 
   test("scrolling cannot bypass the merge double-click guard", () => {
     const confirming = review(menuFor(withAgentPr(agents(), pr)));
-    const options = (model: AppModel) =>
-      prMenuOptions(model.prMenu?.state ?? null).map((option) => option.id);
-    const click = (model: AppModel, id: string, at: number) =>
-      send(
-        model,
-        AppMessage.ClickedPrMenuOption({
-          index: options(model).indexOf(id),
-          at,
-        }),
-      );
     const actions = send(confirming, key("escape")).model;
-    const opened = click(actions, "merge", 1000).model;
+    const index = prMenuOptions(actions.prMenu?.state ?? null).findIndex(
+      ({ id }) => id === "merge",
+    );
+    const opened = send(
+      actions,
+      AppMessage.ClickedPrMenuOption({ index, at: 1000 }),
+    ).model;
     const scrolled = send(
       opened,
       AppMessage.ScrolledAgents({ delta: 1 }),
     ).model;
-    expect(click(scrolled, "confirm", 1200).commands).toEqual([]);
-    expect(commandNames(click(scrolled, "confirm", 1500))).toEqual([
-      "wct/tui/SubmitMerge",
-    ]);
+    const confirm = (at: number) =>
+      commandNames(
+        send(
+          scrolled,
+          AppMessage.ClickedPrMenuAction({ target: "confirm", at }),
+        ),
+      );
+    expect(confirm(1200)).toEqual([]);
+    expect(confirm(1500)).toEqual(["wct/tui/SubmitMerge"]);
   });
 
   test("merges from the menu and reports the outcome", () => {
     const confirming = review(menuFor(withAgentPr(agents(), pr)));
     expect(confirming.prMenu?.state.screen).toBe("confirm");
-    const submitted = send(confirming, key("y"));
+    const submitted = send(confirming, key("enter"));
     const { token } = commandArgs<{ token: number }>(
       submitted,
       "wct/tui/SubmitMerge",
@@ -533,7 +533,7 @@ describe("agent PR menu", () => {
     const confirming = review(menuFor(withAgentPr(agents(), pr)));
     const remaining = receivedRepos([project("alpha")]);
     expect(send(confirming, remaining).model.prMenu).toBeNull();
-    const submitting = send(confirming, key("y"), remaining).model;
+    const submitting = send(confirming, key("enter"), remaining).model;
     expect(submitting.prMenu?.state.screen).toBe("submitting");
     expect(confirmationRows(submitting).length).toBeGreaterThan(0);
   });

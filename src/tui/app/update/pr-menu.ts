@@ -2,12 +2,16 @@ import {
   mergeBlocker,
   mergeEligibility,
 } from "../../../services/pr-merge-service";
-import { prIdentity, retainReviewDetails } from "../../../services/pr-model";
+import {
+  type PrFacts,
+  prIdentity,
+  retainReviewDetails,
+} from "../../../services/pr-model";
 import type { AgentListItem } from "../../agent-view";
-import { detectDoubleClick } from "../../input/mouse";
 import { workspaceIdentityKey, worktreeLifecycleTarget } from "../../lifecycle";
 import {
   type PrActionTarget,
+  type PrMenuOption,
   prMenuOptions,
   type PrMenuState,
 } from "../../pr-actions";
@@ -18,6 +22,7 @@ import {
   type AssociationWrite,
   FetchMergeSnapshot,
   OpenPrInBrowser,
+  RefreshPrMenu,
   RefreshPrs,
   SubmitMerge,
   WritePrAssociation,
@@ -32,15 +37,20 @@ import {
   withReport,
   withReturnMode,
 } from "../model";
+import { prStateForRepositories } from "../pr-hydration";
 import { capturePosition, restorePosition } from "./helpers";
 import { type Handlers, to, type Transition } from "./transition";
 
-function firstEnabled(state: PrMenuState): number {
-  return Math.max(
-    0,
-    prMenuOptions(state).findIndex((option) => !option.disabled),
-  );
+/**
+ * The first option that can be chosen, or one in progress. A menu waiting for
+ * its merge check starts there, so the selection never moves between actions.
+ */
+function firstOption(state: PrMenuState): number {
+  return Math.max(0, prMenuOptions(state).findIndex(isSelectable));
 }
+
+const isSelectable = ({ disabled, progress }: PrMenuOption) =>
+  !disabled || progress === true;
 
 function withMenu(
   model: AppModel,
@@ -50,9 +60,11 @@ function withMenu(
   const previous = model.prMenu;
   if (!previous) return model;
   const sameScreen = previous.state.screen === state.screen;
-  const selected = sameScreen
-    ? Math.min(previous.selected, prMenuOptions(state).length - 1)
-    : firstEnabled(state);
+  const current = sameScreen
+    ? prMenuOptions(state)[previous.selected]
+    : undefined;
+  const selected =
+    current && isSelectable(current) ? previous.selected : firstOption(state);
   return {
     ...model,
     nextId:
@@ -61,7 +73,7 @@ function withMenu(
       ...previous,
       state,
       hovered: sameScreen ? previous.hovered : null,
-      selected: Math.max(0, selected),
+      selected,
       token: token ?? previous.token,
     },
   };
@@ -73,15 +85,10 @@ function withMenu(
  */
 const nextToken = (model: AppModel) => model.nextId;
 
-function openPrMenu(
-  model: AppModel,
-  target: PrActionTarget,
-  anchor: PrMenuAnchor,
-): Transition {
-  if (model.prMenu?.state.screen === "submitting") return to(model);
-  const token = nextToken(model);
+/** The actions screen for a target, and the merge rule lookup it needs. */
+function actionsScreen(target: PrActionTarget, token: number) {
   const blocker = target.kind === "pr" ? mergeBlocker(target.pr) : null;
-  const state: PrMenuState =
+  const state: Extract<PrMenuState, { screen: "actions" }> =
     target.kind === "pr"
       ? {
           screen: "actions",
@@ -91,6 +98,29 @@ function openPrMenu(
             : { status: "refreshing" },
         }
       : { screen: "actions", target };
+  return {
+    state,
+    commands:
+      target.kind === "pr" && !blocker
+        ? [
+            FetchMergeSnapshot.make({
+              token,
+              repoPath: target.repoPath,
+              pr: target.pr,
+            }),
+          ]
+        : [],
+  };
+}
+
+function openPrMenu(
+  model: AppModel,
+  target: PrActionTarget,
+  anchor: PrMenuAnchor,
+): Transition {
+  if (model.prMenu?.state.screen === "submitting") return to(model);
+  const token = nextToken(model);
+  const { state, commands } = actionsScreen(target, token);
   const captured = model.agentsView ? model : capturePosition(model, "pr-menu");
   const opened = withMode(
     {
@@ -101,23 +131,15 @@ function openPrMenu(
         state,
         anchor,
         unlinked: false,
-        selected: firstEnabled(state),
+        selected: firstOption(state),
         hovered: null,
+        readyAt: 0,
         token,
       },
     },
     Mode.PrMenu,
   );
-  return target.kind === "pr" && !blocker
-    ? to(
-        opened,
-        FetchMergeSnapshot.make({
-          token,
-          repoPath: target.repoPath,
-          pr: target.pr,
-        }),
-      )
-    : to(opened);
+  return to(opened, ...commands);
 }
 
 /** Close the menu from any screen and return to the list position it opened at. */
@@ -167,7 +189,14 @@ export function isPrMenuObsolete(model: AppModel): boolean {
   // A failed scan lists no worktrees, so it says nothing about the checkout.
   if (!repo?.error && !resolveWorktreeTarget(model.repos, anchor.workspace))
     return true;
-  if (target.kind !== "pr") return false;
+  // A refresh retargets the menu when it finishes, and choosing a PR only
+  // needs the Workspace.
+  if (
+    target.kind !== "pr" ||
+    state.screen === "choose" ||
+    (state.screen === "actions" && state.refreshing)
+  )
+    return false;
   const association = model.pr.associations.get(
     workspaceIdentityKey(target.repoPath, target.branch),
   );
@@ -190,6 +219,40 @@ function associationTarget(model: AppModel, repo: RepoInfo, branch: string) {
       ? { registrationId: repo.id, link: association.link }
       : undefined,
   };
+}
+
+/**
+ * What the menu acts on after a refresh. Missing PR data keeps the previous
+ * target unless the association was removed.
+ */
+function refreshedTarget(
+  model: AppModel,
+  previous: PrActionTarget,
+  removed: boolean,
+): PrActionTarget {
+  const { repoPath, branch } = previous;
+  const repo = model.repos.find((item) => item.repoPath === repoPath);
+  const association = model.pr.associations.get(
+    workspaceIdentityKey(repoPath, branch),
+  );
+  if (!repo || (!association && !removed)) return previous;
+  const target = associationTarget(model, repo, branch);
+  const linked = association?.pr;
+  const isPrevious = (pr: PrFacts) =>
+    previous.kind !== "group" && prIdentity(pr) === prIdentity(previous.pr);
+  if (linked && (previous.kind !== "candidate" || isPrevious(linked)))
+    return {
+      ...target,
+      kind: "pr",
+      pr: { ...linked, lastError: association.lastError ?? linked.lastError },
+    };
+  return previous.kind === "candidate"
+    ? {
+        ...target,
+        kind: "candidate",
+        pr: target.candidates.find(isPrevious) ?? previous.pr,
+      }
+    : { ...target, kind: "group" };
 }
 
 /** Agents share their Workspace's PR, or its candidates when none is linked. */
@@ -298,7 +361,6 @@ function writeAssociation(
 function choosePrMenuOption(model: AppModel, id: string): Transition {
   const menu = model.prMenu?.state;
   if (model.quitting || !menu || menu.screen === "submitting") return to(model);
-  if (id === "cancel") return to(closePrMenu(model));
   if (
     !prMenuOptions(menu).some((option) => option.id === id && !option.disabled)
   )
@@ -309,28 +371,7 @@ function choosePrMenuOption(model: AppModel, id: string): Transition {
       const method = menu.snapshot.methods?.find((m) => id === `method:${m}`);
       if (method) return to(withMenu(model, { ...menu, method }));
     }
-    if (id !== "confirm") return to(model);
-    const token = nextToken(model);
-    return to(
-      beginWork(
-        withMenu(
-          model,
-          {
-            screen: "submitting",
-            target: { ...menu.target, pr: menu.snapshot.pr },
-            phase: "verifying",
-            route: menu.route,
-          },
-          { token },
-        ),
-      ),
-      SubmitMerge.make({
-        token,
-        repoPath: menu.target.repoPath,
-        snapshot: menu.snapshot,
-        ...(menu.route === "direct" ? { method: menu.method } : {}),
-      }),
-    );
+    return to(model);
   }
   if (
     menu.screen === "actions" &&
@@ -379,11 +420,25 @@ function choosePrMenuOption(model: AppModel, id: string): Transition {
         ...(target.pr.url ? { url: target.pr.url } : {}),
       }),
     );
-  if (id === "refresh")
+  if (id === "refresh") {
+    // The new token drops a merge rule lookup for the old facts.
+    const token = nextToken(model);
     return to(
-      closePrMenu(model),
-      RefreshPrs.make({ kind: "action", repoPath: target.repoPath }),
+      withMenu(
+        model,
+        target.kind === "pr"
+          ? {
+              screen: "actions",
+              target,
+              refreshing: true,
+              mergeCheck: { status: "refreshing" },
+            }
+          : { screen: "actions", target, refreshing: true },
+        { token },
+      ),
+      RefreshPrMenu.make({ token, repoPath: target.repoPath }),
     );
+  }
   if (id === "clear") {
     if (!target.clearTarget)
       return to(
@@ -450,19 +505,90 @@ export function movePrMenuSelection(
   return model;
 }
 
-export function chooseSelectedPrMenuOption(model: AppModel): Transition {
+function chooseSelectedPrMenuOption(model: AppModel): Transition {
   const menu = model.prMenu;
-  if (menu?.state.screen === "confirm") return to(model);
   const option = menu ? prMenuOptions(menu.state)[menu.selected] : undefined;
   return option && !option.disabled
     ? choosePrMenuOption(model, option.id)
     : to(model);
 }
 
-export function confirmPrMerge(model: AppModel): Transition {
-  return model.prMenu?.state.screen === "confirm"
-    ? choosePrMenuOption(model, "confirm")
-    : to(model);
+function confirmPrMerge(model: AppModel): Transition {
+  const menu = model.prMenu?.state;
+  if (model.quitting || menu?.screen !== "confirm") return to(model);
+  const token = nextToken(model);
+  return to(
+    beginWork(
+      withMenu(
+        model,
+        {
+          screen: "submitting",
+          target: { ...menu.target, pr: menu.snapshot.pr },
+          phase: "verifying",
+          route: menu.route,
+        },
+        { token },
+      ),
+    ),
+    SubmitMerge.make({
+      token,
+      repoPath: menu.target.repoPath,
+      snapshot: menu.snapshot,
+      ...(menu.route === "direct" ? { method: menu.method } : {}),
+    }),
+  );
+}
+
+const BURST_MS = 400;
+/** Terminals can wait this long before repeating a held key, and many do not
+ * mark the repeats. */
+const KEY_REPEAT_DELAY_MS = 1000;
+
+/**
+ * Run an action from Enter or a click. When it changes the screen, ignore the
+ * rest of that burst: Enter and clicks would land on the new screen's action,
+ * which can submit a merge.
+ */
+function actInPrMenu(
+  model: AppModel,
+  at: number,
+  settleMs: number,
+  act: (model: AppModel) => Transition,
+): Transition {
+  const menu = model.prMenu;
+  if (!menu) return to(model);
+  if (at < menu.readyAt)
+    return to({
+      ...model,
+      prMenu: { ...menu, readyAt: Math.max(menu.readyAt, at + BURST_MS) },
+    });
+  const next = act(model);
+  const opened = next.model.prMenu;
+  return opened && opened.state.screen !== menu.state.screen
+    ? {
+        ...next,
+        model: {
+          ...next.model,
+          prMenu: { ...opened, readyAt: at + settleMs },
+        },
+      }
+    : next;
+}
+
+export function pressEnterInPrMenu(model: AppModel, at: number): Transition {
+  return actInPrMenu(
+    model,
+    at,
+    KEY_REPEAT_DELAY_MS,
+    model.prMenu?.state.screen === "confirm"
+      ? confirmPrMerge
+      : chooseSelectedPrMenuOption,
+  );
+}
+
+export function releasePrMenuInput(model: AppModel): AppModel {
+  const menu = model.prMenu;
+  return menu?.readyAt ? { ...model, prMenu: { ...menu, readyAt: 0 } } : model;
 }
 
 export const prMenuHandlers = {
@@ -478,12 +604,60 @@ export const prMenuHandlers = {
     )
       return model;
     return withMenu(model, {
-      screen: "actions",
-      target: menu.state.target,
+      ...menu.state,
       mergeCheck: snapshot
         ? { status: "ready", snapshot }
         : { status: "error", reason: error ?? "unknown error" },
     });
+  },
+  CompletedPrMenuRefresh: (model, { token, state }) => {
+    const menu = model.prMenu;
+    if (
+      menu?.token !== token ||
+      menu.state.screen !== "actions" ||
+      !menu.state.refreshing
+    )
+      return model;
+    const next = state
+      ? { ...model, pr: prStateForRepositories(state, model.repos) }
+      : model;
+    const { repoPath, branch } = menu.state.target;
+    const key = workspaceIdentityKey(repoPath, branch);
+    const removed =
+      menu.unlinked ||
+      (model.pr.associations.has(key) &&
+        !model.repos.find((repo) => repo.repoPath === repoPath)?.error);
+    const checkToken = nextToken(next);
+    const screen = actionsScreen(
+      refreshedTarget(next, menu.state.target, removed),
+      checkToken,
+    );
+    const error = next.pr.errors.get(repoPath);
+    const updated = withMenu(
+      { ...next, prMenu: { ...menu, unlinked: false } },
+      {
+        ...screen.state,
+        ...(error ? { notice: `Refresh failed: ${error}` } : {}),
+      },
+      { token: checkToken },
+    );
+    // The refreshed target can offer different options.
+    const selectedId = prMenuOptions(menu.state)[menu.selected]?.id;
+    const selected = prMenuOptions(screen.state).findIndex(
+      ({ id, disabled }) => id === selectedId && !disabled,
+    );
+    return to(
+      updated.prMenu
+        ? {
+            ...updated,
+            prMenu: {
+              ...updated.prMenu,
+              selected: selected < 0 ? firstOption(screen.state) : selected,
+            },
+          }
+        : updated,
+      ...screen.commands,
+    );
   },
   VerifiedMerge: (model, { token }) => {
     const menu = model.prMenu;
@@ -551,21 +725,27 @@ export const prMenuHandlers = {
     const menu = model.prMenu;
     const option = menu ? prMenuOptions(menu.state)[index] : undefined;
     if (!menu || !option || option.disabled) return model;
-    // Keep a burst of clicks from activating a control on the new screen.
+    const act = (current: AppModel) =>
+      choosePrMenuOption(
+        { ...current, prMenu: { ...menu, selected: index } },
+        option.id,
+      );
     // Changing the merge method is harmless.
-    const history = { targetId: "pr-menu-screen", timestamp: at };
-    if (
-      !option.id.startsWith("method:") &&
-      detectDoubleClick(model.lastClick, history.targetId, at).isDoubleClick
-    )
-      return { ...model, lastClick: history };
-    const next = choosePrMenuOption(
-      { ...model, lastClick: null, prMenu: { ...menu, selected: index } },
-      option.id,
-    );
-    const screen = next.model.prMenu?.state.screen;
-    return screen && screen !== menu.state.screen
-      ? { ...next, model: { ...next.model, lastClick: history } }
-      : next;
+    return option.id.startsWith("method:")
+      ? act(model)
+      : actInPrMenu(model, at, BURST_MS, act);
   },
+  HoveredPrMenuAction: (model, { target }) =>
+    model.prMenu
+      ? { ...model, prMenu: { ...model.prMenu, hovered: target } }
+      : model,
+  ClickedPrMenuAction: (model, { target, at }) =>
+    actInPrMenu(
+      model,
+      at,
+      BURST_MS,
+      target === "confirm"
+        ? confirmPrMerge
+        : (current) => to(closePrMenu(current)),
+    ),
 } satisfies Partial<Handlers>;

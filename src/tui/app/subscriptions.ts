@@ -4,6 +4,7 @@ import { Subscription } from "effect/ui";
 import { getWctDir } from "../../services/db";
 import { isLiveWorkingAgent } from "../agent-view";
 import { nextAgentExpiry } from "../agents";
+import { prMenuOptions } from "../pr-actions";
 import { derive, visibleAgentRows } from "./derive";
 import { memo } from "./memo";
 import { AppMessage } from "./messages";
@@ -21,9 +22,12 @@ const agentSpinner = Subscription.make(
   ),
 );
 
-function showAgentSpinner(model: AppModel) {
-  if (!model.agentsView || model.loading || model.quitting || model.width < 3)
-    return false;
+function showSpinner(model: AppModel) {
+  if (model.loading || model.quitting) return false;
+  const menu = model.prMenu?.state;
+  if (menu && prMenuOptions(menu).some((option) => option.progress))
+    return true;
+  if (!model.agentsView || model.width < 3) return false;
   const view = derive(model).agentView;
   return visibleAgentRows(view).some((row) => {
     if (row.kind !== "agent" || row.part !== "status") return false;
@@ -58,8 +62,11 @@ export function subscriptions({ model }: { readonly model: AppModel }) {
   const sessionsKey = agentSessionsKey(model.repos, model.sessions);
   const agentExpiry = nextAgentExpiry(model.agents, model.agentsObservedAt);
   return [
-    OpenTuiSubscription.onKeyPress(({ key, ctrl }) =>
-      AppMessage.PressedKey({ key, ctrl }),
+    // Holding Enter must not run through a menu and confirm the next screen.
+    OpenTuiSubscription.onKeyPress(({ key, ctrl, repeat }) =>
+      repeat && (key === "return" || key === "enter")
+        ? undefined
+        : AppMessage.PressedKey({ key, ctrl, at: Date.now() }),
     ),
     OpenTuiSubscription.onResize(({ width, height }) =>
       AppMessage.ResizedTerminal({ width, height }),
@@ -107,7 +114,7 @@ export function subscriptions({ model }: { readonly model: AppModel }) {
         ),
       ),
     ),
-    showAgentSpinner(model) && agentSpinner,
+    showSpinner(model) && agentSpinner,
     agentExpiry !== undefined &&
       Subscription.make("agent-expiry", agentExpiry, (deadline) =>
         Stream.fromEffect(

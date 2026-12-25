@@ -32,11 +32,11 @@ import {
 } from "./actions";
 import { navigate } from "./helpers";
 import {
-  chooseSelectedPrMenuOption,
   closePrMenu,
-  confirmPrMerge,
   movePrMenuSelection,
   openPrActionsForAgent,
+  pressEnterInPrMenu,
+  releasePrMenuInput,
 } from "./pr-menu";
 import { type Handlers, to, type Transition } from "./transition";
 import { clickTreeRow, handleTreeKey, isTreeMode } from "./tree";
@@ -242,8 +242,10 @@ function handleKey(model: AppModel, message: KeyMessage): Transition {
         ? to(withMode(model, model.returnModes.shortcuts))
         : to(model);
     case "PrMenu":
+      if (key === "return") return pressEnterInPrMenu(model, message.at);
+      // Another key ends any burst that opened this screen.
+      model = releasePrMenuInput(model);
       if (key === "escape") return to(closePrMenu(model));
-      if (key === "y" && !message.ctrl) return confirmPrMerge(model);
       if (
         model.prMenu?.state.screen === "confirm" &&
         (key === "left" || key === "right")
@@ -251,7 +253,6 @@ function handleKey(model: AppModel, message: KeyMessage): Transition {
         return to(movePrMenuSelection(model, key === "left" ? -1 : 1));
       if (key === "up") return to(movePrMenuSelection(model, -1));
       if (key === "down") return to(movePrMenuSelection(model, 1));
-      if (key === "return") return chooseSelectedPrMenuOption(model);
       return to(model);
     case "OpenModal":
     case "UpModal":
@@ -326,7 +327,7 @@ export const inputHandlers = {
         : null,
   }),
   ScrolledAgents: (model, { delta }) => {
-    // The menu stays in view, and its click history guards the merge action.
+    // The menu stays in view.
     if (model.mode.type === "PrMenu") return model;
     const view = derive(model).agentView;
     const scrollOffset = clampListScrollOffset(

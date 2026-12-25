@@ -1,6 +1,6 @@
 import { OpenTuiTest } from "@effect/ui-opentui/testing";
 import { TextAttributes } from "@opentui/core";
-import { Effect, Layer, Stream } from "effect";
+import { Deferred, Effect, Layer, Stream } from "effect";
 import { describe, expect, test } from "vitest";
 import { runBunPromise } from "../../../src/effect/runtime";
 import type { PrFacts } from "../../../src/services/pr-model";
@@ -41,7 +41,11 @@ type Mounted = OpenTuiTest.MountedApp<
 
 const NO_CLIENT = "No tmux client found";
 
-function testLayer(repos: RepoInfo[], refreshes: unknown[][] = []) {
+function testLayer(
+  repos: RepoInfo[],
+  refreshes: unknown[][] = [],
+  hub: { state?: PrState; refreshed?: Effect.Effect<void> } = {},
+) {
   const observation = Layer.succeed(
     TuiObservation,
     TuiObservation.of({
@@ -59,9 +63,15 @@ function testLayer(repos: RepoInfo[], refreshes: unknown[][] = []) {
   const prHub = Layer.succeed(
     PrHub,
     PrHub.of({
-      state: Stream.concat(Stream.make(emptyPrState()), Stream.never),
+      state: Stream.concat(
+        Stream.make(hub.state ?? emptyPrState()),
+        Stream.never,
+      ),
       updateRepositories: () => Effect.void,
-      refresh: (...args) => Effect.sync(() => void refreshes.push(args)),
+      refresh: (...args) =>
+        Effect.sync(() => void refreshes.push(args)).pipe(
+          Effect.andThen(hub.refreshed ?? Effect.void),
+        ),
       setExplicit: () => Effect.void,
       clearExplicit: () => Effect.void,
     }),
@@ -104,6 +114,7 @@ function run<A>(
     width?: number;
     height?: number;
     refreshes?: unknown[][];
+    hub?: Parameters<typeof testLayer>[2];
   },
   body: (app: Mounted) => Effect.Effect<A>,
 ) {
@@ -116,7 +127,9 @@ function run<A>(
         return yield* body(app);
       }).pipe(
         Effect.scoped,
-        Effect.provide(testLayer(options.repos, options.refreshes)),
+        Effect.provide(
+          testLayer(options.repos, options.refreshes, options.hub),
+        ),
       ),
     ),
   );
@@ -578,7 +591,7 @@ describe("PR menu on screen", () => {
           yield* presses(app, "down", "down", "right", "down", "p");
           yield* app.settle;
           const opening = lines(app).findIndex((line) =>
-            line.includes("Review merge"),
+            line.includes("Merge…"),
           );
           if (opening < 0) throw new Error("Missing merge action");
           yield* app.click(6, opening);
@@ -597,7 +610,7 @@ describe("PR menu on screen", () => {
     expect(frame).toContain("Commit abc123");
     expect(frame).toContain("Merge commit");
     expect(
-      result.rows.findIndex((line) => line.includes("y: Squash and merge")),
+      result.rows.findIndex((line) => line.includes("enter:squash")),
     ).toBeGreaterThan(result.opening);
   });
 
@@ -626,19 +639,19 @@ describe("PR menu on screen", () => {
             yield* presses(app, "down", "down", "right", "down", "p");
             yield* app.settle;
             const opening = lines(app).findIndex((line) =>
-              line.includes("Review queue"),
+              line.includes("Add to"),
             );
             if (opening < 0) throw new Error("Missing queue action");
             yield* app.click(6, opening);
             const confirm = lines(app).findIndex((line) =>
-              line.includes("y: Queue"),
+              line.includes("enter:queue esc:back"),
             );
             return { opening, confirm, frame: app.captureFrame() };
           }),
       );
       if (long) {
-        expect(result.frame).toContain("feature/xxxxxxxxx…");
-        expect(result.frame).toContain("→ release/yyyyyyy…");
+        expect(result.frame).toContain("feature/xxxxxxxxxxx…");
+        expect(result.frame).toContain("→ release/yyyyyyyyy…");
       } else expect(result.frame).toContain("feature → main");
       expect(result.frame).toContain("Commit abc123");
       expect(result.confirm).toBeGreaterThan(result.opening);
@@ -694,6 +707,15 @@ describe("PR menu on screen", () => {
             .lines.flatMap((row) => row.spans)
             .filter((span) => span.attributes & TextAttributes.UNDERLINE)
             .map((span) => span.text);
+        const bold = (label: string) =>
+          app.setup
+            .captureSpans()
+            .lines.flatMap((row) => row.spans)
+            .some(
+              (span) =>
+                span.text.includes(label) &&
+                (span.attributes & TextAttributes.BOLD) !== 0,
+            );
         const hover = (label: string) =>
           Effect.gen(function* () {
             const frame = lines(app);
@@ -708,44 +730,74 @@ describe("PR menu on screen", () => {
         expect(model(app).prMenu?.selected).toBe(0);
         expect(yield* hover("Open in GitHub")).toEqual(["Open in GitHub"]);
         expect(yield* hover("esc:close")).toEqual([]);
-        yield* presses(app, "up");
+        expect(bold("esc:close")).toBe(true);
+        yield* hover("Refresh");
+        expect(bold("esc:close")).toBe(false);
         yield* app.pressEnter;
         yield* app.settle;
         expect(model(app).prMenu?.state.screen).toBe("confirm");
         expect(yield* hover("Rebase")).toEqual(["○ Rebase"]);
-        expect(yield* hover("y: Squash and merge")).toEqual([
-          "y: Squash and merge",
-        ]);
+        for (const label of ["enter:squash and merge", "esc:back"]) {
+          expect(bold(label)).toBe(false);
+          yield* hover(label);
+          expect(bold(label)).toBe(true);
+        }
         expect(yield* hover("Commit abc123")).toEqual([]);
       }),
     );
   });
 
+  test("clicking esc:close closes the menu", async () => {
+    const mode = await run({ repos: [repo()], height: 24 }, (app) =>
+      Effect.gen(function* () {
+        yield* send(
+          app,
+          AppMessage.ChangedPrState({
+            state: prState("feature", prFacts({ number: 7 })),
+          }),
+        );
+        yield* presses(app, "down", "down", "right", "down", "p");
+        const y = lines(app).findIndex((row) => row.includes("esc:close"));
+        yield* app.click(4, y);
+        return model(app).mode.type;
+      }),
+    );
+    expect(mode).toBe("Expanded");
+  });
+
   test("p on a PR row opens the menu and clicking an option runs it", async () => {
     const refreshes: unknown[][] = [];
+    const finished = Deferred.makeUnsafe<void>();
     const result = await run(
-      { repos: [repo(["main", "feature"])], height: 20, refreshes },
+      {
+        repos: [repo(["main", "feature"])],
+        height: 20,
+        refreshes,
+        hub: {
+          state: prState("feature", prFacts({ number: 7 })),
+          refreshed: Deferred.await(finished),
+        },
+      },
       (app) =>
         Effect.gen(function* () {
-          yield* send(
-            app,
-            AppMessage.ChangedPrState({
-              state: prState("feature", prFacts({ number: 7 })),
-            }),
-          );
           yield* presses(app, "down", "down", "right", "down", "p");
           const menu = lines(app);
           const y = menu.findIndex((line) => line.includes("Refresh"));
           // The blank end of the row belongs to its option.
           yield* app.click(50, y);
-          return { menu, after: lines(app), mode: model(app).mode.type };
+          const during = lines(app)[y];
+          const mode = model(app).mode.type;
+          Deferred.doneUnsafe(finished, Effect.void);
+          yield* app.settle;
+          return { menu, during, mode, after: lines(app)[y] };
         }),
     );
     const menu = result.menu.join("\n");
     expect(menu).toContain("Open in GitHub");
     expect(menu).toContain("esc:close");
     expect(refreshes).toEqual([["action", REPO]]);
-    expect(result.mode).toBe("Expanded");
-    expect(result.after.join("\n")).not.toContain("Open in GitHub");
+    expect(result.mode).toBe("PrMenu");
+    expect(result.during).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Refreshing…/u);
+    expect(result.after).toContain("▸ Refresh ");
   });
 });

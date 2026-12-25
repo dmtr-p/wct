@@ -1,5 +1,6 @@
 import type { AgentWorkspace } from "./agent-view";
 import {
+  prMenuActions,
   type PrMenuOption,
   prMenuOptions,
   type PrMenuState,
@@ -19,6 +20,8 @@ interface PrMenuCell {
   /** Position in `prMenuOptions`. */
   readonly index: number;
   readonly key: string;
+  /** Whether an animated spinner replaces the prefix. */
+  readonly progress: boolean;
   /** Selection marker or indent. */
   readonly prefix: string;
   readonly text: string;
@@ -33,10 +36,19 @@ interface PrMenuRow {
   readonly cells: readonly PrMenuCell[];
 }
 
+interface PrMenuActionRow {
+  readonly confirm?: string;
+  readonly cancel: string;
+  readonly gap: number;
+  /** Whether a blank row separates the actions from the options. */
+  readonly spaced: boolean;
+}
+
 export interface PrMenuLayout {
   readonly width: number;
   readonly rows: readonly PrMenuRow[];
-  readonly closeHint: boolean;
+  /** The row below the options, laid out like a confirmation dialog's. */
+  readonly actions: PrMenuActionRow | null;
   /** Terminal rows the menu occupies, borders included. */
   readonly count: number;
 }
@@ -115,7 +127,11 @@ function fitRows(
     optionRoom,
     options.findLastIndex((row) => row.id === focus) + 1,
   );
-  return [...options.slice(end - optionRoom, end), ...status];
+  return [
+    ...status.filter((row) => row.id !== "notice"),
+    ...options.slice(end - optionRoom, end),
+    ...status.filter((row) => row.id === "notice"),
+  ];
 }
 
 export function prMenuLayout(
@@ -127,8 +143,12 @@ export function prMenuLayout(
   const options = prMenuOptions(state);
   const confirming = state.screen === "confirm";
   const width = Math.min(terminalWidth, MAX_WIDTH);
-  // Borders, padding, and the selection marker each take two cells.
-  const available = Math.max(1, width - 6);
+  // Lists reserve two cells for the selection marker.
+  const list = state.screen === "actions" || state.screen === "choose";
+  const indent = list ? "  " : "";
+  // Borders and padding take four cells.
+  const inner = Math.max(1, width - 4);
+  const available = Math.max(1, inner - indent.length);
   const methods = options.filter(isMethod);
   const horizontal =
     displayWidth(methods.map((method) => method.label).join("  ")) <= available;
@@ -142,29 +162,30 @@ export function prMenuLayout(
   for (const [index, option] of options.entries()) {
     const { id } = option;
     const chosen = isSelected(option, index);
-    const active = chosen || id === "confirm";
     const cell = {
       index,
-      tone: active
-        ? ("accent" as const)
-        : WARNINGS.has(id)
-          ? ("yellow" as const)
-          : MUTED.has(id)
-            ? ("muted" as const)
-            : undefined,
-      bold: active || id === "summary",
+      progress: option.progress === true,
+      tone:
+        chosen || option.progress
+          ? ("accent" as const)
+          : WARNINGS.has(id)
+            ? ("yellow" as const)
+            : MUTED.has(id)
+              ? ("muted" as const)
+              : undefined,
+      bold: chosen || id === "summary",
       disabled: option.disabled === true,
     };
     if (horizontal && isMethod(option)) {
       const method = { ...cell, key: id, text: option.label };
       if (methodCells) methodCells.push({ ...method, prefix: "" });
       else {
-        methodCells = [{ ...method, prefix: "  " }];
+        methodCells = [{ ...method, prefix: indent }];
         rows.push({ id: "methods", cells: methodCells });
       }
       continue;
     }
-    const prefix = chosen && !confirming ? "▸ " : "  ";
+    const prefix = chosen && list ? "▸ " : indent;
     for (const [i, text] of optionTexts(option, available).entries())
       rows.push({
         id,
@@ -178,6 +199,7 @@ export function prMenuLayout(
         {
           index: -1,
           key: "empty",
+          progress: false,
           prefix: "",
           text: "No matching PRs",
           tone: "muted",
@@ -187,19 +209,33 @@ export function prMenuLayout(
       ],
     });
 
+  const labels = prMenuActions(state);
   // A status row needs an option above it. Escape works without its hint.
-  const hasStatus = rows.some(isStatus);
-  const closeHint =
-    state.screen !== "submitting" && !confirming && !(hasStatus && maxRows < 5);
-  const chrome = closeHint ? 3 : 2;
-  // Keep confirmation on the last row, below the opening action. The two can
-  // only overlap when a menu has a single option row.
-  const focus = confirming ? "confirm" : (options[selected]?.id ?? "");
+  const showActions = labels && !(rows.some(isStatus) && maxRows < 5);
+  const chrome = showActions ? 3 : 2;
   const visible = fitRows(
     rows,
     Math.max(1, maxRows - chrome),
-    focus,
+    options[selected]?.id ?? "",
     available,
   );
-  return { width, rows: visible, closeHint, count: visible.length + chrome };
+  const spaced = Boolean(showActions) && visible.length + chrome < maxRows;
+  const count = visible.length + chrome + (spaced ? 1 : 0);
+  if (!labels || !showActions)
+    return { width, rows: visible, actions: null, count };
+  const { confirm, cancel } = labels;
+  const fits = (label: string, gap: number) =>
+    label.length + gap + cancel.length <= inner;
+  const label = confirm?.find((text) => fits(text, 1)) ?? confirm?.at(-1);
+  return {
+    width,
+    rows: visible,
+    actions: {
+      ...(label ? { confirm: label } : {}),
+      cancel,
+      gap: label && !fits(label, 2) ? 1 : 2,
+      spaced,
+    },
+    count,
+  };
 }

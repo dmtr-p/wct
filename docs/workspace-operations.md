@@ -81,7 +81,8 @@ exists also clears the intent.
 
 ### PR checkout
 
-`wct open --pr <number-or-url>` uses the PR number in the repository selected
+`wct open --pr <number-or-url>` requires a [GitHub fetch remote](pr-refresh.md#discovery-and-polling)
+and uses the PR number in the repository selected
 by `gh`. The [TUI picker](pr-refresh.md#open-modal) supplies both the PR number
 and the base repository from the selected page. Open resolves the head branch
 before acquiring Workspace custody and verifies it again after acquisition.

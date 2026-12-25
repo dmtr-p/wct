@@ -1,7 +1,10 @@
 import { Effect, Layer, Schema, Stream } from "effect";
 import { Command } from "effect/ui";
 import { toWctError } from "../../errors";
-import { GitHubService } from "../../services/github-service";
+import {
+  GitHubService,
+  requireGitHubRemote,
+} from "../../services/github-service";
 import {
   type WorkspaceIdentityKey,
   WorkspaceIdentityKeySchema,
@@ -405,8 +408,8 @@ export class FetchMergeSnapshot extends Command.Service<FetchMergeSnapshot>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
-      makeMergeMenuLookup,
-      (lookup) =>
+      Effect.all([makeMergeMenuLookup, GitHubService], { concurrency: 1 }),
+      ([lookup, github]) =>
         ({
           token,
           repoPath,
@@ -416,7 +419,8 @@ export class FetchMergeSnapshot extends Command.Service<FetchMergeSnapshot>()(
           repoPath: string;
           pr: PrFacts;
         }) =>
-          lookup(repoPath, pr).pipe(
+          requireGitHubRemote(github, repoPath).pipe(
+            Effect.andThen(() => lookup(repoPath, pr)),
             Effect.match({
               onSuccess: (snapshot) =>
                 AppMessage.LoadedMergeSnapshot({
@@ -464,10 +468,16 @@ export class SubmitMerge extends Command.Service<SubmitMerge>()(
       }) =>
         emitting((emit) => {
           let changed: MergeSnapshot | undefined;
-          return submitPrMerge(repoPath, snapshot, method, (phase, current) => {
-            if (phase === "verified") emit(AppMessage.VerifiedMerge({ token }));
-            else changed = current;
-          }).pipe(
+          const submit = () =>
+            submitPrMerge(repoPath, snapshot, method, (phase, current) => {
+              if (phase === "verified")
+                emit(AppMessage.VerifiedMerge({ token }));
+              else changed = current;
+            });
+          return GitHubService.use((github) =>
+            requireGitHubRemote(github, repoPath),
+          ).pipe(
+            Effect.andThen(submit),
             Effect.match({
               onSuccess: (result) =>
                 emit(
@@ -553,7 +563,8 @@ export class OpenPrInBrowser extends Command.Service<OpenPrInBrowser>()(
           number: number;
           url?: string | undefined;
         }) =>
-          github.openPrInBrowser(repoPath, number, url).pipe(
+          (url ? Effect.void : requireGitHubRemote(github, repoPath)).pipe(
+            Effect.andThen(() => github.openPrInBrowser(repoPath, number, url)),
             Effect.match({
               onSuccess: () => AppMessage.CompletedPrOpen({ error: null }),
               onFailure: (error) =>

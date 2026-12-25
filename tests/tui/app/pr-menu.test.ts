@@ -1,6 +1,16 @@
-import { describe, expect, test } from "vitest";
+import { TestOpenTuiEvents } from "@effect/ui-opentui/testing";
+import { Effect, Layer, Stream } from "effect";
+import { Query, Renderer } from "effect/ui";
+import { describe, expect, test, vi } from "vitest";
+import { runBunPromise } from "../../../src/effect/runtime";
+import { liveGitHubService } from "../../../src/services/github-service";
 import type { MergeSnapshot } from "../../../src/services/pr-merge-service";
 import type { PrFacts } from "../../../src/services/pr-model";
+import {
+  FetchMergeSnapshot,
+  OpenPrInBrowser,
+  SubmitMerge,
+} from "../../../src/tui/app/commands";
 import { derive } from "../../../src/tui/app/derive";
 import { AppMessage } from "../../../src/tui/app/messages";
 import type { AppModel } from "../../../src/tui/app/model";
@@ -8,6 +18,7 @@ import type { Transition } from "../../../src/tui/app/update/transition";
 import { workspaceIdentityKey } from "../../../src/tui/lifecycle";
 import { prMenuOptions, prMenuTitle } from "../../../src/tui/pr-actions";
 import type { TreeItem } from "../../../src/tui/types";
+import { wctTestLayer } from "../../helpers/effect-vitest";
 import { prFacts } from "../../helpers/pr";
 import {
   commandArgs,
@@ -46,6 +57,60 @@ function snapshot(overrides: Partial<MergeSnapshot> = {}): MergeSnapshot {
     ...overrides,
   };
 }
+
+test("unsupported repositories block merge and number lookups but allow known PR URLs", async () => {
+  const openPrInBrowser = vi.fn(() => Effect.void);
+  const commands = Layer.mergeAll(
+    FetchMergeSnapshot.layer,
+    SubmitMerge.layer,
+    OpenPrInBrowser.layer,
+  ).pipe(
+    Layer.provide(
+      wctTestLayer({
+        github: {
+          ...liveGitHubService,
+          supportsRepository: () => Effect.succeed(false),
+          openPrInBrowser,
+        },
+      }),
+    ),
+  );
+  await runBunPromise(
+    Effect.gen(function* () {
+      const fetch = yield* FetchMergeSnapshot;
+      const submit = yield* SubmitMerge;
+      const open = yield* OpenPrInBrowser;
+      const args = { token: 1, repoPath: REPO };
+      const error = "No GitHub fetch remote configured";
+      expect(yield* fetch({ ...args, pr: PR })).toMatchObject({ error });
+      const results = yield* Stream.runCollect(
+        submit({ ...args, snapshot: snapshot() }),
+      );
+      expect([...results]).toMatchObject([{ error }]);
+      expect(yield* open({ repoPath: REPO, number: 7 })).toMatchObject({
+        error,
+      });
+      expect(openPrInBrowser).not.toHaveBeenCalled();
+      const url = "https://github.com/example/project/pull/7";
+      expect(yield* open({ repoPath: REPO, number: 7, url })).toMatchObject({
+        error: null,
+      });
+      expect(openPrInBrowser).toHaveBeenCalledExactlyOnceWith(REPO, 7, url);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          commands,
+          TestOpenTuiEvents.layer,
+          Query.layer(),
+          Layer.succeed(Renderer.Refs, {
+            lookup: () => Effect.succeedNone,
+          }),
+        ),
+      ),
+    ),
+  );
+});
 
 function withAssociation(association: {
   pr: PrFacts | null;

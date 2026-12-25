@@ -7,6 +7,20 @@ Push Destination and PR Association.
 
 ## Discovery and polling
 
+Before discovery, picker requests, or repository-based PR actions, wct checks the
+fetch URLs from `git remote -v`. Any GitHub fetch remote qualifies, including
+a non-origin remote in a mixed-host repository. A push-only GitHub URL
+doesn't qualify. With no matching remote, refresh skips GitHub CLI calls
+and clears the displayed PRs. Adding a GitHub remote enables the next refresh.
+Opening a known PR URL in a browser does not require a local remote.
+
+If no URL matches directly, wct checks SSH aliases with `ssh -G`. This can
+run commands from OpenSSH `Match exec` rules during background polling.
+wct caches successful host checks for ten minutes. Manual refresh and
+**Refresh PRs** recheck aliases immediately. If a check fails and no other
+remote matches, wct keeps displayed PRs and retries on the next refresh.
+Custom GitHub Enterprise hosts are unsupported.
+
 The TUI refreshes Workspace PRs every two minutes, when the set of checkouts
 or the Git default branch changes, and on explicit refresh actions. Detached
 checkouts have no branch to match. Main and linked worktrees follow the same
@@ -202,8 +216,9 @@ changes bypass the delay.
 
 ### Limits and failures
 
-Each service instance allows four concurrent Push Destination lookups and
-four concurrent GitHub reads across repositories and sessions. A GitHub
+Remote listing, SSH configuration probes, Push Destination lookups and
+GitHub reads each have a separate limit of four concurrent operations
+across repositories and sessions in a service instance. A GitHub
 permit covers one base resolution, branch scan, picker page, summary batch
 or detail batch, including follow-up pages. Deadlines start after acquiring
 the permit. These limits are independent of the
@@ -224,6 +239,14 @@ A saved link can retain its hint about a newer open PR while that candidate
 remains available.
 
 ## Persistence
+
+The TUI holds saved associations until the registration's first successful
+GitHub support check. A confirmed nonmatch suppresses hydration retries
+until a check finds a GitHub remote. When support returns, the TUI reloads
+that repository's saved associations and filters them against the last
+verified base. A failed recovery read retries on the next refresh. Former
+default branches wait for the base lookup attempt and still need a matching
+Push Destination. Saved links remain in SQLite.
 
 Hydration reads picker choices and Workspace caches in one transaction per
 repository. Refresh also batches Workspace inputs by repository. Successful

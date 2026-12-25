@@ -60,7 +60,16 @@ export const RefreshKind = Schema.Literals([
 ]);
 export type RefreshKind = typeof RefreshKind.Type;
 type Update<A> = (update: (previous: A) => A) => void;
+type PrepareSupportChange = (
+  repos: readonly PrRefreshRepository[],
+) => Effect.Effect<CommitHydration | undefined>;
 export interface PrRefreshObserver {
+  linkWritten?: (path: string, key: WorkspaceIdentityKey) => void;
+  supportResolved?: (
+    path: string,
+    registration: RegistrationId,
+    supported: boolean,
+  ) => PrepareSupportChange | undefined;
   baseResolved?: (
     path: string,
     registration: RegistrationId,
@@ -609,7 +618,8 @@ export const makePrRefreshService = Effect.gen(function* () {
       const restoring = new Map<WorkspaceIdentityKey, PendingRestore>();
       // Link writes can invalidate cached facts before a restore job exists.
       const linkWrites = new Set<WorkspaceIdentityKey>();
-      const linkWritten = (key: WorkspaceIdentityKey) => {
+      const linkWritten = (path: string, key: WorkspaceIdentityKey) => {
+        observer.linkWritten?.(path, key);
         linkWrites.add(key);
         restoring.delete(key);
       };
@@ -639,6 +649,7 @@ export const makePrRefreshService = Effect.gen(function* () {
       };
       const inFlight = new Map<string, RefreshFlight>();
       const pickerFlights = new Map<string, RefreshFlight>();
+      const latestSupport = new Map<string, boolean>();
       const setErrors = observer.errors;
       const setRefreshingProjects = observer.refreshing;
       const pages = new Map<
@@ -661,7 +672,6 @@ export const makePrRefreshService = Effect.gen(function* () {
       const loadPicker = (task: RefreshTask) =>
         Effect.gen(function* () {
           const { repoPath, flight, active } = task;
-          pickerStatus(repoPath, true);
           const key = baseRepositoryKey(repoPath, flight.registrationId);
           if (flight.kind === "pickerRefresh")
             yield* Cache.invalidate(baseRepositories, key);
@@ -787,20 +797,64 @@ export const makePrRefreshService = Effect.gen(function* () {
               resolvingBase: false,
               cacheError: null,
             };
+            let recoveryJobs: Effect.Effect<void>[] = [];
             const task = Effect.gen(function* () {
               if (!active()) return;
-              if (picker) {
-                return yield* loadPicker(refreshTask).pipe(
-                  Effect.matchCause({
-                    onFailure: (cause) => {
-                      if (active())
-                        pickerStatus(repoPath, false, causeMessage(cause));
-                    },
-                    onSuccess: () => {
-                      if (active()) pickerStatus(repoPath, false);
-                    },
+              // Fresh snapshots and picker pages can bypass base resolution.
+              if (picker) pickerStatus(repoPath, true);
+              const supported = yield* github.supportsRepository(
+                repoPath,
+                requested === "manual" || requested === "pickerRefresh",
+              );
+              if (!active()) return;
+              latestSupport.set(repoPath, supported);
+              const currentSupport = () =>
+                active() && latestSupport.get(repoPath) === supported;
+              const transition = observer.supportResolved?.(
+                repoPath,
+                registrationId,
+                supported,
+              );
+              if (transition) {
+                recoveryJobs = yield* transitions.withPermit(
+                  Effect.gen(function* () {
+                    const repo = currentRepo(repoPath);
+                    if (!repo || !currentSupport()) return [];
+                    linkWrites.clear();
+                    const commit = yield* transition(repos);
+                    if (!commit || !currentSupport()) return [];
+                    const restores = commit(linkWrites);
+                    return restores.size ? queueRestores(repo, restores) : [];
                   }),
                 );
+                if (!currentSupport()) {
+                  if (picker && active()) pickerStatus(repoPath, false);
+                  return;
+                }
+              }
+              if (!supported) {
+                const pending = (picker ? inFlight : pickerFlights).get(
+                  repoPath,
+                );
+                if (pending) pending.cancelled = true;
+                discardRestores(repoPath);
+                pages.delete(repoPath);
+                discovery.delete(repoPath);
+                discoveryRetries.delete(repoPath);
+                publishOpenPrs(observer, repoPath, []);
+                publishWorkspaceEntries(observer, repoPath, new Map(), null);
+                pickerStatus(repoPath, false);
+                yield* Cache.invalidate(
+                  baseRepositories,
+                  baseRepositoryKey(repoPath, registrationId),
+                );
+                if (pending?.fiber) yield* Fiber.interrupt(pending.fiber);
+                return;
+              }
+              if (picker) {
+                yield* loadPicker(refreshTask);
+                if (active()) pickerStatus(repoPath, false);
+                return;
               }
               const prepared = yield* prepareDiscovery(
                 refreshTask,
@@ -837,14 +891,28 @@ export const makePrRefreshService = Effect.gen(function* () {
               );
               if (flight.published) discardRestores(repoPath);
             }).pipe(
-              Effect.catchCause((cause) =>
-                recoverRefreshFailure(
+              Effect.catchCause((cause) => {
+                if (picker)
+                  return Effect.sync(() => {
+                    if (active())
+                      pickerStatus(repoPath, false, causeMessage(cause));
+                  });
+                return recoverRefreshFailure(
                   refreshTask,
                   cacheState,
                   currentRepo,
                   observer,
                   cause,
-                ),
+                );
+              }),
+              // Base verification and successful discovery can retire stale restores.
+              Effect.andThen(() =>
+                active() && recoveryJobs.length
+                  ? Effect.all(recoveryJobs, {
+                      concurrency: GIT_READ_LIMIT,
+                      discard: true,
+                    })
+                  : Effect.void,
               ),
               Effect.provideContext(context),
             );
@@ -902,6 +970,7 @@ export const makePrRefreshService = Effect.gen(function* () {
             return next;
           });
           observed.delete(path);
+          latestSupport.delete(path);
           discovery.delete(path);
           persisted.delete(path);
           loaded.delete(path);
@@ -1092,7 +1161,7 @@ export const makePrRefreshService = Effect.gen(function* () {
             Effect.provideContext(context),
             Effect.tap(() =>
               Effect.sync(() =>
-                linkWritten(workspaceIdentityKey(path, branch)),
+                linkWritten(path, workspaceIdentityKey(path, branch)),
               ),
             ),
             Effect.andThen(() => refresh("action", path)),
@@ -1107,7 +1176,7 @@ export const makePrRefreshService = Effect.gen(function* () {
                 const running = inFlight.get(path);
                 if (running) running.cancelled = true;
                 const key = workspaceIdentityKey(path, branch);
-                linkWritten(key);
+                linkWritten(path, key);
                 observer.associations((previous) => {
                   const entry = previous.get(key);
                   if (!entry?.explicit) return previous;

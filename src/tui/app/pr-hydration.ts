@@ -93,6 +93,7 @@ function readRepository(
   repo: PrRefreshRepository,
   registration: HydratedRegistration,
   cache: PrCacheServiceApi,
+  recovering = false,
 ) {
   return Effect.gen(function* () {
     const branches: HydratedRegistration["branches"] = new Map();
@@ -121,7 +122,7 @@ function readRepository(
       choices: undefined,
     };
     if (
-      registration.supported === false ||
+      (!recovering && registration.supported === false) ||
       (!includeOpenPrs && !requested.size)
     )
       return result;
@@ -156,7 +157,7 @@ export function makePrHydration(
 ) {
   let registrations = new Map<string, HydratedRegistration>();
 
-  function supportResolved(
+  function publishSupport(
     path: string,
     id: RegistrationId,
     supported: boolean,
@@ -213,11 +214,18 @@ export function makePrHydration(
     publish({ ...state, openPrs, associations });
   }
 
-  const prepareHydration = (repos: readonly PrRefreshRepository[]) =>
+  const prepareHydration = (
+    repos: readonly PrRefreshRepository[],
+    recovering?: string,
+  ) =>
     Effect.gen(function* () {
-      const next = new Map<string, HydratedRegistration>();
+      const next = new Map<string, HydratedRegistration>(
+        recovering ? registrations : undefined,
+      );
       const reads = yield* Effect.forEach(
-        repos,
+        recovering
+          ? repos.filter((repo) => repo.repoPath === recovering)
+          : repos,
         (repo) => {
           const previous = registrations.get(repo.repoPath);
           const registration: HydratedRegistration =
@@ -230,7 +238,12 @@ export function makePrHydration(
                   openPrs: false,
                 };
           next.set(repo.repoPath, registration);
-          return readRepository(repo, registration, cache);
+          return readRepository(
+            repo,
+            registration,
+            cache,
+            recovering !== undefined,
+          );
         },
         { concurrency: 1 },
       );
@@ -330,6 +343,42 @@ export function makePrHydration(
         return restores;
       };
     });
+
+  function supportResolved(
+    path: string,
+    id: RegistrationId,
+    supported: boolean,
+  ) {
+    if (registrations.get(path)?.supported === supported) return undefined;
+    // Recheck after any concurrent registration change has committed or been interrupted.
+    return (repos: readonly PrRefreshRepository[]) =>
+      Effect.gen(function* () {
+        const registration = registrations.get(path);
+        const repo = repos.find((repo) => repo.repoPath === path);
+        if (
+          !repo ||
+          registration?.id !== id ||
+          registration.supported === supported
+        )
+          return undefined;
+        const needsRestore = repo.worktrees.some(
+          ({ branch }) =>
+            branch !== repo.defaultBranch &&
+            registration.branches.get(branch) === "suppressed",
+        );
+        const commit =
+          supported && (registration.supported === false || needsRestore)
+            ? yield* prepareHydration(repos, path)
+            : undefined;
+        return (writes: ReadonlySet<WorkspaceIdentityKey>) => {
+          publishSupport(path, id, supported);
+          return (
+            commit?.(writes) ??
+            new Map<WorkspaceIdentityKey, WorkspacePrEntry>()
+          );
+        };
+      });
+  }
 
   return { baseResolved, supportResolved, linkWritten, prepareHydration };
 }

@@ -60,13 +60,16 @@ export const RefreshKind = Schema.Literals([
 ]);
 export type RefreshKind = typeof RefreshKind.Type;
 type Update<A> = (update: (previous: A) => A) => void;
+type PrepareSupportChange = (
+  repos: readonly PrRefreshRepository[],
+) => Effect.Effect<CommitHydration | undefined>;
 export interface PrRefreshObserver {
   linkWritten?: (path: string, key: WorkspaceIdentityKey) => void;
   supportResolved?: (
     path: string,
     registration: RegistrationId,
     supported: boolean,
-  ) => void;
+  ) => PrepareSupportChange | undefined;
   baseResolved?: (
     path: string,
     registration: RegistrationId,
@@ -802,7 +805,30 @@ export const makePrRefreshService = Effect.gen(function* () {
                 requested === "manual" || requested === "pickerRefresh",
               );
               if (!active()) return;
-              observer.supportResolved?.(repoPath, registrationId, supported);
+              const transition = observer.supportResolved?.(
+                repoPath,
+                registrationId,
+                supported,
+              );
+              if (transition) {
+                const jobs = yield* transitions.withPermit(
+                  Effect.gen(function* () {
+                    const repo = currentRepo(repoPath);
+                    if (!repo || !active()) return [];
+                    linkWrites.clear();
+                    const commit = yield* transition(repos);
+                    if (!commit || !active()) return [];
+                    const restores = commit(linkWrites);
+                    return restores.size ? queueRestores(repo, restores) : [];
+                  }),
+                );
+                if (jobs.length)
+                  yield* Effect.all(jobs, {
+                    concurrency: GIT_READ_LIMIT,
+                    discard: true,
+                  });
+                if (!active()) return;
+              }
               if (!supported) {
                 const pending = (picker ? inFlight : pickerFlights).get(
                   repoPath,

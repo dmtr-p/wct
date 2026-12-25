@@ -550,8 +550,66 @@ describe("PrHub hydration", () => {
     expect(workspaceCache.get(identity)).toBe(saved);
     baseError = "offline";
     await hub.refresh("manual");
-    await hub.update([project]);
     expect((await hub.prData()).get(identity)?.number).toBe(7);
+  });
+
+  test("recovers saved associations on a poll without a registry scan while GitHub is offline", async () => {
+    const path = "/tmp/repo";
+    const identity = key(path, "feature");
+    workspaceCache.set(identity, cachedWorkspace(7));
+    baseError = "offline";
+    supportsRepository.mockReturnValueOnce(Effect.succeed(false));
+    const hub = mount([repo(path, ["feature"])]);
+    await hub.waitForIdle();
+    expect((await hub.prData()).has(identity)).toBe(false);
+    await poll(hub);
+    expect((await hub.prData()).get(identity)?.number).toBe(7);
+    expect((await hub.state()).errors.get(path)).toContain("offline");
+  });
+
+  test("verifies a former default when remote inspection recovers offline", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const identity = key(project.repoPath, "second");
+    workspaceCache.set(identity, cachedWorkspace(7, "second"));
+    baseError = "offline";
+    supportsRepository.mockReturnValueOnce(
+      Effect.fail(commandError("pr_error", "inspection failed")),
+    );
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    await hub.update([{ ...project, defaultBranch: "feature" }]);
+    expect((await hub.prData()).get(identity)?.number).toBe(7);
+  });
+
+  test("an interrupted registration replacement releases the original pending associations", async () => {
+    const path = "/tmp/repo";
+    const project = repo(path, ["feature"]);
+    const other = repo("/tmp/other");
+    const held = holdHydration(other.repoPath);
+    const inspection = gate();
+    baseError = "offline";
+    workspaceCache.set(key(path, "feature"), cachedWorkspace(7));
+    supportsRepository.mockReturnValueOnce(
+      Effect.promise(() => inspection.promise).pipe(Effect.as(true)),
+    );
+    const hub = mount([project], held.cache);
+    await vi.waitFor(() => expect(supportsRepository).toHaveBeenCalled());
+    const update = hub.forkUpdate([
+      { ...project, id: RegistrationId("replacement") },
+      other,
+    ]);
+    try {
+      await held.started;
+      inspection.release();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect((await hub.prData()).has(key(path, "feature"))).toBe(false);
+      await Effect.runPromise(Fiber.interrupt(update));
+    } finally {
+      inspection.release();
+      held.release();
+    }
+    await hub.waitForIdle();
+    expect((await hub.prData()).get(key(path, "feature"))?.number).toBe(7);
   });
 
   test("does not read the cache or GitHub for an empty registry", async () => {

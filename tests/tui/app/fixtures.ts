@@ -101,6 +101,17 @@ export function send(model: AppModel, ...messages: AppMessage[]): Transition {
   return transition;
 }
 
+/** The PR menu once Enter and clicks have stopped long enough to act again. */
+export function rested(model: AppModel): AppModel {
+  return [model.prMenu?.pauses.enter, model.prMenu?.pauses.click].reduce(
+    (next: AppModel, id) =>
+      id == null
+        ? next
+        : send(next, AppMessage.ResumedPrMenuInput({ id })).model,
+    model,
+  );
+}
+
 /** A key press as the OpenTUI host reports it. */
 export function key(name: string, { ctrl = false } = {}): AppMessage {
   return AppMessage.PressedKey({

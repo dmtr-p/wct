@@ -6,6 +6,7 @@ import type { TmuxClient, TmuxPaneInfo } from "../../services/tmux";
 import type { MouseClickHistory } from "../input/mouse";
 import type { LifecycleState } from "../lifecycle";
 import type { PrMenuState } from "../pr-actions";
+import type { PrMenuAnchor } from "../pr-menu-layout";
 import {
   initialTreeNavigationState,
   type TreeNavigationState,
@@ -45,6 +46,17 @@ interface ReturnModes {
 
 export interface PrMenuModel {
   readonly state: PrMenuState;
+  readonly anchor: PrMenuAnchor;
+  /** The option index or action under the pointer. Hovering leaves
+   * `selected` alone. */
+  readonly hovered: number | "confirm" | "cancel" | null;
+  /** Inputs to ignore because they may have been meant for what the menu showed
+   * before. Each ignored input takes a new id, which restarts its wait. */
+  readonly pauses: {
+    readonly enter: number | null;
+    readonly click: number | null;
+  };
+  /** Negative when the selected candidate disappeared. */
   readonly selected: number;
   /** Results for an older request are dropped. */
   readonly token: number;

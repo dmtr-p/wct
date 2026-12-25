@@ -147,7 +147,7 @@ describe("agents view rendering", () => {
     expect(frames.next).toBe(frames.agents.replace("⠋", "⠙"));
   });
 
-  test("a shared PR opens from either agent and stays on one header during close", async () => {
+  test("a shared PR has one link, opens its menu from either agent, and stays on one header during close", async () => {
     const fixture = defaultFixture();
     fixture.panes["beta-branch"] = [
       pane("%3", "Review changes"),
@@ -170,14 +170,17 @@ describe("agents view rendering", () => {
         expect(rowOf(frame, "Review changes")).toBe(header + 1);
         expect(rowOf(frame, "Check tests")).toBe(header + 3);
         yield* clickLabel(app, "#42");
-        yield* app.pressKey("p");
-        yield* app.pressArrow("up");
-        yield* app.pressKey("p");
-        expect(issued).toEqual([
-          "wct/tui/OpenPrInBrowser",
-          "wct/tui/OpenPrInBrowser",
-          "wct/tui/OpenPrInBrowser",
-        ]);
+        expect(issued).toEqual(["wct/tui/OpenPrInBrowser"]);
+        for (const move of ["down", "up"] as const) {
+          yield* app.pressArrow(move);
+          yield* app.pressKey("p");
+          const menu = app.captureFrame();
+          expect(rowOf(menu, "PR actions")).toBe(header + 1);
+          expect(rowOf(menu, "Review changes")).toBeGreaterThan(
+            rowOf(menu, "esc:close"),
+          );
+          yield* app.pressEscape;
+        }
         return header;
       }),
     );

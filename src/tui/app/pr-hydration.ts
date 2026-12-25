@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import {
+  prIdentity,
   type RegistrationId,
   type WorkspaceIdentityKey,
   workspaceIdentityKey,
@@ -8,7 +9,7 @@ import type {
   PrCacheServiceApi,
   WorkspacePrEntry,
 } from "../../services/pr-cache-service";
-import { defaultBranchCandidates } from "../../services/pr-discovery";
+import { defaultBranchEntry } from "../../services/pr-discovery";
 import type { OpenPrChoice } from "../../services/pr-model";
 import type { PrRefreshRepository } from "../../services/pr-refresh-service";
 import type { PrState } from "./services";
@@ -23,6 +24,8 @@ interface HydratedRegistration {
   base?: string;
   lastVerifiedBase?: string;
   retryRecovery?: boolean;
+  /** Displayed links predate a failed inspection and can be out of date. */
+  inspectionFailed?: boolean;
   cachedChoices?: { baseRepository: string; payload: OpenPrChoice[] };
 }
 
@@ -54,10 +57,10 @@ export function prStateForRepositories(
     const key = workspaceIdentityKey(repoPath, defaultBranch);
     const entry = (associations ?? state.associations).get(key);
     if (!entry) continue;
-    const choices = defaultBranchCandidates(entry);
-    if (choices === entry) continue;
+    const linked = defaultBranchEntry(entry);
+    if (linked === entry) continue;
     associations ??= new Map(state.associations);
-    if (choices.candidates.length) associations.set(key, choices);
+    if (linked) associations.set(key, linked);
     else associations.delete(key);
   }
   return associations || openPrs
@@ -68,6 +71,8 @@ export function prStateForRepositories(
       }
     : state;
 }
+
+const linkIdentity = ({ link }: WorkspacePrEntry) => link && prIdentity(link);
 
 function associationForBase(entry: WorkspacePrEntry, base: string | undefined) {
   if (!base) return entry;
@@ -136,14 +141,11 @@ function readRepository(
     if (!cached) return { ...result, failed: true };
 
     for (const { branch, cached: saved } of cached.workspaces) {
-      if (!saved) continue;
-      if (branch === repo.defaultBranch) {
-        const entry = defaultBranchCandidates(saved);
-        if (entry.explicit || entry.candidates.length)
-          entries.set(branch, entry);
-        continue;
-      }
-      entries.set(branch, saved);
+      const entry =
+        saved && branch === repo.defaultBranch
+          ? defaultBranchEntry(saved)
+          : saved;
+      if (entry) entries.set(branch, entry);
     }
     for (const branch of requested)
       branches.set(
@@ -270,7 +272,7 @@ export function makePrHydration(
 
         for (const read of reads) {
           const {
-            repo: { repoPath, defaultBranch },
+            repo: { repoPath, defaultBranch, error },
             registration,
             branches,
             entries,
@@ -278,7 +280,20 @@ export function makePrHydration(
           // Losing remote support resets cache reads, but a former default
           // still needs a verified Push Destination when support returns.
           if (defaultBranch) registration.defaultBranches.add(defaultBranch);
+          const recovered = registration.inspectionFailed && !error;
+          if (error || !read.failed)
+            registration.inspectionFailed = error !== undefined;
           if (registration.supported === false) continue;
+          if (recovered && !read.failed)
+            for (const branch of branches.keys()) {
+              const key = workspaceIdentityKey(repoPath, branch);
+              const cleared =
+                (associations ?? state.associations).get(key)?.link &&
+                !entries.get(branch)?.link &&
+                !linkWrites.has(key);
+              if (cleared)
+                (associations ??= new Map(state.associations)).delete(key);
+            }
           if (recovering || !read.failed)
             registration.retryRecovery = read.failed;
           if (registration.pending.size) {
@@ -293,9 +308,8 @@ export function makePrHydration(
               const key = workspaceIdentityKey(repoPath, defaultBranch);
               const saved = registration.pending.get(key);
               if (saved) {
-                const choices = defaultBranchCandidates(saved);
-                if (choices.explicit || choices.candidates.length)
-                  registration.pending.set(key, choices);
+                const linked = defaultBranchEntry(saved);
+                if (linked) registration.pending.set(key, linked);
                 else registration.pending.delete(key);
               }
             }
@@ -307,15 +321,12 @@ export function makePrHydration(
             const formerDefault =
               branch !== defaultBranch &&
               registration.defaultBranches.has(branch);
-            if (
+            const outdated =
               existing &&
-              (!formerDefault ||
-                existing.explicit ||
-                existing.pr ||
-                (!entry.pr && !entry.explicit) ||
-                entry.fetchedAt < existing.fetchedAt)
-            )
-              continue;
+              recovered &&
+              (linkIdentity(existing) !== linkIdentity(entry) ||
+                entry.fetchedAt > existing.fetchedAt);
+            if (existing && !outdated) continue;
             const scoped = associationForBase(
               entry,
               registration.lastVerifiedBase,

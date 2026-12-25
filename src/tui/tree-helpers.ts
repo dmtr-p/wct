@@ -19,6 +19,7 @@ import {
   worktreeLifecycleTarget,
 } from "./lifecycle";
 import { wrapPrTitle } from "./pr-layout";
+import type { PrMenuAnchor } from "./pr-menu-layout";
 import { candidatePrLabel, derivePrPresentation } from "./pr-status";
 import {
   type DetailActivation,
@@ -182,6 +183,7 @@ export type TreeRow =
     }
   | ConfirmationRow;
 
+/** Space reserved in a list for an inline confirmation or PR menu. */
 export interface ConfirmationRow {
   itemIndex: null;
   kind: "confirmation";
@@ -201,7 +203,8 @@ export function insertConfirmationRows(
   anchorItemIndex: number,
   rowCount: number,
 ): TreeRow[] {
-  const anchorRowIndex = rows.findIndex(
+  // Wrapped PR titles span several rows.
+  const anchorRowIndex = rows.findLastIndex(
     (row) => row.itemIndex === anchorItemIndex,
   );
   if (anchorRowIndex === -1 || rowCount <= 0) return rows;
@@ -335,6 +338,34 @@ export function resolveConfirmationAnchorItemIndex(
       target.repo.worktrees[item.worktreeIndex] === target.worktree,
   );
   return worktreeIndex === -1 ? null : worktreeIndex;
+}
+
+/**
+ * A refresh can replace the row a PR menu was opened from. Fall back to the
+ * Workspace's current PR row, then to its branch.
+ */
+export function resolvePrMenuAnchorItemIndex(
+  { itemId, workspace }: PrMenuAnchor,
+  items: TreeItem[],
+  repos: RepoInfo[],
+): number | null {
+  const opened = items.findIndex((item) => treeItemId(item, repos) === itemId);
+  if (opened >= 0) return opened;
+  const target = resolveWorktreeTarget(repos, workspace);
+  if (!target) return null;
+  const inWorkspace = (item: TreeItem) =>
+    item.type !== "repo" &&
+    repos[item.repoIndex] === target.repo &&
+    target.repo.worktrees[item.worktreeIndex] === target.worktree;
+  const pr = items.findIndex(
+    (item) =>
+      item.type === "detail" &&
+      (item.detailKind === "pr" || item.detailKind === "candidate-group") &&
+      inWorkspace(item),
+  );
+  if (pr >= 0) return pr;
+  const branch = items.findIndex(inWorkspace);
+  return branch >= 0 ? branch : null;
 }
 
 export function resolveTreeReturnMode(mode: Mode): Mode {

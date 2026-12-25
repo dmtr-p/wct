@@ -51,7 +51,7 @@ or branch name to filter loaded pages. **Load more PRs** extends the list.
 **Refresh PRs** starts again from the first page.
 
 To link a PR to an existing Workspace, press `p` on the candidate group and
-select **Choose PR…**. The Git default branch requires an explicit choice.
+select **Choose PR…**. PRs opened from the Git default branch are ignored.
 On a linked PR, use **Change PR…** or **Clear association**. If PR details
 are unavailable, press `p` on the saved link or candidate group to clear it.
 See [matching and explicit links](pr-refresh.md#matching-and-explicit-links).
@@ -71,20 +71,39 @@ to start or exits unsuccessfully within one second, the TUI opens the PR
 through `gh`. A browser that stays open runs independently of the TUI.
 Left collapses the details.
 
-Press `p` to see PR actions. **Ready** describes the available PR facts.
-The menu checks branch rules before offering **Review merge…** or **Review
-queue submission…**. If the PR is blocked, the menu shows why. **Refresh**
-updates PRs for the selected project. Press `r` in the tree to also recheck
-the GitHub base repository.
+Press `p` to see PR actions. The menu opens directly below the selected PR or
+candidate row and scrolls into view. Closing it restores the previous list
+position. If a refresh replaces that row, the menu moves to the Workspace's
+current PR row or branch. It closes if the checkout disappears or the
+Workspace's PR is replaced or unlinked, unless a merge or queue submission is
+in flight. It also stays open for PR changes during a refresh or while you
+choose a PR. If another session links a PR while the menu offers candidates,
+the menu switches to that PR's actions. A failed repository scan leaves it
+open. Short terminals shorten or hide the explanatory text first and keep the
+confirmation actions and merge blockers visible. Hovering underlines an
+available action without changing the keyboard selection.
 
-The review screen shows the source, destination and commit. Use the arrow
-keys to change methods when several are available. Press `y` or click the
-named action to confirm, or Escape to go back. Neither Enter nor a double-click
-on the action that opens the review can submit a merge.
-The TUI verifies the PR and branch rules before submitting. A changed commit,
-new failure or different merge options require another review. An optional
-check finishing successfully can proceed without a second confirmation.
-Queue submission reports a queued result until GitHub reports the merge.
+**Ready** describes the available PR facts.
+The menu checks branch rules before offering **Merge…** or **Add to merge
+queue…**. If the PR is blocked, the menu shows why. **Refresh** updates PRs
+for the selected project. The menu stays open with a progress indicator, then
+shows the Workspace's current PR and rechecks its merge rules. If the refresh
+fails, the menu shows the error. The merge action comes first and is selected
+once its rules are checked, unless you have moved the selection. Press `r` in
+the tree to also recheck the GitHub base repository.
+
+The next screen shows the source, destination and commit. Use the arrow keys
+to change methods when several are available. Press Enter or click the named
+action to confirm, or Escape to go back. When a menu screen opens or its
+options are replaced, clicks work again once they stop for 400 ms. Enter works
+again once it stops for two seconds, or after you press an arrow key. The
+confirm label stays gray until then. **Refresh** also pauses clicks, because
+it can move other actions under the pointer. This keeps a held Enter or a double-click
+from submitting a merge. The TUI verifies the PR and branch rules before
+submitting. A changed commit, new failure or different merge options require
+another review. An optional check finishing successfully can proceed without a
+second confirmation. Queue submission reports a queued result until GitHub
+reports the merge.
 
 ## Agents view
 
@@ -106,8 +125,11 @@ The spinner beside **Working** moves while the observation is fresh. A stale
 working agent shows a stationary dot.
 
 Click the PR icon or number to open it in the browser without changing the
-selected agent. Press `p` to open the selected agent's PR, even when the
-terminal is too narrow to show the PR number.
+selected agent. Press `p` for the selected agent's
+[PR actions](#pull-requests), even when the terminal is too narrow to show the
+PR number. The menu opens below the Workspace header and stays there if the
+Workspace's agents exit. Closing it restores the previous list position. When no PR is linked, `p` offers the Workspace's
+candidate PRs or its saved link. Detached checkouts have no PR actions.
 
 Branch and PR icons use a Nerd Font by default. If your terminal shows
 missing glyphs, run `WCT_NERD_FONT= wct tui` to use plain Unicode for

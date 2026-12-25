@@ -32,7 +32,7 @@ import {
   workspaceWithLink,
 } from "./pr-cache-service";
 import {
-  defaultBranchCandidates,
+  defaultBranchEntry,
   matchesWorkspaceHead,
   resolvePushDestination,
 } from "./pr-discovery";
@@ -97,6 +97,7 @@ export interface PrRefreshSession {
     path: string,
     branch: string,
     pr: PrFacts,
+    registrationId: RegistrationId,
   ) => Effect.Effect<void, WctError>;
   clearExplicit: (
     path: string,
@@ -317,13 +318,15 @@ function publishWorkspaceEntries(
   repoPath: string,
   found: Map<WorkspaceIdentityKey, WorkspacePrEntry>,
   cacheError: string | null,
+  partial = false,
 ) {
   observer.associations(
     (previous) =>
       new Map(
         [...previous]
           .filter(
-            ([key]) => !key.startsWith(workspaceIdentityKey(repoPath, "")),
+            ([key]) =>
+              partial || !key.startsWith(workspaceIdentityKey(repoPath, "")),
           )
           .concat([...found]),
       ),
@@ -383,20 +386,24 @@ function reconcileWorkspaces(
       );
       const byBranch = new Map(inputs.map((input) => [input.branch, input]));
       const workspaces = yield* Effect.forEach(
-        trees,
+        trees.filter(
+          ({ branch }) =>
+            branch !== repo.defaultBranch || byBranch.get(branch)?.explicit,
+        ),
         ({ path, branch }) => {
           const { explicit = null, cached = null } = byBranch.get(branch) ?? {};
-          const candidatesOnly = branch === repo.defaultBranch && !explicit;
-          return readPushDestination(task.gitReads, path, branch).pipe(
+          const linkedOnly = branch === repo.defaultBranch;
+          const read = linkedOnly
+            ? Effect.succeedNone
+            : readPushDestination(task.gitReads, path, branch);
+          return read.pipe(
             Effect.map((destination) => ({
               branch,
               destination: Option.getOrNull(destination),
               explicit,
-              candidatesOnly,
+              linkedOnly,
               cached:
-                candidatesOnly && cached
-                  ? defaultBranchCandidates({ ...cached, explicit: false })
-                  : cached,
+                linkedOnly && cached ? defaultBranchEntry(cached) : cached,
               destinationError:
                 Option.isNone(destination) && !explicit
                   ? DESTINATION_TIMEOUT
@@ -511,18 +518,14 @@ function reconcileWorkspaces(
           ] as const;
         }),
       );
-      if (repo.defaultBranch) {
-        const key = workspaceIdentityKey(repoPath, repo.defaultBranch);
-        const entry = found.get(key);
-        if (
-          entry &&
-          !entry.explicit &&
-          !entry.candidates.length &&
-          !entry.lastError
-        )
-          found.delete(key);
-      }
-      publishWorkspaceEntries(observer, repoPath, found, task.cacheError);
+      // A failed inspection lists no worktrees, so it cannot retire their PRs.
+      publishWorkspaceEntries(
+        observer,
+        repoPath,
+        found,
+        task.cacheError,
+        repo.error !== undefined,
+      );
       flight.published = repo;
       return;
     }
@@ -1151,12 +1154,14 @@ export const makePrRefreshService = Effect.gen(function* () {
             for (const fiber of pending) yield* Fiber.await(fiber);
           }),
         refresh,
-        setExplicit: (path, branch, pr) =>
+        setExplicit: (path, branch, pr, registrationId) =>
           PrCacheService.use((s) =>
-            s.setExplicit(path, branch, {
-              baseRepository: pr.baseRepository,
-              number: pr.number,
-            }),
+            s.setExplicit(
+              path,
+              branch,
+              { baseRepository: pr.baseRepository, number: pr.number },
+              registrationId,
+            ),
           ).pipe(
             Effect.provideContext(context),
             Effect.tap(() =>
@@ -1181,11 +1186,10 @@ export const makePrRefreshService = Effect.gen(function* () {
                   const entry = previous.get(key);
                   if (!entry?.explicit) return previous;
                   const next = new Map(previous);
-                  const cleared = workspaceWithLink(entry, null);
                   const choices =
-                    cleared && branch === repo.defaultBranch
-                      ? defaultBranchCandidates(cleared)
-                      : cleared;
+                    branch === repo.defaultBranch
+                      ? null
+                      : workspaceWithLink(entry, null);
                   if (choices?.candidates.length) next.set(key, choices);
                   else next.delete(key);
                   return next;

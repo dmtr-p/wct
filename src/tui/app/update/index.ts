@@ -7,7 +7,12 @@ import { actionHandlers, returnFromConfirmation } from "./actions";
 import { dataHandlers } from "./data";
 import { navigate } from "./helpers";
 import { finishQuit, inputHandlers, reconcileAgentNavigation } from "./input";
-import { prMenuHandlers } from "./pr-menu";
+import {
+  dismissPrMenu,
+  isPrMenuObsolete,
+  prMenuHandlers,
+  trackPrMenuAssociation,
+} from "./pr-menu";
 import {
   andThen,
   type Handler,
@@ -41,6 +46,15 @@ function dispatch(model: AppModel, message: AppMessage): Transition {
  */
 function settle(model: AppModel): Transition {
   let next = navigate(model, { type: "reconcile" });
+
+  // A submission owns the menu until its result arrives. Reconcile again so
+  // the restored position settles before another menu can open.
+  if (
+    next.mode.type === "PrMenu" &&
+    next.prMenu?.state.screen !== "submitting" &&
+    isPrMenuObsolete(next)
+  )
+    next = navigate(dismissPrMenu(next), { type: "reconcile" });
 
   const { mode } = next;
   if (
@@ -78,5 +92,8 @@ function settle(model: AppModel): Transition {
 }
 
 export function update(model: AppModel, message: AppMessage): Transition {
-  return andThen(dispatch(model, message), settle);
+  const followed = andThen(dispatch(model, message), (next) =>
+    trackPrMenuAssociation(model, next),
+  );
+  return andThen(followed, settle);
 }

@@ -7,7 +7,6 @@ import { closeRetentionMessage, lifecycleIdentityKey } from "../../lifecycle";
 import {
   openPrActivation,
   scrollRangeToKeepVisible,
-  worktreeExpansionKey,
   worktreeLabel,
 } from "../../tree-helpers";
 import { Mode } from "../../types";
@@ -33,10 +32,11 @@ import {
 } from "./actions";
 import { navigate } from "./helpers";
 import {
-  chooseSelectedPrMenuOption,
   closePrMenu,
-  confirmPrMerge,
   movePrMenuSelection,
+  openPrActionsForAgent,
+  pressEnterInPrMenu,
+  releasePrMenuInput,
 } from "./pr-menu";
 import { type Handlers, to, type Transition } from "./transition";
 import { clickTreeRow, handleTreeKey, isTreeMode } from "./tree";
@@ -123,18 +123,14 @@ function selectAgent(model: AppModel, index: number): AppModel {
 function openAgentPr(
   model: AppModel,
   workspaceKey: WorkspaceIdentityKey,
-  prKey?: string,
+  prKey: string,
 ): Transition {
   const view = derive(model).agentView;
   const header = view.rows.find(
     (row) => row.kind === "workspace" && row.workspaceKey === workspaceKey,
   );
   const item = header?.kind === "workspace" ? header.workspace : undefined;
-  if (
-    !view.viewportRows ||
-    !item?.pr ||
-    (prKey !== undefined && prIdentity(item.pr) !== prKey)
-  )
+  if (!view.viewportRows || !item?.pr || prIdentity(item.pr) !== prKey)
     return to(model);
   return activateDetail(
     { ...model, lastClick: null },
@@ -171,7 +167,7 @@ function handleAgentKey(model: AppModel, key: string): Transition {
     return to(selectAgent(model, index));
   }
   if (!selected) return to(model);
-  if (key === "p") return openAgentPr(model, worktreeExpansionKey(selected));
+  if (key === "p") return openPrActionsForAgent(model, selected);
   if (key === "return" || key === "space") return jumpToAgent(model, selected);
   if (key === "x") {
     const label = `${toSingleLine(
@@ -246,8 +242,11 @@ function handleKey(model: AppModel, message: KeyMessage): Transition {
         ? to(withMode(model, model.returnModes.shortcuts))
         : to(model);
     case "PrMenu":
+      if (key === "return") return pressEnterInPrMenu(model);
+      // These keys show that Enter is no longer held.
+      if (["up", "down", "left", "right", "escape"].includes(key))
+        model = releasePrMenuInput(model);
       if (key === "escape") return to(closePrMenu(model));
-      if (key === "y" && !message.ctrl) return confirmPrMerge(model);
       if (
         model.prMenu?.state.screen === "confirm" &&
         (key === "left" || key === "right")
@@ -255,7 +254,6 @@ function handleKey(model: AppModel, message: KeyMessage): Transition {
         return to(movePrMenuSelection(model, key === "left" ? -1 : 1));
       if (key === "up") return to(movePrMenuSelection(model, -1));
       if (key === "down") return to(movePrMenuSelection(model, 1));
-      if (key === "return") return chooseSelectedPrMenuOption(model);
       return to(model);
     case "OpenModal":
     case "UpModal":
@@ -330,6 +328,8 @@ export const inputHandlers = {
         : null,
   }),
   ScrolledAgents: (model, { delta }) => {
+    // The menu stays in view.
+    if (model.mode.type === "PrMenu") return model;
     const view = derive(model).agentView;
     const scrollOffset = clampListScrollOffset(
       view.offset + delta,
@@ -367,7 +367,7 @@ export const inputHandlers = {
 
 /**
  * Agent selection follows a pane's foreground generation across refreshes,
- * and an inline confirmation stays in view.
+ * and an inline confirmation or PR menu stays in view.
  */
 export function reconcileAgentNavigation(model: AppModel): AppModel {
   const { agentView: view } = derive(model);
@@ -381,9 +381,9 @@ export function reconcileAgentNavigation(model: AppModel): AppModel {
         : null;
   let scrollOffset = view.offset;
   let confirmationReturnOffset = agentNav.confirmationReturnOffset;
-  if (view.confirmation) {
+  if (view.dialog) {
     confirmationReturnOffset ??= agentNav.scrollOffset;
-    const { start, count, contextRows } = view.confirmation;
+    const { start, count, contextRows } = view.dialog;
     // The dialog takes priority when it cannot fit alongside its agent.
     const above = view.rows[start - 1];
     if (

@@ -99,29 +99,33 @@ function worktreeOrder({
 }
 
 /** Empty checkouts still have a position in the current repository scan. */
-function closingWorkspaceIndex(
+function emptyWorkspaceIndex(
   rows: readonly AgentListRow[],
   repos: readonly RepoInfo[],
-  mode: AgentCloseMode,
+  workspace: AgentWorkspace,
 ): number {
-  const repoIndex = repos.findIndex((repo) => repo.repoPath === mode.repoPath);
+  const repoIndex = repos.findIndex(
+    (repo) => repo.repoPath === workspace.repoPath,
+  );
   const repo = repos[repoIndex];
   if (!repo) return rows.length;
   const laterRepos = new Set(
     repos.slice(repoIndex + 1).map((item) => item.repoPath),
   );
   const order = new Map(repo.worktrees.map((wt, index) => [wt.path, index]));
-  const position = order.get(mode.worktreePath);
+  const position = order.get(workspace.worktreePath);
   const next = rows.findIndex((row) => {
     if (row.kind !== "workspace") return false;
     const { repoPath, worktreePath } = row.workspace;
-    if (repoPath !== mode.repoPath) return laterRepos.has(repoPath);
+    if (repoPath !== workspace.repoPath) return laterRepos.has(repoPath);
     const other = order.get(worktreePath);
     if (position !== undefined && other !== undefined) return other > position;
     // Validation may already have removed the checkout from the scan.
     return (
-      compareWorktreeOrder(worktreeOrder(row.workspace), worktreeOrder(mode)) >
-      0
+      compareWorktreeOrder(
+        worktreeOrder(row.workspace),
+        worktreeOrder(workspace),
+      ) > 0
     );
   });
   return next < 0 ? rows.length : next;
@@ -153,7 +157,7 @@ export function insertClosingWorkspace(
   // The last scan can drop the PR association before validation finishes.
   const workspace = { ...mode, pr: prData.get(workspaceKey) ?? anchor.pr };
   const existing = header >= 0;
-  if (!existing) header = closingWorkspaceIndex(rows, repos, mode);
+  if (!existing) header = emptyWorkspaceIndex(rows, repos, mode);
   // A closing header keeps its PR link but no longer targets a tmux pane.
   const result = rows.toSpliced(header, existing ? 1 : 0, {
     kind: "workspace",
@@ -174,6 +178,28 @@ export function insertClosingWorkspace(
     else result.splice(title, agentParts.length, progress);
   }
   return result;
+}
+
+/** The Workspace header stays above its PR menu even if every agent exits. */
+export function retainWorkspaceHeader(
+  rows: AgentListRow[],
+  repos: readonly RepoInfo[],
+  workspace: AgentWorkspace,
+): { rows: AgentListRow[]; header: number } {
+  const workspaceKey = worktreeExpansionKey(workspace);
+  const header = rows.findIndex(
+    (row) => row.kind === "workspace" && row.workspaceKey === workspaceKey,
+  );
+  if (header >= 0) return { rows, header };
+  const index = emptyWorkspaceIndex(rows, repos, workspace);
+  return {
+    rows: rows.toSpliced(index, 0, {
+      kind: "workspace",
+      workspaceKey,
+      workspace,
+    }),
+    header: index,
+  };
 }
 
 export function agentConfirmationLayout(

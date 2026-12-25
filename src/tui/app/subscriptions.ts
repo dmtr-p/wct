@@ -4,6 +4,7 @@ import { Subscription } from "effect/ui";
 import { getWctDir } from "../../services/db";
 import { isLiveWorkingAgent } from "../agent-view";
 import { nextAgentExpiry } from "../agents";
+import { prMenuOptions } from "../pr-actions";
 import { derive, visibleAgentRows } from "./derive";
 import { memo } from "./memo";
 import { AppMessage } from "./messages";
@@ -13,6 +14,12 @@ import { AgentObserver, agentSessionNames, PrHub } from "./services";
 const POLL_INTERVAL = "5 seconds";
 const GITHUB_POLL_INTERVAL = "120 seconds";
 const ACTION_ERROR_TIMEOUT = "5 seconds";
+/**
+ * How long repeated input must stop before it can act on a new menu screen.
+ * Terminals do not mark repeated keys without protocols that tmux lacks, and
+ * system settings can delay or space repeats by almost two seconds.
+ */
+const MENU_PAUSE = { enter: "2 seconds", click: "400 millis" } as const;
 const WATCH_DEBOUNCE = "150 millis";
 const agentSpinner = Subscription.make(
   "agent-spinner",
@@ -21,9 +28,12 @@ const agentSpinner = Subscription.make(
   ),
 );
 
-function showAgentSpinner(model: AppModel) {
-  if (!model.agentsView || model.loading || model.quitting || model.width < 3)
-    return false;
+function showSpinner(model: AppModel) {
+  if (model.loading || model.quitting) return false;
+  const menu = model.prMenu?.state;
+  if (menu && prMenuOptions(menu).some((option) => option.progress))
+    return true;
+  if (!model.agentsView || model.width < 3) return false;
   const view = derive(model).agentView;
   return visibleAgentRows(view).some((row) => {
     if (row.kind !== "agent" || row.part !== "status") return false;
@@ -56,6 +66,7 @@ const agentSessionsKey = memo(
 
 export function subscriptions({ model }: { readonly model: AppModel }) {
   const sessionsKey = agentSessionsKey(model.repos, model.sessions);
+  const pauses = model.prMenu?.pauses;
   const agentExpiry = nextAgentExpiry(model.agents, model.agentsObservedAt);
   return [
     OpenTuiSubscription.onKeyPress(({ key, ctrl }) =>
@@ -107,7 +118,21 @@ export function subscriptions({ model }: { readonly model: AppModel }) {
         ),
       ),
     ),
-    showAgentSpinner(model) && agentSpinner,
+    showSpinner(model) && agentSpinner,
+    ...(["enter", "click"] as const).map((input) => {
+      const pause = pauses?.[input] ?? null;
+      return (
+        pause !== null &&
+        Subscription.make(`pr-menu-${input}`, pause, (id) =>
+          Stream.fromEffect(
+            Effect.as(
+              Effect.sleep(MENU_PAUSE[input]),
+              AppMessage.ResumedPrMenuInput({ id }),
+            ),
+          ),
+        )
+      );
+    }),
     agentExpiry !== undefined &&
       Subscription.make("agent-expiry", agentExpiry, (deadline) =>
         Stream.fromEffect(

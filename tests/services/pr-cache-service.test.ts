@@ -230,6 +230,22 @@ describe("PrCacheService SQL helpers", { concurrent: false }, () => {
           livePrCacheService.getHydration("/a", [branch], false),
         ).workspaces[0]?.cached;
       };
+      const link = (registrationId: string) =>
+        Effect.runSyncExit(
+          livePrCacheService.setExplicit(
+            "/a",
+            "fenced",
+            { baseRepository: "owner/repo", number: 5 },
+            RegistrationId(registrationId),
+          ),
+        );
+      const fenced = () =>
+        Effect.runSync(livePrCacheService.getHydration("/a", ["fenced"], false))
+          .workspaces[0]?.cached;
+      expect(link("replaced")._tag).toBe("Failure");
+      expect(fenced()).toBeNull();
+      expect(link("current")._tag).toBe("Success");
+      expect(fenced()).toMatchObject({ link: { number: 5 } });
       expect(relink("choices", "other/repo", 7)).toMatchObject({
         explicit: true,
         link: { baseRepository: "other/repo", number: 7 },

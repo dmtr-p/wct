@@ -47,7 +47,7 @@ one request covers the widest set of states they need.
 | Merged automatic match                                    | Reuse the merged PR and check for new open PRs.                                                                 |
 | Explicitly linked open PR                                 | Refresh by number. Recheck the head when another open candidate is known.                                       |
 | Explicitly linked closed or merged PR                     | Check for new open PRs. Recheck closed links because they can reopen. Reuse cached merged facts when available. |
-| Git default branch without an explicit link               | Request open candidates only.                                                                                   |
+| Git default branch                                        | No branch lookup. Refresh an explicit link by number.                                                           |
 
 Lookups by number share batches of up to 20 PRs per base repository. A failed
 lookup preserves the matching saved link and still allows fresh branch
@@ -62,10 +62,10 @@ Otherwise an open PR takes precedence over the most recently updated closed
 or merged PR.
 
 [Branch inspection](tui-refresh.md#branch-inspection) identifies the Git
-default branch from the clone's `origin/HEAD`. On that local branch the TUI
-offers open candidates, including cached ones, and selects a PR only through
-an explicit link. PRs targeting the default branch remain eligible on their
-source branches. If `origin/HEAD` is unavailable, all named branches remain
+default branch from the clone's `origin/HEAD`. The TUI ignores PRs opened from
+that branch, since they are usually mistakes. It shows no match or candidates
+there, only a link saved earlier, which you can clear. PRs targeting the
+default branch remain eligible on their source branches. If `origin/HEAD` is unavailable, all named branches remain
 eligible for automatic matching.
 
 If the remote default changes, fetch the new branch and run
@@ -78,9 +78,9 @@ the check for the same checkout. A confirmed mismatch ends the restore.
 If a scan makes the checkout ineligible, the pending result cannot appear.
 If that scan is interrupted, the next eligible scan can recheck the match.
 
-Explicit PR Associations take precedence over automatic matches. Clearing a
-link verifies that the registration and linked PR still match the menu's
-selection. Changing or clearing a link preserves cached branch candidates
+Explicit PR Associations take precedence over automatic matches. Saving a link
+from the TUI verifies that the registration still matches the menu's. Clearing
+one also verifies the linked PR. Changing or clearing a link preserves cached branch candidates
 without restoring the previous explicit selection. See
 [PR controls](tui.md#pull-requests) for choosing and clearing links.
 
@@ -271,7 +271,9 @@ The picker saves choices independently. Each write checks the registration
 in its own transaction, so obsolete refreshes cannot restore a removed
 project's cache. A failed write leaves other writes and in-memory results
 intact without delaying GitHub retries. Pruning requires successful local
-inspection and a current set of Workspaces.
+inspection and a current set of Workspaces. A failed inspection also keeps the
+displayed associations. The next successful one adopts links that another
+session saved or cleared in the meantime.
 
 Discovery stores snapshot metadata separately from PR facts and writes only
 changed records. Discovery snapshot reads stream facts in one transaction,

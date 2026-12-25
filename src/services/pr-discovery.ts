@@ -214,18 +214,17 @@ export function normalizeGhPr(
   };
 }
 
-export function defaultBranchCandidates(
+/**
+ * What applies to the Git default branch. A PR from that branch is usually a
+ * mistake, so only a saved link counts.
+ */
+export function defaultBranchEntry(
   entry: WorkspacePrEntry,
-): WorkspacePrEntry {
-  if (entry.explicit) return entry;
-  const candidates = entry.candidates.filter((pr) => pr.state === "OPEN");
-  if (
-    !entry.pr &&
-    !entry.newerOpenPr &&
-    candidates.length === entry.candidates.length
-  )
-    return entry;
-  return { ...entry, pr: null, newerOpenPr: null, candidates };
+): WorkspacePrEntry | null {
+  if (!entry.explicit) return null;
+  return entry.candidates.length || entry.newerOpenPr
+    ? { ...entry, candidates: [], newerOpenPr: null }
+    : entry;
 }
 
 export function matchesWorkspaceHead(

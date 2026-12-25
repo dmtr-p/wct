@@ -9,7 +9,6 @@ import type {
 } from "./pr-cache-service";
 import { fetchPrDetails } from "./pr-details";
 import {
-  defaultBranchCandidates,
   matchesWorkspaceHead,
   normalizeGhPr,
   type PushDestination,
@@ -23,7 +22,8 @@ import {
 } from "./pr-model";
 
 export interface PrRefreshWorkspace extends WorkspacePrInput {
-  candidatesOnly?: boolean;
+  /** Ignore PRs from this branch other than its saved link. */
+  linkedOnly: boolean;
   destination: PushDestination | null;
   destinationError: string | null;
 }
@@ -91,9 +91,10 @@ function discoverBranches(
         linked,
         previous,
         cached,
-        candidatesOnly,
+        linkedOnly,
       } of workspaces) {
-        if (destinationError || queriedBranches.has(head)) continue;
+        if (linkedOnly || destinationError || queriedBranches.has(head))
+          continue;
         if (
           !force &&
           linked?.state === "OPEN" &&
@@ -106,11 +107,8 @@ function discoverBranches(
 
         // An all-state request wins for a shared head regardless of Workspace order.
         if (
-          candidatesOnly ||
-          (!force &&
-            (linked ||
-              previous?.state === "MERGED" ||
-              previous?.state === "OPEN"))
+          !force &&
+          (linked || previous?.state === "MERGED" || previous?.state === "OPEN")
         ) {
           if (openOnlyBranches.has(head)) continue;
           if (!branches.has(head)) openOnly.add(head);
@@ -360,7 +358,7 @@ export function refreshWorkspacePrs(
               staleExplicit)
             : null;
           resolved = resolveWorkspacePr(
-            currentIndex.get(head) ?? [],
+            workspace.linkedOnly ? [] : (currentIndex.get(head) ?? []),
             workspace.branch,
             workspace.destination,
             explicit,
@@ -460,10 +458,7 @@ export function refreshWorkspacePrs(
                 }
               : resolved.pr,
         };
-        entries.set(
-          workspace.branch,
-          workspace.candidatesOnly ? defaultBranchCandidates(entry) : entry,
-        );
+        entries.set(workspace.branch, entry);
       }
       const detailTargets = new Map<PrIdentity, PrFacts>();
       const associated = new Set<PrIdentity>();

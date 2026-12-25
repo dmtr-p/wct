@@ -196,7 +196,7 @@ describe.each(["Navigate", "Expanded"])("tree shortcuts in %s mode", (mode) => {
         model,
         key("/"),
         AppMessage.UpdatedSearch({ value: "demo" }),
-        AppMessage.PressedKey({ key: name, ctrl: false, at: 0 }),
+        AppMessage.PressedKey({ key: name, ctrl: false }),
       ).model;
       expect(accepted.mode).toEqual(model.mode);
       expect(accepted.searchQuery).toBe("demo");

@@ -10,8 +10,8 @@ import { finishQuit, inputHandlers, reconcileAgentNavigation } from "./input";
 import {
   dismissPrMenu,
   isPrMenuObsolete,
-  markPrMenuUnlinked,
   prMenuHandlers,
+  trackPrMenuAssociation,
 } from "./pr-menu";
 import {
   andThen,
@@ -93,6 +93,6 @@ function settle(model: AppModel): Transition {
 
 export function update(model: AppModel, message: AppMessage): Transition {
   return andThen(dispatch(model, message), (next) =>
-    settle(markPrMenuUnlinked(model, next)),
+    settle(trackPrMenuAssociation(model, next)),
   );
 }

@@ -27,6 +27,7 @@ import {
 } from "../../../src/tui/app/subscriptions";
 import { update } from "../../../src/tui/app/update";
 import type { RepoInfo } from "../../../src/tui/types";
+import { prFacts } from "../../helpers/pr";
 import { verifiedSession, withTestServices } from "../../helpers/services";
 import { CTRL_ENTER } from "../modals/keys";
 import {
@@ -34,6 +35,7 @@ import {
   defaultFixture,
   observation,
   observed,
+  withAgentPr,
 } from "./agents-fixtures";
 import {
   commandArgs,
@@ -43,6 +45,7 @@ import {
   loaded,
   REPO,
   repo,
+  rested,
   send,
 } from "./fixtures";
 
@@ -85,6 +88,31 @@ describe("subscriptions", () => {
     expect(active(first).get("action-error")).not.toBe(
       active(second).get("action-error"),
     );
+  });
+
+  test("ignored input restarts the PR menu's pause", () => {
+    const base = withAgentPr(agentModel(), prFacts());
+    const actions = send(base, key("g"), key("end"), key("p")).model;
+    expect(active(actions).has("pr-menu-pause")).toBe(false);
+    const paused = send(
+      actions,
+      AppMessage.LoadedMergeSnapshot({
+        token: actions.prMenu?.token ?? -1,
+        snapshot: {
+          pr: prFacts(),
+          queueRequired: false,
+          methods: ["SQUASH"],
+          configurationError: null,
+        },
+        error: null,
+      }),
+      key("enter"),
+    ).model;
+    const pause = active(paused).get("pr-menu-pause");
+    expect(pause).toBeDefined();
+    const repeated = send(paused, key("enter")).model;
+    expect(active(repeated).get("pr-menu-pause")).not.toBe(pause);
+    expect(active(rested(repeated)).has("pr-menu-pause")).toBe(false);
   });
 
   test("agent observation follows the set of Workspace sessions", () => {

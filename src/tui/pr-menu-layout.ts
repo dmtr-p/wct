@@ -38,8 +38,11 @@ interface PrMenuRow {
 
 interface PrMenuActionRow {
   readonly confirm?: string;
-  readonly cancel: string;
+  /** Omitted when it would hide menu rows. Escape still works. */
+  readonly cancel?: string;
   readonly gap: number;
+  /** Whether each action takes its own row. */
+  readonly stacked: boolean;
   /** Whether a blank row separates the actions from the options. */
   readonly spaced: boolean;
 }
@@ -59,6 +62,8 @@ const MUTED = new Set(["head", "description", "refreshing", "hint"]);
 
 const isStatus = ({ id }: PrMenuRow) =>
   id === "notice" || id === "blocked" || id === "unavailable";
+/** Rows that stay visible while the others scroll. */
+const isPinned = (row: PrMenuRow) => isStatus(row) || row.id === "summary";
 const isMethod = (option: PrMenuOption) => option.id.startsWith("method:");
 
 function optionTexts(option: PrMenuOption, available: number): string[] {
@@ -86,11 +91,11 @@ const withEllipsis = (row: PrMenuRow, available: number): PrMenuRow => ({
   })),
 });
 
-/** The rows that explain why a merge cannot proceed, most important first. */
-function statusRows(rows: PrMenuRow[], room: number, available: number) {
+/** The PR summary, or why a merge cannot proceed, most important first. */
+function pinnedRows(rows: PrMenuRow[], room: number, available: number) {
   const status = [
     ...rows.filter((row) => row.id === "notice"),
-    ...rows.filter((row) => isStatus(row) && row.id !== "notice"),
+    ...rows.filter((row) => isPinned(row) && row.id !== "notice"),
   ];
   const kept = status.slice(0, room);
   const last = kept.at(-1);
@@ -120,8 +125,8 @@ function fitRows(
         fitted[last - 1] = withEllipsis(previous, available);
     }
   if (fitted.length <= room) return fitted;
-  const status = statusRows(fitted, room - 1, available);
-  const options = fitted.filter((row) => !isStatus(row));
+  const status = pinnedRows(fitted, room - 1, available);
+  const options = fitted.filter((row) => !isPinned(row));
   const optionRoom = room - status.length;
   const end = Math.max(
     optionRoom,
@@ -210,32 +215,42 @@ export function prMenuLayout(
     });
 
   const labels = prMenuActions(state);
+  const fits = (label: string, gap: number) =>
+    label.length + gap + (labels?.cancel.length ?? 0) <= inner;
+  const confirm =
+    labels?.confirm?.find((label) => fits(label, 1)) ??
+    labels?.confirm?.find((label) => label.length <= inner) ??
+    labels?.confirm?.at(-1);
   // A status row needs an option above it. Escape works without its hint.
   const showActions = labels && !(rows.some(isStatus) && maxRows < 5);
-  const chrome = showActions ? 3 : 2;
+  const split = confirm !== undefined && !fits(confirm, 1);
+  const stacked = split && rows.length + 4 <= maxRows;
+  const chrome = showActions ? (stacked ? 4 : 3) : 2;
+  const focus =
+    state.screen === "confirm" && state.route === "direct"
+      ? horizontal
+        ? "methods"
+        : `method:${state.method}`
+      : (options[selected]?.id ?? "");
   const visible = fitRows(
     rows,
     Math.max(1, maxRows - chrome),
-    options[selected]?.id ?? "",
+    focus,
     available,
   );
   const spaced = Boolean(showActions) && visible.length + chrome < maxRows;
-  const count = visible.length + chrome + (spaced ? 1 : 0);
-  if (!labels || !showActions)
-    return { width, rows: visible, actions: null, count };
-  const { confirm, cancel } = labels;
-  const fits = (label: string, gap: number) =>
-    label.length + gap + cancel.length <= inner;
-  const label = confirm?.find((text) => fits(text, 1)) ?? confirm?.at(-1);
   return {
     width,
     rows: visible,
-    actions: {
-      ...(label ? { confirm: label } : {}),
-      cancel,
-      gap: label && !fits(label, 2) ? 1 : 2,
-      spaced,
-    },
-    count,
+    actions: showActions
+      ? {
+          ...(confirm ? { confirm: truncateBranch(confirm, inner) } : {}),
+          ...(split && !stacked ? {} : { cancel: labels.cancel }),
+          gap: confirm && !fits(confirm, 2) ? 1 : 2,
+          stacked,
+          spaced,
+        }
+      : null,
+    count: visible.length + chrome + (spaced ? 1 : 0),
   };
 }

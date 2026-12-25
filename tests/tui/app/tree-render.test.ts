@@ -737,6 +737,20 @@ describe("PR menu on screen", () => {
         yield* app.settle;
         expect(model(app).prMenu?.state.screen).toBe("confirm");
         expect(yield* hover("Rebase")).toEqual(["○ Rebase"]);
+        const color = () =>
+          app.setup
+            .captureSpans()
+            .lines.flatMap((row) => row.spans)
+            .find((span) => span.text.includes("enter:squash"))
+            ?.fg.toString();
+        const waiting = color();
+        yield* send(
+          app,
+          AppMessage.ResumedPrMenuInput({
+            id: model(app).prMenu?.pause?.id ?? -1,
+          }),
+        );
+        expect(color()).not.toBe(waiting);
         for (const label of ["enter:squash and merge", "esc:back"]) {
           expect(bold(label)).toBe(false);
           yield* hover(label);

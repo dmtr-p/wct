@@ -14,6 +14,12 @@ import { AgentObserver, agentSessionNames, PrHub } from "./services";
 const POLL_INTERVAL = "5 seconds";
 const GITHUB_POLL_INTERVAL = "120 seconds";
 const ACTION_ERROR_TIMEOUT = "5 seconds";
+/**
+ * How long repeated input must stop before it can act on a new menu screen.
+ * Terminals do not mark repeated keys without protocols that tmux lacks, and
+ * system settings can delay or space repeats by almost two seconds.
+ */
+const MENU_PAUSE = { enter: "2 seconds", click: "400 millis" } as const;
 const WATCH_DEBOUNCE = "150 millis";
 const agentSpinner = Subscription.make(
   "agent-spinner",
@@ -60,13 +66,11 @@ const agentSessionsKey = memo(
 
 export function subscriptions({ model }: { readonly model: AppModel }) {
   const sessionsKey = agentSessionsKey(model.repos, model.sessions);
+  const pause = model.prMenu?.pause;
   const agentExpiry = nextAgentExpiry(model.agents, model.agentsObservedAt);
   return [
-    // Holding Enter must not run through a menu and confirm the next screen.
-    OpenTuiSubscription.onKeyPress(({ key, ctrl, repeat }) =>
-      repeat && (key === "return" || key === "enter")
-        ? undefined
-        : AppMessage.PressedKey({ key, ctrl, at: Date.now() }),
+    OpenTuiSubscription.onKeyPress(({ key, ctrl }) =>
+      AppMessage.PressedKey({ key, ctrl }),
     ),
     OpenTuiSubscription.onResize(({ width, height }) =>
       AppMessage.ResizedTerminal({ width, height }),
@@ -115,6 +119,15 @@ export function subscriptions({ model }: { readonly model: AppModel }) {
       ),
     ),
     showSpinner(model) && agentSpinner,
+    pause != null &&
+      Subscription.make("pr-menu-pause", pause.id, (id) =>
+        Stream.fromEffect(
+          Effect.as(
+            Effect.sleep(MENU_PAUSE[pause.input]),
+            AppMessage.ResumedPrMenuInput({ id }),
+          ),
+        ),
+      ),
     agentExpiry !== undefined &&
       Subscription.make("agent-expiry", agentExpiry, (deadline) =>
         Stream.fromEffect(

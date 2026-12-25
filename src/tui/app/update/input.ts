@@ -242,9 +242,10 @@ function handleKey(model: AppModel, message: KeyMessage): Transition {
         ? to(withMode(model, model.returnModes.shortcuts))
         : to(model);
     case "PrMenu":
-      if (key === "return") return pressEnterInPrMenu(model, message.at);
-      // Another key ends any burst that opened this screen.
-      model = releasePrMenuInput(model);
+      if (key === "return") return pressEnterInPrMenu(model);
+      // Moving within the screen shows that Enter is no longer held.
+      if (["up", "down", "left", "right"].includes(key))
+        model = releasePrMenuInput(model);
       if (key === "escape") return to(closePrMenu(model));
       if (
         model.prMenu?.state.screen === "confirm" &&

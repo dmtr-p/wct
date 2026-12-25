@@ -74,11 +74,13 @@ Left collapses the details.
 Press `p` to see PR actions. The menu opens directly below the selected PR or
 candidate row and scrolls into view. Closing it restores the previous list
 position. If a refresh replaces that row, the menu moves to the Workspace's
-current PR row or branch. It closes if the checkout disappears or the Workspace's
-PR is replaced or unlinked, except while a merge or queue submission is in flight. A failed
-repository scan leaves it open. Short terminals shorten or hide the explanatory
-text first and keep the confirmation actions and merge blockers visible. Hovering
-underlines an available action without changing the keyboard selection.
+current PR row or branch. It closes if the checkout disappears or the
+Workspace's PR is replaced or unlinked, unless a merge or queue submission is
+in flight. It also stays open for PR changes during a refresh or while you
+choose a PR. A failed repository scan leaves it open. Short terminals shorten
+or hide the explanatory text first and keep the confirmation actions and merge
+blockers visible. Hovering underlines an available action without changing the
+keyboard selection.
 
 **Ready** describes the available PR facts.
 The menu checks branch rules before offering **Merge…** or **Add to merge
@@ -92,9 +94,10 @@ the tree to also recheck the GitHub base repository.
 The next screen shows the source, destination and commit. Use the arrow
 keys to change methods when several are available. Press Enter or click the
 named action to confirm, or Escape to go back. After Enter opens a menu screen,
-further Enter presses are ignored for one second unless you press another key.
-After a click, the pause is 400 ms. Holding Enter or double-clicking the action
-that opened the screen therefore cannot submit a merge.
+Enter works again once it has been idle for two seconds or you press an arrow
+key. The confirm label stays gray until then. This keeps a held Enter from
+submitting a merge. Clicks have their own pause of 400 ms after a click opens a
+screen, so a double-click cannot submit one either.
 The TUI verifies the PR and branch rules before submitting. A changed commit,
 new failure or different merge options require another review. An optional
 check finishing successfully can proceed without a second confirmation.

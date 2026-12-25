@@ -18,7 +18,7 @@ const target: AssociatedTarget = {
   pr,
 };
 
-const confirm: PrMenuState = {
+const confirm: Extract<PrMenuState, { screen: "confirm"; route: "direct" }> = {
   screen: "confirm",
   route: "direct",
   method: "SQUASH",
@@ -38,22 +38,41 @@ function texts(state: PrMenuState, selected: number, w: number, max: number) {
 }
 
 describe("prMenuLayout", () => {
-  test.each([70, 40, 30, 24])(
-    "the merge actions stay visible within the budget at width %i",
+  test.each([70, 40, 30, 28, 24, 22, 20])(
+    "the merge action names its method within the budget at width %i",
     (width) => {
-      const full = prMenuLayout(confirm, 0, width, 100);
-      expect(full.actions).toMatchObject({ cancel: "esc:back", spaced: true });
-      for (let max = full.count; max >= 4; max--) {
-        const layout = prMenuLayout(confirm, 0, width, max);
-        expect(layout.count).toBe(max);
-        const { actions } = layout;
-        if (!actions?.confirm) throw new Error("no confirm action");
-        expect(actions.confirm).toMatch(/^enter:/);
-        expect(
-          actions.confirm.length + actions.gap + actions.cancel.length,
-        ).toBeLessThanOrEqual(width - 4);
-        for (const text of texts(confirm, 0, width, max))
-          expect(displayWidth(text)).toBeLessThanOrEqual(width - 4);
+      const names = { SQUASH: "squash", REBASE: "rebase", MERGE: "merge com" };
+      for (const method of ["SQUASH", "REBASE", "MERGE"] as const) {
+        const state = { ...confirm, method };
+        const full = prMenuLayout(state, 0, width, 100);
+        expect(full.actions).toMatchObject({
+          cancel: "esc:back",
+          spaced: true,
+        });
+        for (let max = full.count; max >= 4; max--) {
+          const layout = prMenuLayout(state, 0, width, max);
+          const { actions, rows } = layout;
+          expect(layout.count).toBeLessThanOrEqual(max);
+          expect(actions?.confirm).toMatch(
+            width >= 40 && method === "MERGE"
+              ? /^enter:create a merge commit$/
+              : new RegExp(`^enter:${names[method]}`),
+          );
+          const lengths = [actions?.confirm, actions?.cancel].map(
+            (label) => label?.length ?? 0,
+          );
+          expect(
+            actions?.stacked || !actions?.cancel
+              ? Math.max(...lengths)
+              : lengths.reduce((a, b) => a + b, actions?.gap ?? 0),
+          ).toBeLessThanOrEqual(width - 4);
+          // The chosen method stays on screen with the arrow keys.
+          expect(
+            rows.flatMap((row) => row.cells).map((cell) => cell.key),
+          ).toContainEqual(expect.stringContaining(`method:${method}`));
+          for (const text of texts(state, 0, width, max))
+            expect(displayWidth(text)).toBeLessThanOrEqual(width - 4);
+        }
       }
     },
   );

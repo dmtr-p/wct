@@ -52,8 +52,12 @@ export interface PrMenuModel {
   /** The option index or action under the pointer. Hovering leaves
    * `selected` alone. */
   readonly hovered: number | "confirm" | "cancel" | null;
-  /** Enter and clicks before this time belong to the previous screen. */
-  readonly readyAt: number;
+  /** Ignores one kind of input that may still be repeating from the previous
+   * screen. Each ignored input takes a new id, which restarts the wait. */
+  readonly pause: {
+    readonly id: number;
+    readonly input: "enter" | "click";
+  } | null;
   readonly selected: number;
   /** Results for an older request are dropped. */
   readonly token: number;

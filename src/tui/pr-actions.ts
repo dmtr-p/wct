@@ -89,7 +89,6 @@ export function prMenuActions(
           : [
               MERGE_METHODS[menu.method].label,
               MERGE_METHODS[menu.method].short,
-              "merge",
             ];
       return {
         confirm: labels.map((label) => `enter:${label.toLowerCase()}`),

@@ -30,8 +30,8 @@ import {
   loaded,
   REPO,
   repo,
+  rested,
   send,
-  tick,
 } from "./fixtures";
 
 const FETCH = "wct/tui/FetchMergeSnapshot";
@@ -178,13 +178,19 @@ function optionIds(model: AppModel): string[] {
     : [];
 }
 
-function choose(model: AppModel, id: string, at = tick()): Transition {
+/** Click an option or action. A burst follows the previous input at once. */
+function choose(
+  model: AppModel,
+  id: string,
+  { burst = false } = {},
+): Transition {
+  const ready = burst ? model : rested(model);
   if (id === "confirm" || id === "cancel")
-    return send(model, AppMessage.ClickedPrMenuAction({ target: id, at }));
-  const index = optionIds(model).indexOf(id);
+    return send(ready, AppMessage.ClickedPrMenuAction({ target: id }));
+  const index = optionIds(ready).indexOf(id);
   if (index < 0)
-    throw new Error(`No ${id} option in ${optionIds(model).join(", ")}`);
-  return send(model, AppMessage.ClickedPrMenuOption({ index, at }));
+    throw new Error(`No ${id} option in ${optionIds(ready).join(", ")}`);
+  return send(ready, AppMessage.ClickedPrMenuOption({ index }));
 }
 
 function readyMenu(loadedSnapshot = snapshot(), explicit = false) {
@@ -225,7 +231,7 @@ describe("PR merge", () => {
     expect(commandNames(review)).toEqual([]);
     expect(review.model.prMenu?.state.screen).toBe("confirm");
     const submitted = send(
-      review.model,
+      rested(review.model),
       ...keys("enter", "enter", "escape", "p"),
     );
     expect(commandNames(submitted)).toEqual([SUBMIT]);
@@ -252,43 +258,51 @@ describe("PR merge", () => {
   ])(
     "double-clicking $action cannot submit or dismiss the review",
     ({ action, current }) => {
-      const review = choose(readyMenu(current), action, 1000).model;
+      const review = choose(readyMenu(current), action).model;
       for (const id of ["confirm", "cancel"]) {
-        const second = choose(review, id, 1300);
-        expect(second.model.prMenu?.state.screen).toBe("confirm");
-        expect(commandNames(second)).toEqual([]);
-        const third = choose(second.model, id, 1600);
-        expect(third.model.prMenu?.state.screen).toBe("confirm");
-        expect(commandNames(third)).toEqual([]);
-        expect(commandNames(choose(third.model, "confirm", 2100))).toEqual([
-          SUBMIT,
-        ]);
+        const burst = { burst: true };
+        const second = choose(review, id, burst);
+        const third = choose(second.model, id, burst);
+        for (const { model, commands } of [second, third]) {
+          expect(model.prMenu?.state.screen).toBe("confirm");
+          expect(commands).toEqual([]);
+        }
+        // Only the wait started by the last click can end the pause.
+        const stale = review.prMenu?.pause?.id ?? -1;
+        const early = send(
+          third.model,
+          AppMessage.ResumedPrMenuInput({ id: stale }),
+        ).model;
+        expect(commandNames(choose(early, "confirm", burst))).toEqual([]);
+        expect(commandNames(choose(third.model, "confirm"))).toEqual([SUBMIT]);
       }
-      expect(commandNames(choose(review, "confirm", 1500))).toEqual([SUBMIT]);
       expect(commandNames(send(review, key("enter")))).toEqual([SUBMIT]);
     },
   );
 
-  test("holding or repeating Enter cannot run through the merge screen", () => {
-    const at = 5_000_000;
-    const menu = readyMenu();
-    const enter = (delay: number) => key("enter", { at: at + delay });
-    const opened = send(menu, enter(0)).model;
+  test("a held Enter cannot run through the merge screen", () => {
+    const opened = send(readyMenu(), key("enter")).model;
     expect(opened.prMenu?.state.screen).toBe("confirm");
-    // A slow repeat delay, then a stream of repeats past the first pause.
-    const held = send(
-      opened,
-      enter(900),
-      ...Array.from({ length: 40 }, (_, i) => enter(930 + i * 90)),
-    );
-    expect(commandNames(held)).toEqual([]);
-    expect(held.model.prMenu?.state.screen).toBe("confirm");
-    expect(commandNames(send(opened, enter(1000)))).toEqual([SUBMIT]);
-    // A click right after Enter belongs to the same burst.
-    expect(commandNames(choose(opened, "confirm", at + 300))).toEqual([]);
-    // Another key shows the user has moved on.
-    const method = send(opened, key("right", { at: at + 100 }), enter(200));
-    expect(commandNames(method)).toEqual([SUBMIT]);
+    let held = opened;
+    for (let i = 0; i < 20; i++) {
+      const stale = held.prMenu?.pause?.id ?? -1;
+      const repeated = send(held, key("enter"), key("y"));
+      expect(repeated.commands).toEqual([]);
+      // Every repeat restarts the wait, whatever its delay and interval.
+      held = send(
+        repeated.model,
+        AppMessage.ResumedPrMenuInput({ id: stale }),
+      ).model;
+      expect(held.prMenu?.pause).not.toBeNull();
+    }
+    expect(commandNames(send(rested(held), key("enter")))).toEqual([SUBMIT]);
+    // A click or an arrow key cannot come from a held Enter.
+    expect(commandNames(choose(opened, "confirm", { burst: true }))).toEqual([
+      SUBMIT,
+    ]);
+    expect(commandNames(send(opened, ...keys("right", "enter")))).toEqual([
+      SUBMIT,
+    ]);
   });
 
   test("double-clicking Choose PR cannot link a candidate", () => {
@@ -300,11 +314,11 @@ describe("PR merge", () => {
       ),
       key("p"),
     ).model;
-    const choosing = choose(opened, "choose", 1000).model;
-    const second = choose(choosing, "use:7", 1100);
+    const choosing = choose(opened, "choose").model;
+    const second = choose(choosing, "use:7", { burst: true });
     expect(commandNames(second)).toEqual([]);
     expect(second.model.prMenu?.state.screen).toBe("choose");
-    expect(commandNames(choose(second.model, "use:7", 1600))).toEqual([WRITE]);
+    expect(commandNames(choose(second.model, "use:7"))).toEqual([WRITE]);
   });
 
   test("merge comes first and is selected once its rules are checked", () => {
@@ -369,7 +383,7 @@ describe("PR merge", () => {
     const review = confirmMenu(current);
     expect(prMenuTitle(review.prMenu?.state ?? null)).toBe("Merge PR");
     expect(
-      choose(review, "method:MERGE", 550).model.prMenu?.state,
+      choose(review, "method:MERGE", { burst: true }).model.prMenu?.state,
     ).toMatchObject({
       method: "MERGE",
     });
@@ -621,6 +635,46 @@ describe("Refresh in the PR menu", () => {
     expect(optionIds(unlinked.model)).toEqual(["choose", "refresh"]);
     expect(commandNames(unlinked)).toEqual([]);
     expect(optionIds(finish(refreshing, null).model)).toEqual(["refresh"]);
+  });
+
+  test("actions follow a PR published before the refresh ends", () => {
+    const refreshing = choose(readyMenu(), "refresh").model;
+    const published = send(
+      refreshing,
+      AppMessage.ChangedPrState({ state: withAssociation({ pr: other }).pr }),
+    ).model;
+    expect(option(published, "refresh")?.progress).toBe(true);
+    expect(
+      commandArgs(choose(published, "open"), "wct/tui/OpenPrInBrowser"),
+    ).toMatchObject({ number: 8 });
+  });
+
+  test("a failure in another Workspace is not reported for this PR", () => {
+    const done = finish(
+      choose(readyMenu(), "refresh"),
+      { pr: PR },
+      "sibling timed out",
+    );
+    expect(option(done.model, "notice")).toBeUndefined();
+    expect(commandNames(done)).toEqual([FETCH]);
+  });
+
+  test("a replaced PR leaves the choose screen open", () => {
+    const opened = send(
+      select(
+        withAssociation({ pr: PR, explicit: true, candidates: [PR, other] }),
+        "pr",
+      ),
+      key("p"),
+    ).model;
+    const choosing = send(
+      choose(opened, "choose").model,
+      AppMessage.ChangedPrState({ state: withAssociation({ pr: other }).pr }),
+    ).model;
+    expect(choosing.prMenu?.state.screen).toBe("choose");
+    expect(commandArgs(choose(choosing, "use:7"), WRITE)).toMatchObject({
+      write: { type: "set", branch: "feature", pr: { number: 7 } },
+    });
   });
 
   test("a group that gains a PR shows that PR's actions", () => {
@@ -1029,9 +1083,7 @@ describe("quit with PR work in flight", () => {
       expect(commandNames(quitting)).not.toContain(QUIT);
       const retry = send(quitting.model, key("p")).model;
       expect(
-        commandNames(
-          send(retry, AppMessage.ClickedPrMenuOption({ index: 0, at: 1000 })),
-        ),
+        commandNames(send(retry, AppMessage.ClickedPrMenuOption({ index: 0 }))),
       ).not.toContain(WRITE);
       const done = send(
         quitting.model,

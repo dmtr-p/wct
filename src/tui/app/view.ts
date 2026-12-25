@@ -173,15 +173,23 @@ interface DialogAction {
 function dialogActions(
   h: H,
   actions: readonly DialogAction[],
-  { gap, spaced }: { readonly gap: number; readonly spaced: boolean },
+  {
+    gap,
+    spaced,
+    stacked = false,
+  }: {
+    readonly gap: number;
+    readonly spaced: boolean;
+    readonly stacked?: boolean;
+  },
 ) {
   return h.box
     .key("actions")
     .style({
-      flexDirection: "row",
-      gap,
+      flexDirection: stacked ? "column" : "row",
+      gap: stacked ? 0 : gap,
       marginTop: spaced ? 1 : 0,
-      height: 1,
+      height: stacked ? actions.length : 1,
       flexShrink: 0,
     })
     .children(
@@ -259,7 +267,7 @@ const modalBox = (h: H, title: string, width: number) =>
 
 function prMenuBox(
   h: H,
-  { state, hovered }: PrMenuModel,
+  { state, hovered, pause }: PrMenuModel,
   spinnerFrame: number,
   layout: PrMenuLayout,
 ) {
@@ -269,12 +277,16 @@ function prMenuBox(
     label: string,
   ): DialogAction => ({
     label,
-    fg: target === "confirm" ? colors.accent : undefined,
+    // Enter works once the label takes its color.
+    fg:
+      target === "cancel"
+        ? undefined
+        : pause?.input === "enter"
+          ? colors.muted
+          : colors.accent,
     hovered: hovered === target,
     onClick: (button) =>
-      button === 0
-        ? AppMessage.ClickedPrMenuAction({ target, at: Date.now() })
-        : undefined,
+      button === 0 ? AppMessage.ClickedPrMenuAction({ target }) : undefined,
     onHover: AppMessage.HoveredPrMenuAction({ target }),
     onLeave: AppMessage.HoveredPrMenuAction({ target: null }),
   });
@@ -331,10 +343,7 @@ function prMenuBox(
                       )
                       .on("mousedown", (event) =>
                         event.button === 0
-                          ? AppMessage.ClickedPrMenuOption({
-                              index,
-                              at: Date.now(),
-                            })
+                          ? AppMessage.ClickedPrMenuOption({ index })
                           : undefined,
                       );
               },
@@ -346,7 +355,7 @@ function prMenuBox(
           h,
           [
             ...(actions.confirm ? [action("confirm", actions.confirm)] : []),
-            action("cancel", actions.cancel),
+            ...(actions.cancel ? [action("cancel", actions.cancel)] : []),
           ],
           actions,
         ),

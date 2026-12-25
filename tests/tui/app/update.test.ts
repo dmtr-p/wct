@@ -17,6 +17,7 @@ import {
   loaded,
   REPO,
   repo,
+  rested,
   send,
 } from "./fixtures";
 
@@ -405,15 +406,15 @@ describe("PR actions", () => {
     );
     const checking = send(
       loaded,
-      AppMessage.ClickedPrMenuOption({ index: mergeIndex, at: 1000 }),
+      AppMessage.ClickedPrMenuOption({ index: mergeIndex }),
     );
     expect(commandNames(checking)).toEqual([]);
     const confirming = checking.model;
     expect(confirming.prMenu?.state.screen).toBe("confirm");
 
     const submitting = send(
-      confirming,
-      AppMessage.ClickedPrMenuAction({ target: "confirm", at: 1500 }),
+      rested(confirming),
+      AppMessage.ClickedPrMenuAction({ target: "confirm" }),
     );
     expect(commandNames(submitting)).toEqual(["wct/tui/SubmitMerge"]);
     expect(submitting.model.prMenu?.state.screen).toBe("submitting");
@@ -455,7 +456,7 @@ describe("PR actions", () => {
       : -1;
     const checking = send(
       ready,
-      AppMessage.ClickedPrMenuOption({ index: mergeIndex, at: 1000 }),
+      AppMessage.ClickedPrMenuOption({ index: mergeIndex }),
     );
     const submitting = send(checking.model, key("enter"));
     const changed = send(

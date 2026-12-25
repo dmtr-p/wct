@@ -38,7 +38,7 @@ import {
   waitingEntries,
   withAgentPr,
 } from "./agents-fixtures";
-import { commandArgs, commandNames, key, send } from "./fixtures";
+import { commandArgs, commandNames, key, rested, send } from "./fixtures";
 
 const RUN = "wct/tui/RunWorkspaceOperation";
 const JUMP = "wct/tui/JumpToPane";
@@ -358,7 +358,7 @@ describe("agent PR menu", () => {
   }
 
   function review(opened: ReturnType<typeof menuFor>) {
-    return send(
+    const reviewing = send(
       opened.model,
       AppMessage.LoadedMergeSnapshot({
         token: commandArgs<{ token: number }>(opened, FETCH).token,
@@ -372,6 +372,7 @@ describe("agent PR menu", () => {
       }),
       key("enter"),
     ).model;
+    return rested(reviewing);
   }
 
   /** Rows directly above and below the dialog. */
@@ -409,23 +410,16 @@ describe("agent PR menu", () => {
     const index = prMenuOptions(actions.prMenu?.state ?? null).findIndex(
       ({ id }) => id === "merge",
     );
-    const opened = send(
-      actions,
-      AppMessage.ClickedPrMenuOption({ index, at: 1000 }),
-    ).model;
     const scrolled = send(
-      opened,
+      actions,
+      AppMessage.ClickedPrMenuOption({ index }),
       AppMessage.ScrolledAgents({ delta: 1 }),
     ).model;
-    const confirm = (at: number) =>
-      commandNames(
-        send(
-          scrolled,
-          AppMessage.ClickedPrMenuAction({ target: "confirm", at }),
-        ),
-      );
-    expect(confirm(1200)).toEqual([]);
-    expect(confirm(1500)).toEqual(["wct/tui/SubmitMerge"]);
+    const confirm = AppMessage.ClickedPrMenuAction({ target: "confirm" });
+    expect(commandNames(send(scrolled, confirm))).toEqual([]);
+    expect(commandNames(send(rested(scrolled), confirm))).toEqual([
+      "wct/tui/SubmitMerge",
+    ]);
   });
 
   test("merges from the menu and reports the outcome", () => {
@@ -463,7 +457,7 @@ describe("agent PR menu", () => {
     expect(opened.model.prMenu?.state.target.kind).toBe("group");
     expect(
       commandArgs(
-        send(opened.model, key("enter"), key("enter")),
+        send(rested(send(opened.model, key("enter")).model), key("enter")),
         "wct/tui/WritePrAssociation",
       ),
     ).toMatchObject({

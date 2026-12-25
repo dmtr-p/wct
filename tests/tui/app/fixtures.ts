@@ -101,19 +101,19 @@ export function send(model: AppModel, ...messages: AppMessage[]): Transition {
   return transition;
 }
 
-let clock = 1_000_000;
-/** Input times two seconds apart, so separate inputs never form a burst. */
-export const tick = () => (clock += 2000);
+/** The PR menu once Enter and clicks have stopped long enough to act again. */
+export function rested(model: AppModel): AppModel {
+  const id = model.prMenu?.pause?.id;
+  return id === undefined
+    ? model
+    : send(model, AppMessage.ResumedPrMenuInput({ id })).model;
+}
 
 /** A key press as the OpenTUI host reports it. */
-export function key(
-  name: string,
-  { ctrl = false, at = tick() } = {},
-): AppMessage {
+export function key(name: string, { ctrl = false } = {}): AppMessage {
   return AppMessage.PressedKey({
     key: name === "enter" ? "return" : name,
     ctrl,
-    at,
   });
 }
 

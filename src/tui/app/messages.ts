@@ -38,7 +38,7 @@ export type LifecycleFollowUp = typeof LifecycleFollowUp.Type;
 export const AppMessage = UiSchema.TaggedEnum({
   // Terminal
   ResizedTerminal: { width: Schema.Int, height: Schema.Int },
-  PressedKey: { key: Schema.String, ctrl: Schema.Boolean, at: Schema.Int },
+  PressedKey: { key: Schema.String, ctrl: Schema.Boolean },
   AdvancedAgentSpinner: {},
 
   // Mouse
@@ -73,9 +73,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   ClickedPrMenuAction: {
     target: Schema.Literals(["confirm", "cancel"]),
-    at: Schema.Int,
   },
-  ClickedPrMenuOption: { index: Schema.Int, at: Schema.Int },
+  ResumedPrMenuInput: { id: Schema.Int },
+  ClickedPrMenuOption: { index: Schema.Int },
   ClickedCloseShortcuts: {},
   UpdatedSearch: { value: Schema.String },
 

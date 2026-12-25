@@ -63,7 +63,6 @@ export interface TreeNavigationState {
   scrollOffset: number;
   previousLayout: PreviousLayout;
   searchQuery: string;
-  confirmationRange: { start: number; end: number } | null;
   confirmationSlot: ReturnSlot | null;
   savedPositions: Partial<Record<ReturnSlot, SavedPosition>>;
   revealedLifecycles: ReadonlySet<WorkspaceIdentityKey>;
@@ -97,7 +96,6 @@ export function initialTreeNavigationState(): TreeNavigationState {
       selectionVisible: false,
     },
     searchQuery: "",
-    confirmationRange: null,
     confirmationSlot: null,
     savedPositions: {},
     revealedLifecycles: new Set(),
@@ -405,10 +403,6 @@ function reconcile(
   const confirmationRange = snapshot.confirming
     ? confirmationRowRange(snapshot.rows)
     : null;
-  const confirmationMoved =
-    confirmationRange?.start !== state.confirmationRange?.start ||
-    confirmationRange?.end !== state.confirmationRange?.end ||
-    viewportRows !== state.previousLayout.viewportRows;
   // Recovering the selection can scroll the list without moving the dialog.
   if (confirmationRange && !state.restorePending) {
     scrollOffset = clampScrollOffset(
@@ -451,7 +445,6 @@ function reconcile(
     state.previousLayout.selectionVisible === previousLayout.selectionVisible &&
     state.searchQuery === snapshot.searchQuery &&
     state.confirmationSlot === confirmationSlot &&
-    !confirmationMoved &&
     !reveal &&
     revealedLifecycles.size === state.revealedLifecycles.size &&
     !state.selectionPending &&
@@ -465,7 +458,6 @@ function reconcile(
     scrollOffset,
     previousLayout,
     searchQuery: snapshot.searchQuery,
-    confirmationRange,
     confirmationSlot,
     savedPositions,
     revealedLifecycles,

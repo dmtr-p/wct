@@ -7,7 +7,7 @@ import {
   type MergeMethod,
   type MergeSnapshot,
 } from "../services/pr-merge-service";
-import type { PrFacts } from "../services/pr-model";
+import { type PrFacts, prIdentity } from "../services/pr-model";
 import { candidatePrLabel } from "./pr-status";
 
 interface WorkspaceTarget {
@@ -28,7 +28,7 @@ export type PrActionTarget = WorkspaceTarget &
 export type AssociatedTarget = Extract<PrActionTarget, { kind: "pr" }>;
 
 type MergeCheck =
-  | { status: "refreshing" }
+  | { status: "checking" }
   | { status: "blocked"; reason: string }
   | { status: "ready"; snapshot: MergeSnapshot }
   | { status: "error"; reason: string };
@@ -48,26 +48,35 @@ type MergeChoice =
   | { route: "queue"; snapshot: MergeSnapshot };
 
 export type PrMenuState =
-  | ({ screen: "actions"; notice?: string; refreshing?: boolean } & (
+  | ({ screen: "actions"; notice?: string; refreshing?: undefined } & (
       | { target: AssociatedTarget; mergeCheck: MergeCheck }
-      | { target: Exclude<PrActionTarget, AssociatedTarget> }
+      | {
+          target: Exclude<PrActionTarget, AssociatedTarget>;
+          mergeCheck?: undefined;
+        }
     ))
+  | {
+      screen: "actions";
+      target: PrActionTarget;
+      refreshing: true;
+      mergeCheck?: undefined;
+      notice?: undefined;
+    }
   | { screen: "choose"; target: PrActionTarget }
   | ({ screen: "confirm"; target: AssociatedTarget } & MergeChoice)
   | {
       screen: "submitting";
       target: AssociatedTarget;
       route: "direct" | "queue";
-      phase: "verifying" | "merging" | "queueing";
+      phase: "verifying" | "submitting";
     };
 
-export function prMenuTitle(menu: PrMenuState | null): string {
-  switch (menu?.screen) {
+export function prMenuTitle(menu: PrMenuState): string {
+  switch (menu.screen) {
     case "choose":
       return "Choose PR";
     case "confirm":
       return menu.route === "queue" ? "Add to merge queue" : "Merge PR";
-    case undefined:
     case "actions":
     case "submitting":
       return "PR actions";
@@ -100,11 +109,23 @@ export function prMenuActions(
   }
 }
 
+/** The option id for linking `pr`. PR numbers repeat across repositories. */
+export const usePrOptionId = (pr: PrFacts) => `use:${prIdentity(pr)}`;
+
 /** The merge action, or why it is not available. */
 function mergeOption(
   menu: Extract<PrMenuState, { screen: "actions" }>,
 ): PrMenuOption | null {
-  if (!("mergeCheck" in menu)) return null;
+  const checking = (progress: boolean) => ({
+    id: "checking",
+    label: "Checking merge rules…",
+    disabled: true,
+    progress,
+  });
+  // The refresh shows its own progress first.
+  if (menu.refreshing)
+    return menu.target.kind === "pr" ? checking(false) : null;
+  if (!menu.mergeCheck) return null;
   const unavailable = (reason: string) => ({
     id: "unavailable",
     label: `Merge unavailable: ${reason}`,
@@ -117,14 +138,8 @@ function mergeOption(
   });
   const check = menu.mergeCheck;
   switch (check.status) {
-    case "refreshing":
-      return {
-        id: "refreshing",
-        label: "Checking merge rules…",
-        disabled: true,
-        // The refresh shows its own progress first.
-        progress: !menu.refreshing,
-      };
+    case "checking":
+      return checking(true);
     case "blocked":
       return blocked(check.reason);
     case "error":
@@ -149,20 +164,19 @@ function mergeOption(
   }
 }
 
-export function prMenuOptions(menu: PrMenuState | null): PrMenuOption[] {
-  if (!menu) return [];
+export function prMenuOptions(menu: PrMenuState): PrMenuOption[] {
   const { target } = menu;
   switch (menu.screen) {
     case "choose":
       return target.candidates.map((candidate) => ({
-        id: `use:${candidate.number}`,
+        id: usePrOptionId(candidate),
         label: candidatePrLabel(candidate),
       }));
     case "submitting": {
       const label =
         menu.phase === "verifying"
           ? "Verifying PR and branch rules…"
-          : menu.phase === "queueing"
+          : menu.route === "queue"
             ? "Adding to merge queue…"
             : "Merging…";
       return [
@@ -225,8 +239,8 @@ export function prMenuOptions(menu: PrMenuState | null): PrMenuOption[] {
       const merge = mergeOption(menu);
       const options: PrMenuOption[] = [
         ...(merge ? [merge] : []),
-        ...((target.kind === "group" && target.candidates.length > 0) ||
-        (target.kind !== "group" && target.explicit)
+        ...(target.candidates.length > 0 &&
+        (target.kind === "group" || target.explicit)
           ? [
               {
                 id: "choose",

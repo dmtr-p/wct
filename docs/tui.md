@@ -51,7 +51,7 @@ or branch name to filter loaded pages. **Load more PRs** extends the list.
 **Refresh PRs** starts again from the first page.
 
 To link a PR to an existing Workspace, press `p` on the candidate group and
-select **Choose PR…**. The Git default branch requires an explicit choice.
+select **Choose PR…**. PRs opened from the Git default branch are ignored.
 On a linked PR, use **Change PR…** or **Clear association**. If PR details
 are unavailable, press `p` on the saved link or candidate group to clear it.
 See [matching and explicit links](pr-refresh.md#matching-and-explicit-links).

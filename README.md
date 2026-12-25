@@ -257,8 +257,9 @@ Click **Agents** before **+Add**, or press `g`, to see agents across projects wi
 Repository and tmux state refresh every five seconds and on database changes.
 See [TUI refresh](docs/tui-refresh.md) for publication and failure behavior.
 
-The TUI looks up PRs by Workspace branch or linked PR number. On the Git
-default branch, [choose a PR explicitly](docs/tui.md#pull-requests).
+The TUI looks up PRs by Workspace branch or linked PR number. It
+[ignores PRs](docs/pr-refresh.md#matching-and-explicit-links) opened from the
+Git default branch.
 Use **Open from PR** to browse open PRs across the repository. See
 [PR discovery and refresh](docs/pr-refresh.md) for polling and cache behavior.
 

@@ -710,8 +710,13 @@ function movedClientAway(model: AppModel, key: WorkspaceIdentityKey): AppModel {
     confirmPending:
       model.confirmPending === context.confirm ? null : model.confirmPending,
   };
-  // The dialog can close on its own first, and a PR menu can take its place.
-  if (model.mode.type === "PrMenu") return next;
+  // The dialog can close on its own first, and another can take its place.
+  if (
+    model.mode !== context.confirm &&
+    model.mode.type !== "Navigate" &&
+    model.mode.type !== "Expanded"
+  )
+    return next;
   if (entry.operation === "down") {
     next = restorePosition(next, "down", "owning-worktree");
     return withMode(next, next.returnModes.confirmDown);

@@ -113,12 +113,9 @@ describe("PR rows", () => {
       ).model;
       const queued = send(observed, AppMessage.ChangedPrState({ state })).model;
       for (const tree of [observed, queued]) {
-        const entry = tree.pr.associations.get(
-          workspaceIdentityKey(REPO, BRANCH),
-        );
-        if (change === "default changed")
-          expect(entry).toMatchObject({ pr: null, candidates: [PR] });
-        else expect(entry).toBeUndefined();
+        expect(
+          tree.pr.associations.has(workspaceIdentityKey(REPO, BRANCH)),
+        ).toBe(false);
       }
     },
   );

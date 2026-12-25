@@ -18,7 +18,11 @@ import { AppMessage } from "../../../src/tui/app/messages";
 import type { AppModel } from "../../../src/tui/app/model";
 import type { Transition } from "../../../src/tui/app/update/transition";
 import { workspaceIdentityKey } from "../../../src/tui/lifecycle";
-import { prMenuOptions, prMenuTitle } from "../../../src/tui/pr-actions";
+import {
+  prMenuOptions,
+  prMenuTitle,
+  usePrOptionId,
+} from "../../../src/tui/pr-actions";
 import type { RepoInfo, TreeItem } from "../../../src/tui/types";
 import { wctTestLayer } from "../../helpers/effect-vitest";
 import { prFacts } from "../../helpers/pr";
@@ -150,20 +154,14 @@ function withAssociation(association: {
 type Detail = Extract<TreeItem, { type: "detail" }>;
 
 /** Expand the feature Workspace and move down to the first matching row. */
-function select(
-  model: AppModel,
-  kind: Detail["detailKind"],
-  expand: Detail["detailKind"][] = [],
-): AppModel {
+function select(model: AppModel, kind: Detail["detailKind"]): AppModel {
   let next = send(model, ...keys("down", "down", "right")).model;
   for (let step = 0; step < 20; step++) {
     const item = derive(next).treeItems[next.nav.selectedIndex];
     if (item?.type === "detail" && item.detailKind === kind) return next;
     const collapsed =
       item?.type === "detail" &&
-      expand.includes(item.detailKind) &&
-      "meta" in item &&
-      "expanded" in item.meta &&
+      item.detailKind === "candidate-group" &&
       !item.meta.expanded;
     next = send(next, key(collapsed ? "right" : "down")).model;
   }
@@ -173,11 +171,58 @@ function select(
 const tokenOf = (transition: Transition, name = FETCH) =>
   commandArgs<{ token: number }>(transition, name).token;
 
-function optionIds(model: AppModel): string[] {
-  return model.prMenu
-    ? prMenuOptions(model.prMenu.state).map((option) => option.id)
-    : [];
-}
+const options = ({ prMenu }: AppModel) =>
+  prMenu ? prMenuOptions(prMenu.state) : [];
+const optionIds = (model: AppModel) => options(model).map(({ id }) => id);
+const option = (model: AppModel, id: string) =>
+  options(model).find((item) => item.id === id);
+const selectedId = (model: AppModel) =>
+  optionIds(model)[model.prMenu?.selected ?? -1];
+const title = ({ prMenu }: AppModel) => prMenu && prMenuTitle(prMenu.state);
+/** The option that links a PR with the default base repository. */
+const use = (number: number) => usePrOptionId({ ...PR, number });
+
+type Association = Parameters<typeof withAssociation>[0];
+
+/** Select a row, then open its menu. */
+const openMenu = (
+  association: Association = { pr: PR },
+  kind: Detail["detailKind"] = "pr",
+) => send(select(withAssociation(association), kind), key("p"));
+
+/** Answer the merge rule lookup that `opened` started. */
+const loadRules = (
+  opened: Transition,
+  result: MergeSnapshot | null = snapshot(),
+  model = opened.model,
+) =>
+  send(
+    model,
+    AppMessage.LoadedMergeSnapshot({
+      token: tokenOf(opened),
+      snapshot: result,
+      error: result ? null : "denied",
+    }),
+  );
+
+type MergeResult = Partial<Parameters<typeof AppMessage.CompletedMerge>[0]>;
+
+/** Answer the submission that `submitting` started. */
+const completeMerge = (
+  submitting: Transition,
+  result: MergeResult,
+  model = submitting.model,
+) =>
+  send(
+    model,
+    AppMessage.CompletedMerge({
+      token: tokenOf(submitting, SUBMIT),
+      repoPath: REPO,
+      outcome: null,
+      error: null,
+      ...result,
+    }),
+  );
 
 /** Click an option or action. A burst follows the previous input at once. */
 function choose(
@@ -195,18 +240,8 @@ function choose(
 }
 
 function readyMenu(loadedSnapshot = snapshot(), explicit = false) {
-  const opened = send(
-    select(withAssociation({ pr: PR, candidates: [PR], explicit }), "pr"),
-    key("p"),
-  );
-  return send(
-    opened.model,
-    AppMessage.LoadedMergeSnapshot({
-      token: tokenOf(opened),
-      snapshot: loadedSnapshot,
-      error: null,
-    }),
-  ).model;
+  const opened = openMenu({ pr: PR, candidates: [PR], explicit });
+  return loadRules(opened, loadedSnapshot).model;
 }
 
 /** A merge confirmation for `current`, as after choosing Merge or Queue. */
@@ -229,7 +264,7 @@ describe("PR merge", () => {
 
   test("review opens immediately and only an explicit confirmation submits", () => {
     const menu = readyMenu();
-    const review = send(menu, ...keys("enter", "y"));
+    const review = send(menu, key("enter"));
     expect(commandNames(review)).toEqual([]);
     expect(review.model.prMenu?.state.screen).toBe("confirm");
     const submitted = send(
@@ -246,8 +281,9 @@ describe("PR merge", () => {
       submitted.model,
       AppMessage.VerifiedMerge({ token }),
     ).model;
-    expect(verified.prMenu?.state).toMatchObject({ phase: "merging" });
-    expect(optionIds(verified)).toEqual(["submitting"]);
+    expect(options(verified)).toMatchObject([
+      { id: "submitting", label: "#7 · Merging…" },
+    ]);
   });
 
   test.each([
@@ -292,7 +328,7 @@ describe("PR merge", () => {
     let held = opened;
     for (let i = 0; i < 20; i++) {
       const stale = held.prMenu?.pauses.enter ?? -1;
-      const repeated = send(held, key("enter"), key("y"));
+      const repeated = send(held, key("enter"));
       expect(repeated.commands).toEqual([]);
       // Every repeat restarts the wait, whatever its delay and interval.
       held = send(
@@ -320,35 +356,23 @@ describe("PR merge", () => {
 
   test("double-clicking Choose PR cannot link a candidate", () => {
     const other = prFacts({ number: 8, headRefName: "feature" });
-    const opened = send(
-      select(
-        withAssociation({ pr: null, candidates: [PR, other] }),
-        "candidate-group",
-      ),
-      key("p"),
+    const opened = openMenu(
+      { pr: null, candidates: [PR, other] },
+      "candidate-group",
     ).model;
     const choosing = choose(opened, "choose").model;
-    const second = choose(choosing, "use:7", { burst: true });
+    const second = choose(choosing, use(7), { burst: true });
     expect(commandNames(second)).toEqual([]);
     expect(second.model.prMenu?.state.screen).toBe("choose");
-    expect(commandNames(choose(second.model, "use:7"))).toEqual([WRITE]);
+    expect(commandNames(choose(second.model, use(7)))).toEqual([WRITE]);
   });
 
   test("merge comes first and is selected once its rules are checked", () => {
-    const opened = send(select(withAssociation({ pr: PR }), "pr"), key("p"));
-    const selectedId = (model: AppModel) =>
-      optionIds(model)[model.prMenu?.selected ?? -1];
-    expect(selectedId(opened.model)).toBe("refreshing");
+    const opened = openMenu();
+    expect(selectedId(opened.model)).toBe("checking");
     expect(commandNames(send(opened.model, key("enter")))).toEqual([]);
     const loadedWith = (model: AppModel, result: MergeSnapshot | null) =>
-      send(
-        model,
-        AppMessage.LoadedMergeSnapshot({
-          token: tokenOf(opened),
-          snapshot: result,
-          error: result ? null : "offline",
-        }),
-      ).model;
+      loadRules(opened, result, model).model;
     const ready = loadedWith(opened.model, snapshot());
     expect(optionIds(ready)).toEqual(["merge", "open", "refresh"]);
     expect(selectedId(ready)).toBe("merge");
@@ -361,27 +385,20 @@ describe("PR merge", () => {
 
   test("known blockers show a reason without reading settings", () => {
     const pr = { ...PR, reviewDecision: "CHANGES_REQUESTED" as const };
-    const opened = send(select(withAssociation({ pr }), "pr"), key("p"));
+    const opened = openMenu({ pr });
     expect(commandNames(opened)).toEqual([]);
-    expect(prMenuOptions(opened.model.prMenu?.state ?? null)).toContainEqual({
+    expect(options(opened.model)).toContainEqual({
       id: "blocked",
       disabled: true,
       label: "Merge: changes requested",
     });
-    expect(commandNames(send(opened.model, key("y")))).toEqual([]);
   });
 
   test("a failed submission restores the mode, reports the error, and refreshes", () => {
     const submitting = choose(confirmMenu(), "confirm");
-    const failed = send(
-      submitting.model,
-      AppMessage.CompletedMerge({
-        token: tokenOf(submitting, SUBMIT),
-        repoPath: REPO,
-        outcome: null,
-        error: "submission failed",
-      }),
-    );
+    const failed = completeMerge(submitting, {
+      error: "submission failed",
+    });
     expect(failed.model.prMenu).toBeNull();
     expect(failed.model.mode.type).toBe("Expanded");
     expect(failed.model.prOutcome).toBeNull();
@@ -394,7 +411,7 @@ describe("PR merge", () => {
   test("selects an enabled direct merge method and submits with it", () => {
     const current = snapshot({ methods: ["SQUASH", "REBASE", "MERGE"] });
     const review = confirmMenu(current);
-    expect(prMenuTitle(review.prMenu?.state ?? null)).toBe("Merge PR");
+    expect(title(review)).toBe("Merge PR");
     expect(
       choose(review, "method:MERGE", { burst: true }).model.prMenu?.state,
     ).toMatchObject({
@@ -414,23 +431,35 @@ describe("PR merge", () => {
   test("a merge queue route confirms and submits without a method", () => {
     const current = snapshot({ queueRequired: true, methods: null });
     const confirming = confirmMenu(current);
-    expect(prMenuTitle(confirming.prMenu?.state ?? null)).toBe(
-      "Add to merge queue",
-    );
+    expect(title(confirming)).toBe("Add to merge queue");
     expect(confirming.prMenu?.state).toMatchObject({ route: "queue" });
     expect(confirming.prMenu?.state).not.toHaveProperty("method");
     const submitted = choose(confirming, "confirm");
     expect(commandArgs<object>(submitted, SUBMIT)).not.toHaveProperty("method");
-    const done = send(
+    const verified = send(
       submitted.model,
-      AppMessage.CompletedMerge({
-        token: tokenOf(submitted, SUBMIT),
-        repoPath: REPO,
-        outcome: "PR #7 queued",
-        error: null,
-      }),
+      AppMessage.VerifiedMerge({ token: tokenOf(submitted, SUBMIT) }),
+    ).model;
+    expect(option(verified, "submitting")?.label).toBe(
+      "#7 · Adding to merge queue…",
     );
+    const done = completeMerge(submitted, {
+      outcome: "PR #7 queued",
+    });
+    expect(done.model.prMenu).toBeNull();
+    expect(done.model.mode.type).toBe("Expanded");
     expect(done.model.prOutcome).toBe("PR #7 queued");
+    expect(commandNames(done)).toEqual([REFRESH]);
+  });
+
+  test("a merge that now needs the queue offers the queue instead", () => {
+    const changed = snapshot({ queueRequired: true, methods: null });
+    const notice = completeMerge(choose(confirmMenu(), "confirm"), {
+      error: "routing changed",
+      changed,
+    }).model;
+    expect(option(notice, "merge")).toBeUndefined();
+    expect(option(notice, "queue")).toBeDefined();
   });
 
   test("a status change preserves reviewer warnings for the same commit", () => {
@@ -439,16 +468,10 @@ describe("PR merge", () => {
       key("enter"),
     );
     const changed = snapshot({ pr: { ...PR, mergeStateStatus: "UNSTABLE" } });
-    const notice = send(
-      submitting.model,
-      AppMessage.CompletedMerge({
-        token: tokenOf(submitting, SUBMIT),
-        repoPath: REPO,
-        outcome: null,
-        error: "changed",
-        changed,
-      }),
-    );
+    const notice = completeMerge(submitting, {
+      error: "changed",
+      changed,
+    });
     expect(notice.model.prMenu?.state).toMatchObject({
       notice: expect.stringContaining("PR status"),
       target: { pr: { ...reviewedPr, mergeStateStatus: "UNSTABLE" } },
@@ -464,16 +487,10 @@ describe("PR merge", () => {
       key("enter"),
     );
     const changed = snapshot({ pr: { ...PR, headOid: "new-head" } });
-    const notice = send(
-      submitting.model,
-      AppMessage.CompletedMerge({
-        token: tokenOf(submitting, SUBMIT),
-        repoPath: REPO,
-        outcome: null,
-        error: "changed",
-        changed,
-      }),
-    );
+    const notice = completeMerge(submitting, {
+      error: "changed",
+      changed,
+    });
     expect(notice.model.work).toBe(0);
     expect(notice.model.prMenu?.state).toMatchObject({
       screen: "actions",
@@ -490,19 +507,12 @@ describe("PR merge", () => {
   });
 
   test("a failed settings read reports the reason and can be cancelled", () => {
-    const opened = send(select(withAssociation({ pr: PR }), "pr"), key("p"));
-    const failed = send(
-      opened.model,
-      AppMessage.LoadedMergeSnapshot({
-        token: tokenOf(opened),
-        snapshot: null,
-        error: "snapshot unavailable",
-      }),
-    ).model;
-    expect(prMenuOptions(failed.prMenu?.state ?? null)).toContainEqual({
+    const opened = openMenu();
+    const failed = loadRules(opened, null).model;
+    expect(options(failed)).toContainEqual({
       id: "unavailable",
       disabled: true,
-      label: expect.stringContaining("snapshot unavailable"),
+      label: expect.stringContaining("denied"),
     });
     expect(send(failed, key("escape")).model.prMenu).toBeNull();
   });
@@ -510,21 +520,14 @@ describe("PR merge", () => {
 
 describe("stale PR menu results", () => {
   test.each([
-    { outcome: "success", snapshot: snapshot(), error: null },
-    { outcome: "failure", snapshot: null, error: "old failure" },
+    { outcome: "success", result: snapshot() },
+    { outcome: "failure", result: null },
   ])(
     "a delayed snapshot $outcome after dismissal changes nothing",
-    ({ snapshot: result, error }) => {
-      const opened = send(select(withAssociation({ pr: PR }), "pr"), key("p"));
+    ({ result }) => {
+      const opened = openMenu();
       const closed = send(opened.model, key("escape")).model;
-      const late = send(
-        closed,
-        AppMessage.LoadedMergeSnapshot({
-          token: tokenOf(opened),
-          snapshot: result,
-          error,
-        }),
-      );
+      const late = loadRules(opened, result, closed);
       expect(late.model.prMenu).toBeNull();
       expect(late.model.mode.type).toBe("Expanded");
       expect(late.model.actionError).toBeNull();
@@ -537,14 +540,7 @@ describe("stale PR menu results", () => {
     const first = send(model, key("p"));
     const reopened = send(first.model, key("escape"), key("p"));
     expect(tokenOf(reopened)).not.toBe(tokenOf(first));
-    const late = send(
-      reopened.model,
-      AppMessage.LoadedMergeSnapshot({
-        token: tokenOf(first),
-        snapshot: snapshot(),
-        error: null,
-      }),
-    ).model;
+    const late = loadRules(first, snapshot(), reopened.model).model;
     expect(late.prMenu).toBe(reopened.model.prMenu);
   });
 
@@ -556,33 +552,18 @@ describe("stale PR menu results", () => {
   });
 
   test("choosing a PR supersedes a pending settings read", () => {
-    const opened = send(
-      select(
-        withAssociation({ pr: PR, explicit: true, candidates: [PR] }),
-        "pr",
-      ),
-      key("p"),
-    );
+    const opened = openMenu({ pr: PR, explicit: true, candidates: [PR] });
     const choosing = choose(opened.model, "choose").model;
-    const late = send(
-      choosing,
-      AppMessage.LoadedMergeSnapshot({
-        token: tokenOf(opened),
-        snapshot: snapshot(),
-        error: null,
-      }),
-    );
+    const late = loadRules(opened, snapshot(), choosing);
     expect(late.model.prMenu?.state.screen).toBe("choose");
   });
 });
 
 describe("Refresh in the PR menu", () => {
   const other = prFacts({ number: 8, headRefName: "feature" });
-  const option = (model: AppModel, id: string) =>
-    prMenuOptions(model.prMenu?.state ?? null).find((item) => item.id === id);
   const finish = (
     refreshing: Transition,
-    association: Parameters<typeof withAssociation>[0] | null,
+    association: Association | null,
     error?: string,
   ) => {
     const { pr } = withAssociation(association ?? { pr: PR });
@@ -615,39 +596,17 @@ describe("Refresh in the PR menu", () => {
     const renamed = { ...PR, title: "Renamed" };
     const done = finish(refreshing, { pr: renamed });
     expect(option(done.model, "refresh")?.label).toBe("Refresh");
-    expect(optionIds(done.model)[done.model.prMenu?.selected ?? -1]).toBe(
-      "refresh",
-    );
+    expect(selectedId(done.model)).toBe("refresh");
     expect(done.model.prMenu?.state.target).toMatchObject({ pr: renamed });
     expect(commandNames(done)).toEqual([FETCH]);
-    const ready = send(
-      done.model,
-      AppMessage.LoadedMergeSnapshot({
-        token: tokenOf(done),
-        snapshot: snapshot({ pr: renamed }),
-        error: null,
-      }),
-    ).model;
+    const ready = loadRules(done, snapshot({ pr: renamed })).model;
     expect(option(ready, "merge")).toBeDefined();
   });
 
   test("double-clicking Refresh cannot clear a link that moves under the pointer", () => {
     // A long merge blocker takes two rows, and its replacement takes one.
-    const opened = send(
-      select(
-        withAssociation({ pr: PR, candidates: [PR], explicit: true }),
-        "pr",
-      ),
-      key("p"),
-    );
-    const menu = send(
-      opened.model,
-      AppMessage.LoadedMergeSnapshot({
-        token: tokenOf(opened),
-        snapshot: null,
-        error: "denied",
-      }),
-    ).model;
+    const opened = openMenu({ pr: PR, candidates: [PR], explicit: true });
+    const menu = loadRules(opened, null).model;
     const refreshing = choose(menu, "refresh").model;
     const second = choose(refreshing, "clear", { burst: true });
     expect(second.commands).toEqual([]);
@@ -698,13 +657,11 @@ describe("Refresh in the PR menu", () => {
   });
 
   test("a replaced PR leaves the choose screen open", () => {
-    const opened = send(
-      select(
-        withAssociation({ pr: PR, explicit: true, candidates: [PR, other] }),
-        "pr",
-      ),
-      key("p"),
-    ).model;
+    const opened = openMenu({
+      pr: PR,
+      explicit: true,
+      candidates: [PR, other],
+    }).model;
     const choosing = send(
       choose(opened, "choose").model,
       AppMessage.ChangedPrState({
@@ -712,18 +669,15 @@ describe("Refresh in the PR menu", () => {
       }),
     ).model;
     expect(choosing.prMenu?.state.screen).toBe("choose");
-    expect(commandArgs(choose(choosing, "use:7"), WRITE)).toMatchObject({
+    expect(commandArgs(choose(choosing, use(7)), WRITE)).toMatchObject({
       write: { type: "set", branch: "feature", pr: { number: 7 } },
     });
   });
 
   test("a group that gains a PR shows that PR's actions", () => {
-    const group = send(
-      select(
-        withAssociation({ pr: null, candidates: [PR, other] }),
-        "candidate-group",
-      ),
-      key("p"),
+    const group = openMenu(
+      { pr: null, candidates: [PR, other] },
+      "candidate-group",
     ).model;
     const done = finish(choose(group, "refresh"), { pr: PR });
     expect(done.model.prMenu?.state.target.kind).toBe("pr");
@@ -745,10 +699,7 @@ describe("Refresh in the PR menu", () => {
     "keeps a failed refresh visible on a %s",
     (kind) => {
       const association = { pr: null, candidates: [PR, other] };
-      const opened = send(
-        select(withAssociation(association), kind, ["candidate-group"]),
-        key("p"),
-      ).model;
+      const opened = openMenu(association, kind).model;
       const { pr } = withAssociation(association);
       const failed = {
         ...pr,
@@ -810,12 +761,7 @@ describe("a PR linked by another session", () => {
     link: { baseRepository: newer.baseRepository, number: 9 },
   });
   const open = (kind: "candidate-group" | "candidate") =>
-    send(
-      select(withAssociation({ pr: null, candidates: [PR, other] }), kind, [
-        "candidate-group",
-      ]),
-      key("p"),
-    ).model;
+    openMenu({ pr: null, candidates: [PR, other] }, kind).model;
 
   test.each([
     { name: "group actions", model: () => open("candidate-group") },
@@ -872,19 +818,29 @@ describe("a PR linked by another session", () => {
       ).toMatchObject({ write: { pr: { number } } });
   });
 
+  test("Enter cannot link the same PR number in another base repository", () => {
+    const choosing = rested(choose(open("candidate-group"), "choose").model);
+    const moved = [PR, other].map((pr) => ({ ...pr, baseRepository: "a/b" }));
+    const updated = rested(
+      send(choosing, publish({ candidates: moved })).model,
+    );
+    expect(updated.prMenu?.selected).toBe(-1);
+    expect(send(updated, key("enter")).commands).toEqual([]);
+  });
+
   test("candidate changes update the choose screen in place", () => {
     const choosing = send(
       choose(open("candidate-group"), "choose").model,
       key("down"),
     ).model;
-    expect(optionIds(choosing)).toEqual(["use:7", "use:8"]);
+    expect(optionIds(choosing)).toEqual([use(7), use(8)]);
     const updated = send(
       choosing,
       publish({ candidates: [newer, PR, other] }),
     ).model;
     expect(updated.prMenu?.state.screen).toBe("choose");
-    expect(optionIds(updated)).toEqual(["use:9", "use:7", "use:8"]);
-    expect(optionIds(updated)[updated.prMenu?.selected ?? -1]).toBe("use:8");
+    expect(optionIds(updated)).toEqual([use(9), use(7), use(8)]);
+    expect(selectedId(updated)).toBe(use(8));
   });
 });
 
@@ -919,10 +875,7 @@ describe("PR menu during refreshes", () => {
 
   test("closes when the repository is registered again", () => {
     const candidates = [PR, prFacts({ number: 8, headRefName: "feature" })];
-    const group = send(
-      select(withAssociation({ pr: null, candidates }), "candidate-group"),
-      key("p"),
-    ).model;
+    const group = openMenu({ pr: null, candidates }, "candidate-group").model;
     const again = receivedRepos([
       { ...repo(), id: RegistrationId("registration-2") },
     ]);
@@ -1009,15 +962,13 @@ describe("PR menu during refreshes", () => {
       const submitting = choose(confirmMenu(), "confirm");
       const waiting = send(submitting.model, message()).model;
       expect(waiting.prMenu?.state.screen).toBe("submitting");
-      const done = send(
-        waiting,
-        AppMessage.CompletedMerge({
-          token: tokenOf(submitting, SUBMIT),
-          repoPath: REPO,
-          outcome: null,
+      const done = completeMerge(
+        submitting,
+        {
           error: "routing changed",
           changed: snapshot({ methods: ["MERGE"] }),
-        }),
+        },
+        waiting,
       ).model;
       expect(done.prMenu).toBeNull();
       expect(done.actionError?.message).toContain(NOTHING);
@@ -1065,9 +1016,10 @@ describe("PR menu during refreshes", () => {
       expect(closed.expandedWorkspaceKeys).toContain(closed.mode.workspaceKey);
   });
 
-  test("a finished client move leaves an open menu in place", () => {
-    const base = withAssociation({ pr: PR });
-    const model = loaded([repo(["main", "feature", "other"])], { pr: base.pr });
+  /** A close whose dialog went away with its checkout before the client moved. */
+  function vanishedClose() {
+    const { pr } = withAssociation({ pr: PR });
+    const model = loaded([repo(["main", "feature", "other"])], { pr });
     const closing = send(model, ...keys("down", "down", "down", "c", "enter"));
     const [id] = closing.model.lifecycle.keys();
     if (!id) throw new Error("no lifecycle entry");
@@ -1076,13 +1028,29 @@ describe("PR menu during refreshes", () => {
       receivedRepos([repo(["main", "feature"])]),
       ...keys("up", "up", "up", "up"),
     ).model;
-    const opened = send(select(vanished, "pr"), key("p")).model;
+    return { vanished, moved: AppMessage.MovedClientAway({ key: id }) };
+  }
+
+  test("a finished client move leaves an open menu in place", () => {
+    const { vanished, moved } = vanishedClose();
+    const opened = send(select(vanished, "pr"), key("p"), moved).model;
     expect(opened.mode.type).toBe("PrMenu");
-    const moved = send(opened, AppMessage.MovedClientAway({ key: id })).model;
-    expect(moved.mode.type).toBe("PrMenu");
-    const again = send(moved, key("escape"), key("p"));
+    const again = send(opened, key("escape"), key("p"));
     expect(again.model.mode.type).toBe("PrMenu");
     expect(commandNames(again)).toEqual([FETCH]);
+  });
+
+  test.each([
+    ["?", "Shortcuts"],
+    ["/", "Search"],
+    ["o", "OpenModal"],
+    ["a", "AddProjectModal"],
+    ["down", "Navigate"],
+  ])("a finished client move after %s leaves %s open", (name, type) => {
+    const { vanished, moved } = vanishedClose();
+    const opened = send(vanished, key(name)).model;
+    expect(opened.mode.type).toBe(type);
+    expect(send(opened, moved).model.mode.type).toBe(type);
   });
 
   test("shows the PR row when it was scrolled above the viewport", () => {
@@ -1116,17 +1084,16 @@ describe("PR associations from the menu", () => {
   const other = prFacts({ number: 8, headRefName: "feature" });
 
   test("a candidate group chooses a PR to associate", () => {
-    const model = select(
-      withAssociation({ pr: null, candidates: [PR, other] }),
+    const opened = openMenu(
+      { pr: null, candidates: [PR, other] },
       "candidate-group",
     );
-    const opened = send(model, key("p"));
     expect(commandNames(opened)).toEqual([]);
     expect(optionIds(opened.model)).toEqual(["choose", "refresh"]);
     const choosing = choose(opened.model, "choose").model;
-    expect(prMenuTitle(choosing.prMenu?.state ?? null)).toBe("Choose PR");
-    expect(optionIds(choosing)).toEqual(["use:7", "use:8"]);
-    const written = choose(choosing, "use:8");
+    expect(title(choosing)).toBe("Choose PR");
+    expect(optionIds(choosing)).toEqual([use(7), use(8)]);
+    const written = choose(choosing, use(8));
     expect(written.model.prMenu).toBeNull();
     expect(written.model.work).toBe(1);
     expect(commandArgs(written, WRITE)).toEqual({
@@ -1142,12 +1109,10 @@ describe("PR associations from the menu", () => {
   });
 
   test("a candidate row can be used, opened in GitHub, or refreshed", () => {
-    const model = select(
-      withAssociation({ pr: null, candidates: [PR, other] }),
+    const opened = openMenu(
+      { pr: null, candidates: [PR, other] },
       "candidate",
-      ["candidate-group"],
-    );
-    const opened = send(model, key("p")).model;
+    ).model;
     expect(optionIds(opened)).toEqual(["use", "open", "refresh"]);
     expect(commandArgs(choose(opened, "use"), WRITE)).toMatchObject({
       write: { type: "set", pr: PR },
@@ -1165,11 +1130,10 @@ describe("PR associations from the menu", () => {
   });
 
   test("a saved link without facts or candidates can be cleared offline", () => {
-    const selected = select(
-      withAssociation({ pr: null, explicit: true }),
+    const opened = openMenu(
+      { pr: null, explicit: true },
       "candidate-group",
-    );
-    const opened = send(selected, key("p")).model;
+    ).model;
     expect(optionIds(opened)).toEqual(["refresh", "clear"]);
     expect(commandArgs(choose(opened, "clear"), WRITE)).toMatchObject({
       write: {
@@ -1182,13 +1146,14 @@ describe("PR associations from the menu", () => {
     });
   });
 
+  test("a linked PR without candidates has nothing to change to", () => {
+    const opened = openMenu({ pr: PR, explicit: true }).model;
+    expect(optionIds(opened)).toEqual(["checking", "open", "refresh", "clear"]);
+  });
+
   test("an explicit association offers Change and Clear", () => {
     const opened = readyMenu(snapshot(), true);
-    expect(
-      prMenuOptions(opened.prMenu?.state ?? null).find(
-        (option) => option.id === "choose",
-      )?.label,
-    ).toBe("Change PR…");
+    expect(option(opened, "choose")?.label).toBe("Change PR…");
     const cleared = choose(opened, "clear");
     expect(cleared.model.prMenu).toBeNull();
     expect(commandArgs(cleared, WRITE)).toEqual({
@@ -1208,12 +1173,10 @@ describe("PR associations from the menu", () => {
   test.each(["set", "clear"])(
     "a failed %s write is shown after the menu closes",
     (action) => {
-      const candidate = select(
-        withAssociation({ pr: null, candidates: [PR], explicit: true }),
+      const opened = openMenu(
+        { pr: null, candidates: [PR], explicit: true },
         "candidate",
-        ["candidate-group"],
-      );
-      const opened = send(candidate, key("p")).model;
+      ).model;
       const written = choose(opened, action === "set" ? "use" : "clear").model;
       const failed = send(
         written,
@@ -1240,14 +1203,10 @@ describe("quit with PR work in flight", () => {
       expect(commandNames(quitting)).not.toContain(QUIT);
       // Choices made after quit cannot submit again.
       expect(commandNames(send(quitting.model, key("enter")))).toEqual([]);
-      const done = send(
+      const done = completeMerge(
+        submitting,
+        { outcome, error },
         quitting.model,
-        AppMessage.CompletedMerge({
-          token: tokenOf(submitting, SUBMIT),
-          repoPath: REPO,
-          outcome,
-          error,
-        }),
       );
       expect(done.model.reports).toEqual([report]);
       expect(commandNames(done)).toEqual([QUIT]);
@@ -1266,12 +1225,10 @@ describe("quit with PR work in flight", () => {
   ])(
     "drains a $action association write (error: $error) and reports after exit",
     ({ action, error, report }) => {
-      const candidate = select(
-        withAssociation({ pr: null, candidates: [PR], explicit: true }),
+      const opened = openMenu(
+        { pr: null, candidates: [PR], explicit: true },
         "candidate",
-        ["candidate-group"],
-      );
-      const opened = send(candidate, key("p")).model;
+      ).model;
       const written = choose(opened, action === "set" ? "use" : "clear");
       const { outcome } = commandArgs<{ outcome: string }>(written, WRITE);
       const quitting = send(written.model, key("c", { ctrl: true }));

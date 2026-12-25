@@ -1,4 +1,5 @@
 import type { WorkspaceIdentityKey } from "../../services/identities";
+import { associatedPr } from "../../services/pr-cache-service";
 import type { PrFacts } from "../../services/pr-model";
 import {
   agentConfirmationLayout,
@@ -84,12 +85,10 @@ const detachedPaths = memo(detachedPathsWithSharedNames);
 const panesFor = memo(workspacePaneMap);
 const prDataFor = memo((associations: AppModel["pr"]["associations"]) => {
   const data = new Map<WorkspaceIdentityKey, PrFacts>();
-  for (const [key, entry] of associations)
-    if (entry.pr)
-      data.set(key, {
-        ...entry.pr,
-        lastError: entry.lastError ?? entry.pr.lastError,
-      });
+  for (const [key, entry] of associations) {
+    const pr = associatedPr(entry);
+    if (pr) data.set(key, pr);
+  }
   return data;
 });
 // Expiry uses the latest raw timestamps. Only the view can reuse older observations.
@@ -377,7 +376,11 @@ function compute(model: AppModel): Derived {
       agentConfirmation,
       openMenu && prMenu
         ? {
-            anchor: openMenu.anchor,
+            workspace: openMenu.anchor.workspace,
+            pr:
+              openMenu.state.target.kind === "pr"
+                ? openMenu.state.target.pr
+                : undefined,
             count: prMenu.count,
             contextRows: menuContextRows,
           }
@@ -394,7 +397,9 @@ function deriveAgentView(
   viewportRows: number,
   mode: AgentConfirmMode | null,
   menu: {
-    anchor: PrMenuAnchor;
+    workspace: PrMenuAnchor["workspace"];
+    /** Shown when the Workspace is gone from the PR data. */
+    pr: PrFacts | undefined;
     count: number;
     contextRows: number;
   } | null,
@@ -430,8 +435,8 @@ function deriveAgentView(
     : null;
   let dialog: InlineDialog | null = confirmation;
   if (menu && model.agentsView) {
-    const { workspace } = menu.anchor;
-    const pr = prData.get(worktreeExpansionKey(workspace)) ?? workspace.pr;
+    const { workspace } = menu;
+    const pr = prData.get(worktreeExpansionKey(workspace)) ?? menu.pr;
     const retained = retainWorkspaceHeader(rows, model.repos, {
       ...workspace,
       ...(pr ? { pr } : {}),

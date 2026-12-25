@@ -58,7 +58,7 @@ export interface PrMenuLayout {
 
 const MAX_WIDTH = 70;
 const WARNINGS = new Set(["notice", "blocked", "requests", "unavailable"]);
-const MUTED = new Set(["head", "description", "refreshing", "hint"]);
+const MUTED = new Set(["head", "description", "checking", "hint"]);
 
 const isStatus = ({ id }: PrMenuRow) =>
   id === "notice" || id === "blocked" || id === "unavailable";
@@ -120,7 +120,7 @@ function pinnedRows(rows: PrMenuRow[], room: number, available: number) {
 function fitRows(
   rows: PrMenuRow[],
   room: number,
-  focus: string,
+  focus: string | undefined,
   available: number,
 ): PrMenuRow[] {
   const fitted = [...rows];
@@ -155,7 +155,6 @@ export function prMenuLayout(
   maxRows: number,
 ): PrMenuLayout {
   const options = prMenuOptions(state);
-  const confirming = state.screen === "confirm";
   const width = Math.min(terminalWidth, MAX_WIDTH);
   // Lists reserve two cells for the selection marker.
   const list = state.screen === "actions" || state.screen === "choose";
@@ -166,16 +165,18 @@ export function prMenuLayout(
   const methods = options.filter(isMethod);
   const horizontal =
     displayWidth(methods.map((method) => method.label).join("  ")) <= available;
-  const isSelected = (option: PrMenuOption, index: number) =>
-    confirming
-      ? state.route === "direct" && option.id === `method:${state.method}`
-      : index === selected && !option.disabled;
+  const chosenId =
+    state.screen !== "confirm"
+      ? options[selected]?.id
+      : state.route === "direct"
+        ? `method:${state.method}`
+        : undefined;
 
   const rows: PrMenuRow[] = [];
   let methodCells: PrMenuCell[] | undefined;
   for (const [index, option] of options.entries()) {
     const { id } = option;
-    const chosen = isSelected(option, index);
+    const chosen = id === chosenId && !option.disabled;
     const cell = {
       index,
       progress: option.progress === true,
@@ -191,12 +192,11 @@ export function prMenuLayout(
       disabled: option.disabled === true,
     };
     if (horizontal && isMethod(option)) {
-      const method = { ...cell, key: id, text: option.label };
-      if (methodCells) methodCells.push({ ...method, prefix: "" });
-      else {
-        methodCells = [{ ...method, prefix: indent }];
+      if (!methodCells) {
+        methodCells = [];
         rows.push({ id: "methods", cells: methodCells });
       }
+      methodCells.push({ ...cell, key: id, prefix: "", text: option.label });
       continue;
     }
     const prefix = chosen && list ? "▸ " : indent;
@@ -236,16 +236,10 @@ export function prMenuLayout(
   const split = confirm !== undefined && !fits(confirm, 1);
   const stacked = split && rows.length + 4 <= maxRows;
   const chrome = showActions ? (stacked ? 4 : 3) : 2;
-  const focus =
-    state.screen === "confirm" && state.route === "direct"
-      ? horizontal
-        ? "methods"
-        : `method:${state.method}`
-      : (options[selected]?.id ?? "");
   const visible = fitRows(
     rows,
     Math.max(1, maxRows - chrome),
-    focus,
+    methodCells ? "methods" : chosenId,
     available,
   );
   const spaced = Boolean(showActions) && visible.length + chrome < maxRows;

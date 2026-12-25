@@ -19,7 +19,6 @@ import { AppMessage } from "../../../src/tui/app/messages";
 import type { AppModel } from "../../../src/tui/app/model";
 import type { OperationRequest } from "../../../src/tui/app/operations";
 import { workspaceIdentityKey } from "../../../src/tui/lifecycle";
-import { prMenuOptions } from "../../../src/tui/pr-actions";
 import { buildTreeItems, buildTreeRows } from "../../../src/tui/tree-helpers";
 import { prFacts } from "../../helpers/pr";
 import {
@@ -407,9 +406,7 @@ describe("agent PR menu", () => {
   test("scrolling cannot bypass the merge double-click guard", () => {
     const confirming = review(menuFor(withAgentPr(agents(), pr)));
     const actions = send(confirming, key("escape")).model;
-    const index = prMenuOptions(actions.prMenu?.state ?? null).findIndex(
-      ({ id }) => id === "merge",
-    );
+    const index = actions.prMenu?.selected ?? -1;
     const scrolled = send(
       actions,
       AppMessage.ClickedPrMenuOption({ index }),
@@ -495,6 +492,28 @@ describe("agent PR menu", () => {
     expect(around(merged)[0]).toMatchObject({
       workspace: { pr: { state: "MERGED" } },
     });
+  });
+
+  test("a retained header drops a PR that Refresh finds unlinked", () => {
+    const linked = withAgentPr(agents(), pr);
+    const opened = menuFor(linked).model;
+    const exited = send(
+      opened,
+      observed(changed(defaultFixture(), "%3", "exits")),
+      key("down"),
+      key("down"),
+      key("enter"),
+    ).model;
+    expect(exited.prMenu?.state).toMatchObject({ refreshing: true });
+    expect(around(exited)[0]).toMatchObject({ workspace: { pr } });
+    const unlinked = send(
+      exited,
+      AppMessage.ChangedPrState({
+        state: { ...linked.pr, associations: new Map() },
+      }),
+    ).model;
+    expect(around(unlinked)[0]).toMatchObject({ kind: "workspace" });
+    expect(around(unlinked)[0]).not.toHaveProperty("workspace.pr");
   });
 
   test("closing returns to an independently scrolled list", () => {

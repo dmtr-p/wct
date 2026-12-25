@@ -54,6 +54,13 @@ export const WorkspacePrEntry = Schema.Struct({
 });
 export type WorkspacePrEntry = typeof WorkspacePrEntry.Type;
 
+/** The entry's PR with the latest refresh error for either of them. */
+export const associatedPr = ({
+  pr,
+  lastError,
+}: WorkspacePrEntry): PrFacts | null =>
+  pr && { ...pr, lastError: lastError ?? pr.lastError };
+
 export interface WorkspacePrInput {
   branch: string;
   explicit: ExplicitPrAssociation | null;

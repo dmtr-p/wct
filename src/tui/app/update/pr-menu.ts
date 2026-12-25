@@ -1,4 +1,4 @@
-import type { WorkspaceIdentityKey } from "../../../services/identities";
+import { associatedPr } from "../../../services/pr-cache-service";
 import {
   mergeBlocker,
   mergeEligibility,
@@ -15,6 +15,7 @@ import {
   type PrMenuOption,
   prMenuOptions,
   type PrMenuState,
+  usePrOptionId,
 } from "../../pr-actions";
 import type { PrMenuAnchor } from "../../pr-menu-layout";
 import { resolveWorktreeTarget, treeItemId } from "../../tree-helpers";
@@ -47,9 +48,8 @@ import { type Handlers, to, type Transition } from "./transition";
  * The first option that can be chosen, or one in progress. A menu waiting for
  * its merge check starts there, so the selection never moves between actions.
  */
-function firstOption(state: PrMenuState): number {
-  return Math.max(0, prMenuOptions(state).findIndex(isSelectable));
-}
+const firstOption = (options: readonly PrMenuOption[]) =>
+  Math.max(0, options.findIndex(isSelectable));
 
 const isSelectable = ({ disabled, progress }: PrMenuOption) =>
   !disabled || progress === true;
@@ -72,6 +72,11 @@ function keepSelection(
   return option && isSelectable(option) ? index : undefined;
 }
 
+/**
+ * Show `state` in the open menu. A request needs a new token, which is always
+ * the model's next id: a result for a dismissed menu then never matches a menu
+ * opened later.
+ */
 function withMenu(
   model: AppModel,
   state: PrMenuState,
@@ -80,28 +85,20 @@ function withMenu(
   const previous = model.prMenu;
   if (!previous) return model;
   const sameScreen = previous.state.screen === state.screen;
-  const selected = sameScreen
-    ? (keepSelection(previous, prMenuOptions(state)) ?? firstOption(state))
-    : firstOption(state);
+  const options = prMenuOptions(state);
+  const kept = sameScreen ? keepSelection(previous, options) : undefined;
   return {
     ...model,
-    nextId:
-      token === undefined ? model.nextId : Math.max(model.nextId, token + 1),
+    nextId: token === undefined ? model.nextId : token + 1,
     prMenu: {
       ...previous,
       state,
       hovered: sameScreen ? previous.hovered : null,
-      selected,
+      selected: kept ?? firstOption(options),
       token: token ?? previous.token,
     },
   };
 }
-
-/**
- * Request tokens come from the model-wide id counter, so a result for a
- * dismissed menu never matches a menu opened later.
- */
-const nextToken = (model: AppModel) => model.nextId;
 
 /** The actions screen for a target, and the merge rule lookup it needs. */
 function actionsScreen(target: PrActionTarget, token: number) {
@@ -113,7 +110,7 @@ function actionsScreen(target: PrActionTarget, token: number) {
           target,
           mergeCheck: blocker
             ? { status: "blocked", reason: blocker }
-            : { status: "refreshing" },
+            : { status: "checking" },
         }
       : { screen: "actions", target };
   return {
@@ -137,7 +134,7 @@ function openPrMenu(
   anchor: PrMenuAnchor,
 ): Transition {
   if (model.prMenu?.state.screen === "submitting") return to(model);
-  const token = nextToken(model);
+  const token = model.nextId;
   const { state, commands } = actionsScreen(target, token);
   const captured = model.agentsView ? model : capturePosition(model, "pr-menu");
   const opened = withMode(
@@ -148,7 +145,7 @@ function openPrMenu(
       prMenu: {
         state,
         anchor,
-        selected: firstOption(state),
+        selected: firstOption(prMenuOptions(state)),
         hovered: null,
         pauses: { enter: null, click: null },
         token,
@@ -176,19 +173,6 @@ export function dismissPrMenu(model: AppModel): AppModel {
       }
     : restorePosition(model, "pr-menu", "current");
   return withMode({ ...restored, prMenu: null }, model.returnModes.prMenu);
-}
-
-function refreshingScreen(
-  target: PrActionTarget,
-): Extract<PrMenuState, { screen: "actions" }> {
-  return target.kind === "pr"
-    ? {
-        screen: "actions",
-        target,
-        refreshing: true,
-        mergeCheck: { status: "refreshing" },
-      }
-    : { screen: "actions", target, refreshing: true };
 }
 
 /** Follow PR data published while the menu is open. */
@@ -226,32 +210,40 @@ function followAssociation(
   state: PrMenuState,
 ): Transition {
   // Another session saved a link. Show it instead of offering to replace it.
-  const { repoPath, branch } = state.target;
-  const key = workspaceIdentityKey(repoPath, branch);
-  const link = linkId(model, key);
-  const relinked = link !== undefined && link !== linkId(previous, key);
+  const link = linkIdentity(model, state.target);
+  const relinked =
+    link !== undefined && link !== linkIdentity(previous, state.target);
   const target = refreshedTarget(model, state.target, relinked);
-  // The row can change before the refresh ends, so its actions change too.
-  if (state.screen === "actions" && state.refreshing)
-    return to(withMenu(model, refreshingScreen(target)));
-  if (state.screen === "choose" && !relinked)
-    return to(withMenu(model, { screen: "choose", target }));
-  // `isPrMenuObsolete` closes the screens that act on a replaced PR.
-  if (
-    state.screen !== "choose" &&
-    (state.screen !== "actions" || "mergeCheck" in state)
-  )
-    return to(model);
-  if (state.screen === "actions" && target.kind !== "pr")
-    return to(withMenu(model, { ...state, target }));
-  const token = nextToken(model);
+  switch (state.screen) {
+    // `isPrMenuObsolete` closes the screens that act on a replaced PR.
+    case "confirm":
+    case "submitting":
+      return to(model);
+    case "choose":
+      if (!relinked) return to(withMenu(model, { screen: "choose", target }));
+      break;
+    case "actions":
+      // The row can change before the refresh ends, so its actions change too.
+      if (state.refreshing) return to(withMenu(model, { ...state, target }));
+      if (state.mergeCheck) return to(model);
+      if (target.kind !== "pr")
+        return to(withMenu(model, { ...state, target }));
+  }
+  const token = model.nextId;
   const screen = actionsScreen(target, token);
   return to(withMenu(model, screen.state, { token }), ...screen.commands);
 }
 
-function linkId(model: AppModel, key: WorkspaceIdentityKey) {
-  const link = model.pr.associations.get(key)?.link;
-  return link && `${link.baseRepository.toLowerCase()}#${link.number}`;
+type WorkspaceBranch = Pick<PrActionTarget, "repoPath" | "branch">;
+
+const associationFor = (
+  model: AppModel,
+  { repoPath, branch }: WorkspaceBranch,
+) => model.pr.associations.get(workspaceIdentityKey(repoPath, branch));
+
+function linkIdentity(model: AppModel, workspace: WorkspaceBranch) {
+  const link = associationFor(model, workspace)?.link;
+  return link && prIdentity(link);
 }
 
 /** Whether the menu's checkout is gone or no longer has the menu's PR. */
@@ -272,28 +264,31 @@ export function isPrMenuObsolete(model: AppModel): boolean {
     (state.screen === "actions" && state.refreshing)
   )
     return false;
-  const association = model.pr.associations.get(
-    workspaceIdentityKey(target.repoPath, target.branch),
-  );
+  const association = associationFor(model, target);
   if (!association) return !repo?.error;
   return (
     !association.pr || prIdentity(association.pr) !== prIdentity(target.pr)
   );
 }
 
-function associationTarget(model: AppModel, repo: RepoInfo, branch: string) {
-  const association = model.pr.associations.get(
-    workspaceIdentityKey(repo.repoPath, branch),
-  );
+/** The Workspace's PR, or its candidates when none is linked. */
+function workspaceTarget(
+  model: AppModel,
+  { id, repoPath }: RepoInfo,
+  branch: string,
+): PrActionTarget {
+  const association = associationFor(model, { repoPath, branch });
+  const pr = association && associatedPr(association);
   return {
-    registrationId: repo.id,
-    repoPath: repo.repoPath,
+    registrationId: id,
+    repoPath,
     branch,
     candidates: association?.candidates ?? [],
     explicit: association?.explicit === true,
     clearTarget: association?.link
-      ? { registrationId: repo.id, link: association.link }
+      ? { registrationId: id, link: association.link }
       : undefined,
+    ...(pr ? { kind: "pr", pr } : { kind: "group" }),
   };
 }
 
@@ -308,54 +303,36 @@ function refreshedTarget(
 ): PrActionTarget {
   const { repoPath, branch } = previous;
   const repo = model.repos.find((item) => item.repoPath === repoPath);
-  const association = model.pr.associations.get(
-    workspaceIdentityKey(repoPath, branch),
-  );
-  if (repo?.id !== previous.registrationId || (!association && repo.error))
+  if (
+    repo?.id !== previous.registrationId ||
+    (repo.error && !associationFor(model, previous))
+  )
     return previous;
-  const target = associationTarget(model, repo, branch);
-  const linked = association?.pr;
+  const target = workspaceTarget(model, repo, branch);
+  if (previous.kind !== "candidate" || relinked) return target;
   const isPrevious = (pr: PrFacts) =>
-    previous.kind !== "group" && prIdentity(pr) === prIdentity(previous.pr);
-  const keepCandidate = previous.kind === "candidate" && !relinked;
-  if (linked && (!keepCandidate || isPrevious(linked)))
-    return {
-      ...target,
-      kind: "pr",
-      pr: { ...linked, lastError: association.lastError ?? linked.lastError },
-    };
-  return keepCandidate
-    ? {
+    prIdentity(pr) === prIdentity(previous.pr);
+  return target.kind === "pr" && isPrevious(target.pr)
+    ? target
+    : {
         ...target,
         kind: "candidate",
         pr: target.candidates.find(isPrevious) ?? previous.pr,
-      }
-    : { ...target, kind: "group" };
+      };
 }
 
-/** Agents share their Workspace's PR, or its candidates when none is linked. */
 export function openPrActionsForAgent(
   model: AppModel,
   item: AgentListItem,
 ): Transition {
-  const repo = model.repos.find(
-    (candidate) => candidate.repoPath === item.repoPath,
-  );
-  if (!repo || item.isDetached) return to(model);
-  const { project, repoPath, worktreePath, branch, pr } = item;
-  const anchor = {
-    workspace: {
-      project,
-      repoPath,
-      worktreePath,
-      branch,
-      ...(pr ? { pr } : {}),
-    },
-  };
-  const target = associationTarget(model, repo, branch);
-  if (pr) return openPrMenu(model, { ...target, kind: "pr", pr }, anchor);
-  return target.candidates.length > 0 || target.clearTarget
-    ? openPrMenu(model, { ...target, kind: "group" }, anchor)
+  const { project, repoPath, worktreePath, branch, isDetached } = item;
+  const repo = model.repos.find((candidate) => candidate.repoPath === repoPath);
+  if (!repo || isDetached) return to(model);
+  const target = workspaceTarget(model, repo, branch);
+  return target.kind === "pr" || target.candidates.length || target.clearTarget
+    ? openPrMenu(model, target, {
+        workspace: { project, repoPath, worktreePath, branch },
+      })
     : to(model);
 }
 
@@ -363,56 +340,46 @@ export function openPrActionsForItem(
   model: AppModel,
   item: Extract<TreeItem, { type: "detail" }>,
 ): Transition {
-  const relevant = [
-    "pr",
-    "pr-title",
-    "pr-fact",
-    "candidate-group",
-    "candidate",
-  ].includes(item.detailKind);
-  if (!relevant) return to(model);
-  const { filteredRepos, treeItems } = derive(model);
+  const { filteredRepos } = derive(model);
   const repo = filteredRepos[item.repoIndex];
   const wt = repo?.worktrees[item.worktreeIndex];
   if (!repo || !wt) return to(model);
-  const target = associationTarget(model, repo, wt.branch);
+  const target = itemTarget(item, workspaceTarget(model, repo, wt.branch));
+  if (!target) return to(model);
   const itemId = treeItemId(item, filteredRepos);
-  const anchor: PrMenuAnchor = {
+  return openPrMenu(model, target, {
     workspace: {
       project: repo.project,
       ...worktreeLifecycleTarget(repo.repoPath, wt),
     },
     ...(itemId ? { itemId } : {}),
-  };
-  if (item.detailKind === "candidate-group")
-    return openPrMenu(model, { ...target, kind: "group" }, anchor);
-  if (
-    item.detailKind === "candidate" ||
-    (item.detailKind === "pr-fact" && item.meta.factKey === "newer")
-  ) {
-    const pr =
-      item.detailKind === "candidate" ? item.meta.pr : item.meta.candidate;
-    return pr
-      ? openPrMenu(model, { ...target, kind: "candidate", pr }, anchor)
-      : to(model);
+  });
+}
+
+/** What a tree row acts on: its own candidate, or the PR of its Workspace. */
+function itemTarget(
+  item: Extract<TreeItem, { type: "detail" }>,
+  workspace: PrActionTarget,
+): PrActionTarget | null {
+  const candidate = (pr: PrFacts): PrActionTarget => ({
+    ...workspace,
+    kind: "candidate",
+    pr,
+  });
+  switch (item.detailKind) {
+    case "pr":
+    case "pr-title":
+    case "candidate-group":
+      return workspace;
+    case "pr-fact":
+      if (item.meta.factKey !== "newer") return workspace;
+      return item.meta.candidate ? candidate(item.meta.candidate) : null;
+    case "candidate":
+      return candidate(item.meta.pr);
+    case "pane":
+    case "pane-header":
+      return null;
   }
-  const prRow =
-    item.detailKind === "pr-title" || item.detailKind === "pr-fact"
-      ? treeItems.find(
-          (candidate) =>
-            candidate.type === "detail" &&
-            candidate.detailKind === "pr" &&
-            candidate.meta.prKey === item.meta.prKey &&
-            candidate.repoIndex === item.repoIndex &&
-            candidate.worktreeIndex === item.worktreeIndex,
-        )
-      : item;
-  if (prRow?.type !== "detail" || prRow.detailKind !== "pr") return to(model);
-  return openPrMenu(
-    model,
-    { ...target, kind: "pr", pr: prRow.meta.pr },
-    anchor,
-  );
 }
 
 export function closePrMenu(model: AppModel): AppModel {
@@ -427,121 +394,117 @@ export function closePrMenu(model: AppModel): AppModel {
   return dismissPrMenu(model);
 }
 
-function writeAssociation(
+const writeAssociation = (
   model: AppModel,
   write: AssociationWrite,
   outcome: string,
-): Transition {
-  if (model.quitting) return to(model);
-  return to(beginWork(model), WritePrAssociation.make({ write, outcome }));
-}
+) =>
+  to(
+    beginWork(closePrMenu(model)),
+    WritePrAssociation.make({ write, outcome }),
+  );
 
+/** Run an enabled option. */
 function choosePrMenuOption(model: AppModel, id: string): Transition {
   const menu = model.prMenu?.state;
   if (model.quitting || !menu || menu.screen === "submitting") return to(model);
-  if (
-    !prMenuOptions(menu).some((option) => option.id === id && !option.disabled)
-  )
-    return to(model);
   const { target } = menu;
   if (menu.screen === "confirm") {
-    if (menu.route === "direct") {
-      const method = menu.snapshot.methods?.find((m) => id === `method:${m}`);
-      if (method) return to(withMenu(model, { ...menu, method }));
-    }
-    return to(model);
+    if (menu.route === "queue") return to(model);
+    const method = menu.snapshot.methods?.find((m) => id === `method:${m}`);
+    return to(method ? withMenu(model, { ...menu, method }) : model);
   }
-  if (
-    menu.screen === "actions" &&
-    "mergeCheck" in menu &&
-    menu.mergeCheck.status === "ready"
-  ) {
-    const snapshot = menu.mergeCheck.snapshot;
-    const eligibility = mergeEligibility(snapshot);
-    if (id === "merge" && eligibility.route === "direct") {
-      const [method] = eligibility.methods;
-      if (method)
-        return to(
-          withMenu(model, {
-            screen: "confirm",
-            target: menu.target,
-            route: "direct",
-            snapshot,
-            method,
-          }),
-        );
-    }
-    if (id === "queue" && eligibility.route === "queue")
+  switch (id) {
+    case "merge":
+    case "queue":
+      return to(reviewMerge(model, menu));
+    case "choose":
       return to(
-        withMenu(model, {
-          screen: "confirm",
-          target: menu.target,
-          route: "queue",
-          snapshot,
+        withMenu(model, { screen: "choose", target }, { token: model.nextId }),
+      );
+    case "open":
+      if (target.kind === "group") return to(model);
+      return to(
+        closePrMenu(model),
+        OpenPrInBrowser.make({
+          repoPath: target.repoPath,
+          number: target.pr.number,
+          ...(target.pr.url ? { url: target.pr.url } : {}),
         }),
       );
-  }
-  if (id === "choose")
-    return to(
-      withMenu(
-        model,
-        { screen: "choose", target },
-        { token: nextToken(model) },
-      ),
-    );
-  if (id === "open" && target.kind !== "group")
-    return to(
-      closePrMenu(model),
-      OpenPrInBrowser.make({
-        repoPath: target.repoPath,
-        number: target.pr.number,
-        ...(target.pr.url ? { url: target.pr.url } : {}),
-      }),
-    );
-  if (id === "refresh") {
-    // The new token drops a merge rule lookup for the old facts.
-    const token = nextToken(model);
-    return to(
-      withMenu(model, refreshingScreen(target), { token }),
-      RefreshPrMenu.make({ token, repoPath: target.repoPath }),
-    );
-  }
-  if (id === "clear") {
-    if (!target.clearTarget)
+    case "refresh": {
+      // The new token drops a merge rule lookup for the old facts.
+      const token = model.nextId;
       return to(
-        withError(
-          closePrMenu(model),
-          "Refresh before clearing the PR association.",
+        withMenu(
+          model,
+          { screen: "actions", target, refreshing: true },
+          { token },
         ),
+        RefreshPrMenu.make({ token, repoPath: target.repoPath }),
       );
-    const written = writeAssociation(
-      closePrMenu(model),
-      {
-        type: "clear",
-        repoPath: target.repoPath,
-        branch: target.branch,
-        target: target.clearTarget,
-      },
-      `Cleared PR association for '${target.branch}'`,
-    );
-    return written;
+    }
+    case "clear":
+      return target.clearTarget
+        ? writeAssociation(
+            model,
+            {
+              type: "clear",
+              repoPath: target.repoPath,
+              branch: target.branch,
+              target: target.clearTarget,
+            },
+            `Cleared PR association for '${target.branch}'`,
+          )
+        : to(
+            withError(
+              closePrMenu(model),
+              "Refresh before clearing the PR association.",
+            ),
+          );
   }
-  const selected =
+  const pr =
     id === "use" && target.kind === "candidate"
       ? target.pr
-      : target.candidates.find((pr) => `use:${pr.number}` === id);
-  if (!selected) return to(model);
+      : target.candidates.find((candidate) => usePrOptionId(candidate) === id);
+  if (!pr) return to(model);
   return writeAssociation(
-    closePrMenu(model),
+    model,
     {
       type: "set",
       registrationId: target.registrationId,
       repoPath: target.repoPath,
       branch: target.branch,
-      pr: selected,
+      pr,
     },
-    `Associated PR #${selected.number} with '${target.branch}'`,
+    `Associated PR #${pr.number} with '${target.branch}'`,
   );
+}
+
+/** Open the review for the merge route that the checked rules allow. */
+function reviewMerge(model: AppModel, menu: PrMenuState): AppModel {
+  if (menu.screen !== "actions" || !menu.mergeCheck) return model;
+  const { target, mergeCheck } = menu;
+  if (mergeCheck.status !== "ready") return model;
+  const { snapshot } = mergeCheck;
+  const eligibility = mergeEligibility(snapshot);
+  if (eligibility.route === "queue")
+    return withMenu(model, {
+      screen: "confirm",
+      target,
+      route: "queue",
+      snapshot,
+    });
+  const [method] = eligibility.route === "direct" ? eligibility.methods : [];
+  return method
+    ? withMenu(model, {
+        screen: "confirm",
+        target,
+        route: "direct",
+        snapshot,
+        method,
+      })
+    : model;
 }
 
 export function movePrMenuSelection(
@@ -585,7 +548,7 @@ function chooseSelectedPrMenuOption(model: AppModel): Transition {
 function confirmPrMerge(model: AppModel): Transition {
   const menu = model.prMenu?.state;
   if (model.quitting || menu?.screen !== "confirm") return to(model);
-  const token = nextToken(model);
+  const token = model.nextId;
   return to(
     beginWork(
       withMenu(
@@ -676,9 +639,8 @@ export const prMenuHandlers = {
       !menu ||
       menu.token !== token ||
       menu.state.screen !== "actions" ||
-      menu.state.target.kind !== "pr" ||
-      !("mergeCheck" in menu.state) ||
-      menu.state.mergeCheck.status !== "refreshing"
+      !menu.state.mergeCheck ||
+      menu.state.mergeCheck.status !== "checking"
     )
       return model;
     return withMenu(model, {
@@ -699,18 +661,14 @@ export const prMenuHandlers = {
     const next = state
       ? { ...model, pr: prStateForRepositories(state, model.repos) }
       : model;
-    const { repoPath, branch } = menu.state.target;
-    const key = workspaceIdentityKey(repoPath, branch);
-    const checkToken = nextToken(next);
-    const screen = actionsScreen(
-      refreshedTarget(next, menu.state.target),
-      checkToken,
-    );
+    const { target } = menu.state;
+    const checkToken = next.nextId;
+    const screen = actionsScreen(refreshedTarget(next, target), checkToken);
     // The repository error can come from another Workspace.
-    const association = next.pr.associations.get(key);
+    const association = associationFor(next, target);
     const error = association
       ? (association.lastError ?? association.pr?.lastError)
-      : next.pr.errors.get(repoPath);
+      : next.pr.errors.get(target.repoPath);
     return to(
       withMenu(
         next,
@@ -733,10 +691,7 @@ export const prMenuHandlers = {
     const menu = model.prMenu;
     if (menu?.token !== token || menu.state.screen !== "submitting")
       return model;
-    return withMenu(model, {
-      ...menu.state,
-      phase: menu.state.route === "queue" ? "queueing" : "merging",
-    });
+    return withMenu(model, { ...menu.state, phase: "submitting" });
   },
   CompletedMerge: (model, { token, repoPath, outcome, error, changed }) => {
     let next = endWork(model);
@@ -781,16 +736,10 @@ export const prMenuHandlers = {
     if (next.quitting) return withReport(next, error ?? outcome);
     return error ? withError(next, error) : next;
   },
-  HoveredPrMenuOption: (model, { index }) => {
-    const menu = model.prMenu;
-    if (!menu || menu.hovered === index) return model;
-    const option =
-      index === null ? undefined : prMenuOptions(menu.state)[index];
-    return {
-      ...model,
-      prMenu: { ...menu, hovered: option && !option.disabled ? index : null },
-    };
-  },
+  HoveredPrMenu: (model, { target }) =>
+    model.prMenu && model.prMenu.hovered !== target
+      ? { ...model, prMenu: { ...model.prMenu, hovered: target } }
+      : model,
   ClickedPrMenuOption: (model, { index }) => {
     const menu = model.prMenu;
     const option = menu ? prMenuOptions(menu.state)[index] : undefined;
@@ -805,10 +754,6 @@ export const prMenuHandlers = {
       ? act(model)
       : actInPrMenu(model, "click", act);
   },
-  HoveredPrMenuAction: (model, { target }) =>
-    model.prMenu
-      ? { ...model, prMenu: { ...model.prMenu, hovered: target } }
-      : model,
   ClickedPrMenuAction: (model, { target }) =>
     actInPrMenu(
       model,

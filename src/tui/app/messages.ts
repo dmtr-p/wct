@@ -67,9 +67,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   ClickedConfirm: {},
   ClickedCancelConfirm: {},
-  HoveredPrMenuOption: { index: Schema.NullOr(Schema.Int) },
-  HoveredPrMenuAction: {
-    target: Schema.NullOr(Schema.Literals(["confirm", "cancel"])),
+  /** An option index or an action. */
+  HoveredPrMenu: {
+    target: Schema.NullOr(
+      Schema.Union([Schema.Int, Schema.Literals(["confirm", "cancel"])]),
+    ),
   },
   ClickedPrMenuAction: {
     target: Schema.Literals(["confirm", "cancel"]),

@@ -287,8 +287,8 @@ function prMenuBox(
     hovered: hovered === target,
     onClick: (button) =>
       button === 0 ? AppMessage.ClickedPrMenuAction({ target }) : undefined,
-    onHover: AppMessage.HoveredPrMenuAction({ target }),
-    onLeave: AppMessage.HoveredPrMenuAction({ target: null }),
+    onHover: AppMessage.HoveredPrMenu({ target }),
+    onLeave: AppMessage.HoveredPrMenu({ target: null }),
   });
   return modalBox(h, prMenuTitle(state), layout.width)
     .key("pr-menu")
@@ -335,11 +335,11 @@ function prMenuBox(
                       .style({ selectable: false })
                       .on(
                         "mouseover",
-                        AppMessage.HoveredPrMenuOption({ index }),
+                        AppMessage.HoveredPrMenu({ target: index }),
                       )
                       .on(
                         "mouseout",
-                        AppMessage.HoveredPrMenuOption({ index: null }),
+                        AppMessage.HoveredPrMenu({ target: null }),
                       )
                       .on("mousedown", (event) =>
                         event.button === 0

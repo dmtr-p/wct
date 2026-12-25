@@ -17,6 +17,7 @@ interface HydratedRegistration {
   id: RegistrationId;
   supported?: boolean;
   pending: Map<WorkspaceIdentityKey, WorkspacePrEntry>;
+  defaultBranches: Set<string>;
   branches: Map<string, "hydrated" | "suppressed" | "unreadDefault">;
   openPrs: boolean;
   base?: string;
@@ -172,8 +173,7 @@ export function makePrHydration(
     registration.supported = supported;
     if (!supported) {
       registration.pending.clear();
-      for (const [branch, status] of registration.branches)
-        if (status === "hydrated") registration.branches.delete(branch);
+      registration.branches.clear();
       registration.openPrs = false;
       registration.cachedChoices = undefined;
       registration.base = undefined;
@@ -234,6 +234,7 @@ export function makePrHydration(
               : {
                   id: repo.id,
                   branches: new Map(),
+                  defaultBranches: new Set(),
                   pending: new Map(),
                   openPrs: false,
                 };
@@ -269,7 +270,9 @@ export function makePrHydration(
             branches,
             entries,
           } = read;
-          // A support check can finish while the SQLite read is in progress.
+          // Losing remote support resets cache reads, but a former default
+          // still needs a verified Push Destination when support returns.
+          if (defaultBranch) registration.defaultBranches.add(defaultBranch);
           if (registration.supported === false) continue;
           if (registration.pending.size) {
             const present = new Set(
@@ -294,10 +297,9 @@ export function makePrHydration(
             const key = workspaceIdentityKey(repoPath, branch);
             if (linkWrites.has(key)) continue;
             const existing = (associations ?? state.associations).get(key);
-            const status = registration.branches.get(branch);
             const formerDefault =
               branch !== defaultBranch &&
-              (status === "suppressed" || status === "unreadDefault");
+              registration.defaultBranches.has(branch);
             if (
               existing &&
               (!formerDefault ||

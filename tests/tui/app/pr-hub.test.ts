@@ -1481,6 +1481,43 @@ describe("PrHub discovery", () => {
     },
   );
 
+  test.each(["before", "during"])(
+    "rechecks a branch that stopped being the default %s loss of GitHub support",
+    async (when) => {
+      const project = { ...repoWithMainWorktree(), defaultBranch: "feature" };
+      const identity = key(project.repoPath, "second");
+      workspaceCache.set(identity, cachedWorkspace(7, "second"));
+      destinations.set("second", {
+        repository: "other/repo",
+        branch: "second",
+      });
+      baseError = "offline";
+      const prior = { ...project, defaultBranch: "second" };
+      const hub = mount([when === "before" ? prior : project]);
+      await hub.waitForIdle();
+      if (when === "before") {
+        await hub.update([project]);
+        expect((await hub.prData()).has(identity)).toBe(false);
+      }
+      supportsRepository.mockReturnValueOnce(Effect.succeed(false));
+      await hub.refresh("manual");
+      if (when === "during") {
+        supportsRepository
+          .mockReturnValueOnce(Effect.succeed(false))
+          .mockReturnValueOnce(Effect.succeed(false));
+        await hub.update([prior]);
+        await hub.update([project]);
+      }
+      peakDestinations = 0;
+      await hub.refresh("manual");
+      expect(peakDestinations).toBeGreaterThan(0);
+      expect((await hub.prData()).has(identity)).toBe(false);
+      expect((await hub.state()).errors.get(project.repoPath)).toContain(
+        "offline",
+      );
+    },
+  );
+
   test("does not restore a former default's merged PR without a known push destination", async () => {
     const project = {
       ...repoWithMainWorktree("unknown"),

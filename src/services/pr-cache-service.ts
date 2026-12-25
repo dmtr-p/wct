@@ -109,6 +109,7 @@ export interface PrCacheServiceApi {
     repoPath: string,
     branch: string,
     association: ExplicitPrAssociation,
+    registrationId?: RegistrationId,
   ) => Effect.Effect<void, WctError>;
   clearExplicit: (
     repoPath: string,
@@ -662,9 +663,22 @@ export const livePrCacheService: PrCacheServiceApi = PrCacheService.of({
         sqlPruneWorkspaces(db, repoPath, branches),
       );
     }),
-  setExplicit: (repoPath, branch, association) =>
+  setExplicit: (repoPath, branch, association, registrationId) =>
     prCacheDb("setExplicit", (db) =>
-      sqlSetExplicit(db, repoPath, branch, association),
+      sqlOwnedWrite(db, repoPath, registrationId, () =>
+        sqlSetExplicit(db, repoPath, branch, association),
+      ),
+    ).pipe(
+      Effect.flatMap((written) =>
+        written
+          ? Effect.void
+          : Effect.fail(
+              commandError(
+                "pr_error",
+                "The repository registration changed. Choose the PR again.",
+              ),
+            ),
+      ),
     ),
   clearExplicit: (repoPath, branch, target) =>
     prCacheDb("clearExplicit", (db) =>

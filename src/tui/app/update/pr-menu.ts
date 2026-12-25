@@ -260,6 +260,7 @@ export function isPrMenuObsolete(model: AppModel): boolean {
   const { anchor, state } = model.prMenu;
   const { target } = state;
   const repo = model.repos.find((item) => item.repoPath === target.repoPath);
+  if (repo && repo.id !== target.registrationId) return true;
   // A failed scan lists no worktrees, so it says nothing about the checkout.
   if (!repo?.error && !resolveWorktreeTarget(model.repos, anchor.workspace))
     return true;
@@ -285,6 +286,7 @@ function associationTarget(model: AppModel, repo: RepoInfo, branch: string) {
     workspaceIdentityKey(repo.repoPath, branch),
   );
   return {
+    registrationId: repo.id,
     repoPath: repo.repoPath,
     branch,
     candidates: association?.candidates ?? [],
@@ -309,7 +311,8 @@ function refreshedTarget(
   const association = model.pr.associations.get(
     workspaceIdentityKey(repoPath, branch),
   );
-  if (!repo || (!association && repo.error)) return previous;
+  if (repo?.id !== previous.registrationId || (!association && repo.error))
+    return previous;
   const target = associationTarget(model, repo, branch);
   const linked = association?.pr;
   const isPrevious = (pr: PrFacts) =>
@@ -532,6 +535,7 @@ function choosePrMenuOption(model: AppModel, id: string): Transition {
     closePrMenu(model),
     {
       type: "set",
+      registrationId: target.registrationId,
       repoPath: target.repoPath,
       branch: target.branch,
       pr: selected,
@@ -609,7 +613,8 @@ type MenuInput = keyof PrMenuModel["pauses"];
 /**
  * Run an action from Enter or a click. When it changes the screen, ignore both
  * until they stop: a held Enter or a double-click would otherwise reach the new
- * screen's action, which can submit a merge.
+ * screen's action, which can submit a merge. Refresh keeps the screen but can
+ * move other actions under the pointer, so it only ignores clicks.
  */
 function actInPrMenu(
   model: AppModel,
@@ -618,28 +623,27 @@ function actInPrMenu(
 ): Transition {
   const menu = model.prMenu;
   if (!menu) return to(model);
-  if (menu.pauses[input] !== null)
-    return to({
-      ...withPause(model, input, model.nextId),
-      nextId: model.nextId + 1,
-    });
+  if (menu.pauses[input] !== null) return to(startPause(model, input));
   const next = act(model);
-  const screen = next.model.prMenu?.state.screen;
-  return screen && screen !== menu.state.screen && screen !== "submitting"
-    ? { ...next, model: pausePrMenu(next.model) }
-    : next;
+  const state = next.model.prMenu?.state;
+  if (!state || state === menu.state || state.screen === "submitting")
+    return next;
+  return {
+    ...next,
+    model:
+      state.screen === menu.state.screen
+        ? startPause(next.model, "click")
+        : pausePrMenu(next.model),
+  };
 }
 
-function pausePrMenu(model: AppModel): AppModel {
-  const { nextId, prMenu } = model;
-  return prMenu
-    ? {
-        ...model,
-        nextId: nextId + 2,
-        prMenu: { ...prMenu, pauses: { enter: nextId, click: nextId + 1 } },
-      }
-    : model;
-}
+const startPause = (model: AppModel, input: MenuInput): AppModel => ({
+  ...withPause(model, input, model.nextId),
+  nextId: model.nextId + 1,
+});
+
+const pausePrMenu = (model: AppModel) =>
+  startPause(startPause(model, "enter"), "click");
 
 function withPause(
   model: AppModel,

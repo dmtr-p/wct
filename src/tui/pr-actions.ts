@@ -1,3 +1,4 @@
+import type { RegistrationId } from "../services/identities";
 import type { ClearPrTarget } from "../services/pr-cache-service";
 import {
   MERGE_METHODS,
@@ -10,6 +11,7 @@ import type { PrFacts } from "../services/pr-model";
 import { candidatePrLabel } from "./pr-status";
 
 interface WorkspaceTarget {
+  registrationId: RegistrationId;
   repoPath: string;
   branch: string;
   candidates: PrFacts[];

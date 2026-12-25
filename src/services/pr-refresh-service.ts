@@ -97,6 +97,7 @@ export interface PrRefreshSession {
     path: string,
     branch: string,
     pr: PrFacts,
+    registrationId: RegistrationId,
   ) => Effect.Effect<void, WctError>;
   clearExplicit: (
     path: string,
@@ -1160,12 +1161,14 @@ export const makePrRefreshService = Effect.gen(function* () {
             for (const fiber of pending) yield* Fiber.await(fiber);
           }),
         refresh,
-        setExplicit: (path, branch, pr) =>
+        setExplicit: (path, branch, pr, registrationId) =>
           PrCacheService.use((s) =>
-            s.setExplicit(path, branch, {
-              baseRepository: pr.baseRepository,
-              number: pr.number,
-            }),
+            s.setExplicit(
+              path,
+              branch,
+              { baseRepository: pr.baseRepository, number: pr.number },
+              registrationId,
+            ),
           ).pipe(
             Effect.provideContext(context),
             Effect.tap(() =>

@@ -631,6 +631,31 @@ describe("Refresh in the PR menu", () => {
     expect(option(ready, "merge")).toBeDefined();
   });
 
+  test("double-clicking Refresh cannot clear a link that moves under the pointer", () => {
+    // A long merge blocker takes two rows, and its replacement takes one.
+    const opened = send(
+      select(
+        withAssociation({ pr: PR, candidates: [PR], explicit: true }),
+        "pr",
+      ),
+      key("p"),
+    );
+    const menu = send(
+      opened.model,
+      AppMessage.LoadedMergeSnapshot({
+        token: tokenOf(opened),
+        snapshot: null,
+        error: "denied",
+      }),
+    ).model;
+    const refreshing = choose(menu, "refresh").model;
+    const second = choose(refreshing, "clear", { burst: true });
+    expect(second.commands).toEqual([]);
+    expect(second.model.prMenu?.state.screen).toBe("actions");
+    // A deliberate click still works before the refresh ends.
+    expect(commandNames(choose(second.model, "clear"))).toEqual([WRITE]);
+  });
+
   test("follows a replaced, unlinked or removed PR instead of closing", () => {
     const refreshing = choose(readyMenu(), "refresh");
     // PR state is also published separately, before the refresh completes.
@@ -892,6 +917,22 @@ describe("PR menu during refreshes", () => {
       state: withAssociation({ pr, candidates }).pr,
     });
 
+  test("closes when the repository is registered again", () => {
+    const candidates = [PR, prFacts({ number: 8, headRefName: "feature" })];
+    const group = send(
+      select(withAssociation({ pr: null, candidates }), "candidate-group"),
+      key("p"),
+    ).model;
+    const again = receivedRepos([
+      { ...repo(), id: RegistrationId("registration-2") },
+    ]);
+    for (const menu of [group, choose(group, "choose").model]) {
+      const { model, commands } = send(menu, again);
+      expect(model.prMenu).toBeNull();
+      expect(commands.map(({ name }) => name)).not.toContain(WRITE);
+    }
+  });
+
   test("closes when the Workspace's PR is replaced or unlinked", () => {
     const other = prFacts({ number: 8, headRefName: "feature" });
     for (const menu of [readyMenu(), confirmMenu()]) {
@@ -1089,7 +1130,13 @@ describe("PR associations from the menu", () => {
     expect(written.model.prMenu).toBeNull();
     expect(written.model.work).toBe(1);
     expect(commandArgs(written, WRITE)).toEqual({
-      write: { type: "set", repoPath: REPO, branch: "feature", pr: other },
+      write: {
+        type: "set",
+        registrationId: repo().id,
+        repoPath: REPO,
+        branch: "feature",
+        pr: other,
+      },
       outcome: "Associated PR #8 with 'feature'",
     });
   });

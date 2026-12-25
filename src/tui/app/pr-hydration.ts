@@ -347,6 +347,9 @@ export function makePrHydration(
             );
             if (!scoped) continue;
             if (formerDefault && !scoped.explicit && scoped.pr) {
+              // A cleared link would block the restore and stay visible.
+              if (outdated && existing.explicit)
+                (associations ??= new Map(state.associations)).delete(key);
               if (registration.supported) restores.set(key, scoped);
               else branches.set(branch, "suppressed");
             } else if (!registration.supported)

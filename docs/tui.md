@@ -97,7 +97,8 @@ to change methods when several are available. Press Enter or click the named
 action to confirm, or Escape to go back. When a menu screen opens or its
 options are replaced, clicks work again once they stop for 400 ms. Enter works
 again once it stops for two seconds, or after you press an arrow key. The
-confirm label stays gray until then. This keeps a held Enter or a double-click
+confirm label stays gray until then. **Refresh** also pauses clicks, because
+it can move other actions under the pointer. This keeps a held Enter or a double-click
 from submitting a merge. The TUI verifies the PR and branch rules before
 submitting. A changed commit, new failure or different merge options require
 another review. An optional check finishing successfully can proceed without a

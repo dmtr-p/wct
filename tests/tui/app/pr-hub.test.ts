@@ -378,7 +378,11 @@ function mount(repos: RepoInfo[], prCache: PrCacheServiceApi = cache) {
     forkRefresh: (kind: RefreshKind, repoPath?: string) =>
       runtime.runFork(PrHub.use((h) => h.refresh(kind, repoPath))),
     setExplicit: (repoPath: string, branch: string, pr: PrFacts) =>
-      run(PrHub.use((h) => h.setExplicit(repoPath, branch, pr))),
+      run(
+        PrHub.use((h) =>
+          h.setExplicit(repoPath, branch, pr, RegistrationId(repoPath)),
+        ),
+      ),
     clearExplicit: (repoPath: string, branch: string) =>
       run(
         PrHub.use((h) =>
@@ -821,6 +825,35 @@ describe("PrHub hydration", () => {
       if (action === "saves") expect(recovered?.pr?.number).toBe(2);
     },
   );
+
+  test("a former default drops a link cleared during a failed inspection while offline", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const path = project.repoPath;
+    const id = key(path, "second");
+    const link = { baseRepository: base, number: 1 };
+    history = [rawPr(1)];
+    explicitCache.set(id, link);
+    workspaceCache.set(id, { ...cachedWorkspace(1), explicit: true, link });
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    const renamed = { ...project, defaultBranch: "feature" };
+    void hub.update([renamed]);
+    await hub.waitForIdle();
+    expect((await hub.state()).associations.get(id)?.link?.number).toBe(1);
+    void hub.update([
+      { ...renamed, worktrees: [], error: "Failed to inspect" },
+    ]);
+    await hub.waitForIdle();
+    explicitCache.delete(id);
+    workspaceCache.set(id, cachedWorkspace(7, "second"));
+    vi.advanceTimersByTime(31_000);
+    listError = "offline";
+    void hub.update([renamed]);
+    await hub.waitForIdle();
+    const recovered = (await hub.state()).associations.get(id);
+    expect(recovered?.link).toBeUndefined();
+    expect(recovered?.pr?.number).toBe(7);
+  });
 
   test.each([true, false])(
     "resets hydration on re-registration (observed removal: %s)",
@@ -3076,6 +3109,24 @@ describe("PrHub Explicit PR Associations", () => {
       [99],
     );
     expect(picker).not.toHaveBeenCalled();
+  });
+
+  test("saving a link checks the registration it was chosen under", async () => {
+    const setExplicit = vi.fn(cache.setExplicit);
+    const hub = mount([repo("/tmp/repo", ["feature"])], {
+      ...cache,
+      setExplicit,
+    });
+    await hub.waitForIdle();
+    const link = { baseRepository: "base/repo", number: 1 };
+    await hub.setExplicit("/tmp/repo", "feature", link as PrFacts);
+    await hub.waitForIdle();
+    expect(setExplicit).toHaveBeenCalledExactlyOnceWith(
+      "/tmp/repo",
+      "feature",
+      link,
+      RegistrationId("/tmp/repo"),
+    );
   });
 
   test("cleared external Explicit PR Associations are pruned from discovery", async () => {

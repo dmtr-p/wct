@@ -78,9 +78,9 @@ the check for the same checkout. A confirmed mismatch ends the restore.
 If a scan makes the checkout ineligible, the pending result cannot appear.
 If that scan is interrupted, the next eligible scan can recheck the match.
 
-Explicit PR Associations take precedence over automatic matches. Clearing a
-link verifies that the registration and linked PR still match the menu's
-selection. Changing or clearing a link preserves cached branch candidates
+Explicit PR Associations take precedence over automatic matches. Saving a link
+from the TUI verifies that the registration still matches the menu's. Clearing
+one also verifies the linked PR. Changing or clearing a link preserves cached branch candidates
 without restoring the previous explicit selection. See
 [PR controls](tui.md#pull-requests) for choosing and clearing links.
 

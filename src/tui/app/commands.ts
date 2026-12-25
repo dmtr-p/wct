@@ -6,6 +6,7 @@ import {
   requireGitHubRemote,
 } from "../../services/github-service";
 import {
+  RegistrationIdSchema,
   type WorkspaceIdentityKey,
   WorkspaceIdentityKeySchema,
 } from "../../services/identities";
@@ -375,6 +376,7 @@ export class RefreshPrMenu extends Command.Service<RefreshPrMenu>()(
 export const AssociationWrite = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("set"),
+    registrationId: RegistrationIdSchema,
     repoPath: Schema.String,
     branch: Schema.String,
     pr: PrFacts,
@@ -403,7 +405,12 @@ export class WritePrAssociation extends Command.Service<WritePrAssociation>()(
       (hub) =>
         ({ write, outcome }) =>
           (write.type === "set"
-            ? hub.setExplicit(write.repoPath, write.branch, write.pr)
+            ? hub.setExplicit(
+                write.repoPath,
+                write.branch,
+                write.pr,
+                write.registrationId,
+              )
             : hub.clearExplicit(write.repoPath, write.branch, write.target)
           ).pipe(
             Effect.match({

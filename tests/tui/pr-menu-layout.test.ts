@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { RegistrationId } from "../../src/services/identities";
 import type {
   AssociatedTarget,
   PrActionTarget,
@@ -11,6 +12,7 @@ import { prFacts } from "../helpers/pr";
 const pr = prFacts({ number: 7, headRefName: "feature/" + "x".repeat(60) });
 const target: AssociatedTarget = {
   kind: "pr",
+  registrationId: RegistrationId("repo"),
   repoPath: "/tmp/repo",
   branch: "feature",
   candidates: [],
@@ -125,6 +127,7 @@ describe("prMenuLayout", () => {
   test("a long candidate list scrolls to its selection", () => {
     const group: PrActionTarget = {
       kind: "group",
+      registrationId: RegistrationId("repo"),
       repoPath: "/tmp/repo",
       branch: "feature",
       explicit: false,

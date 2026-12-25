@@ -758,8 +758,9 @@ describe("PrHub hydration", () => {
         },
       ]);
       await hub.waitForIdle();
+      // A failed inspection cannot tell whether the Workspace still exists.
       expect((await hub.state()).associations.has(key(path, "feature"))).toBe(
-        false,
+        inspectionFailure,
       );
       if (!inspectionFailure) {
         // Another TUI can populate the cache after successful removal prunes it.

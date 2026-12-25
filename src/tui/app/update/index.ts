@@ -92,7 +92,8 @@ function settle(model: AppModel): Transition {
 }
 
 export function update(model: AppModel, message: AppMessage): Transition {
-  return andThen(dispatch(model, message), (next) =>
-    settle(trackPrMenuAssociation(model, next)),
+  const followed = andThen(dispatch(model, message), (next) =>
+    trackPrMenuAssociation(model, next),
   );
+  return andThen(followed, settle);
 }

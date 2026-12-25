@@ -5,6 +5,7 @@ import { describe, expect, test, vi } from "vitest";
 import { runBunPromise } from "../../../src/effect/runtime";
 import { liveGitHubService } from "../../../src/services/github-service";
 import { RegistrationId } from "../../../src/services/identities";
+import type { WorkspacePrEntry } from "../../../src/services/pr-cache-service";
 import type { MergeSnapshot } from "../../../src/services/pr-merge-service";
 import type { PrFacts } from "../../../src/services/pr-model";
 import {
@@ -669,7 +670,9 @@ describe("Refresh in the PR menu", () => {
     ).model;
     const choosing = send(
       choose(opened, "choose").model,
-      AppMessage.ChangedPrState({ state: withAssociation({ pr: other }).pr }),
+      AppMessage.ChangedPrState({
+        state: withAssociation({ pr: other, candidates: [PR, other] }).pr,
+      }),
     ).model;
     expect(choosing.prMenu?.state.screen).toBe("choose");
     expect(commandArgs(choose(choosing, "use:7"), WRITE)).toMatchObject({
@@ -708,6 +711,71 @@ describe("Refresh in the PR menu", () => {
     expect(finish({ ...refreshing, model: closed }, { pr: other }).model).toBe(
       closed,
     );
+  });
+});
+
+describe("a PR linked by another session", () => {
+  const other = prFacts({ number: 8, headRefName: "feature" });
+  const newer = prFacts({ number: 9, headRefName: "feature" });
+  const publish = (association: Partial<WorkspacePrEntry>) => {
+    const { pr } = withAssociation({ pr: null, candidates: [PR, other] });
+    return AppMessage.ChangedPrState({
+      state: {
+        ...pr,
+        associations: new Map(
+          [...pr.associations].map(([id, entry]) => [
+            id,
+            { ...entry, ...association },
+          ]),
+        ),
+      },
+    });
+  };
+  const linkNewer = publish({
+    pr: newer,
+    explicit: true,
+    link: { baseRepository: newer.baseRepository, number: 9 },
+  });
+  const open = (kind: "candidate-group" | "candidate") =>
+    send(
+      select(withAssociation({ pr: null, candidates: [PR, other] }), kind, [
+        "candidate-group",
+      ]),
+      key("p"),
+    ).model;
+
+  test.each([
+    { name: "group actions", model: () => open("candidate-group") },
+    { name: "candidate actions", model: () => open("candidate") },
+    {
+      name: "the choose screen",
+      model: () => choose(open("candidate-group"), "choose").model,
+    },
+  ])("replaces $name with the linked PR's actions", ({ model }) => {
+    const linked = send(model(), linkNewer);
+    expect(linked.model.prMenu?.state).toMatchObject({
+      screen: "actions",
+      target: { kind: "pr", explicit: true, pr: { number: 9 } },
+    });
+    expect(commandNames(linked)).toEqual([FETCH]);
+    expect(optionIds(linked.model)).toContain("choose");
+    // Enter aimed at the old candidate cannot replace the new link.
+    expect(commandNames(send(linked.model, key("enter")))).toEqual([]);
+  });
+
+  test("candidate changes update the choose screen in place", () => {
+    const choosing = send(
+      choose(open("candidate-group"), "choose").model,
+      key("down"),
+    ).model;
+    expect(optionIds(choosing)).toEqual(["use:7", "use:8"]);
+    const updated = send(
+      choosing,
+      publish({ candidates: [newer, PR, other] }),
+    ).model;
+    expect(updated.prMenu?.state.screen).toBe("choose");
+    expect(optionIds(updated)).toEqual(["use:9", "use:7", "use:8"]);
+    expect(optionIds(updated)[updated.prMenu?.selected ?? -1]).toBe("use:8");
   });
 });
 

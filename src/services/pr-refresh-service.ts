@@ -317,13 +317,15 @@ function publishWorkspaceEntries(
   repoPath: string,
   found: Map<WorkspaceIdentityKey, WorkspacePrEntry>,
   cacheError: string | null,
+  partial = false,
 ) {
   observer.associations(
     (previous) =>
       new Map(
         [...previous]
           .filter(
-            ([key]) => !key.startsWith(workspaceIdentityKey(repoPath, "")),
+            ([key]) =>
+              partial || !key.startsWith(workspaceIdentityKey(repoPath, "")),
           )
           .concat([...found]),
       ),
@@ -522,7 +524,14 @@ function reconcileWorkspaces(
         )
           found.delete(key);
       }
-      publishWorkspaceEntries(observer, repoPath, found, task.cacheError);
+      // A failed inspection lists no worktrees, so it cannot retire their PRs.
+      publishWorkspaceEntries(
+        observer,
+        repoPath,
+        found,
+        task.cacheError,
+        repo.error !== undefined,
+      );
       flight.published = repo;
       return;
     }

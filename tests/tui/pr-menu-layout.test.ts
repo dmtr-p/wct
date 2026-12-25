@@ -87,14 +87,15 @@ describe("prMenuLayout", () => {
     expect(ids).toEqual(["summary", "target", "target", "head", "methods"]);
   });
 
-  test.each([24, 70])(
+  test.each([24, 40, 70])(
     "blockers and notices stay visible in a short menu at width %i",
     (width) => {
       const state: PrMenuState = {
         screen: "actions",
         target: { ...target, explicit: true, candidates: [pr] },
         mergeCheck: { status: "blocked", reason: "changes requested" },
-        notice: "Head changed: abc1234 → def5678. Nothing submitted.",
+        notice:
+          "Nothing submitted. PR status or merge settings changed. Review again.",
       };
       const { count } = prMenuLayout(state, 0, width, 100);
       for (let max = count - 1; max >= 4; max--)
@@ -103,6 +104,10 @@ describe("prMenuLayout", () => {
           expect(layout.count).toBe(max);
           const ids = layout.rows.map((row) => row.id);
           expect(ids).toContain("notice");
+          if (max >= 5) expect(ids).toContain("blocked");
+          expect(texts(state, selected, width, max).join("\n")).toContain(
+            "Nothing submitted",
+          );
           expect(ids).toContain(
             ["blocked", "choose", "open", "refresh", "clear"][selected],
           );

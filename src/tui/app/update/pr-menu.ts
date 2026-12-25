@@ -1,3 +1,4 @@
+import type { WorkspaceIdentityKey } from "../../../services/identities";
 import {
   mergeBlocker,
   mergeEligibility,
@@ -195,10 +196,11 @@ function refreshingScreen(
 export function trackPrMenuAssociation(
   previous: AppModel,
   model: AppModel,
-): AppModel {
+): Transition {
   const menu = model.prMenu;
-  if (!menu || previous.pr === model.pr) return model;
-  const { repoPath, branch } = menu.state.target;
+  if (!menu || previous.pr === model.pr) return to(model);
+  const { state } = menu;
+  const { repoPath, branch } = state.target;
   const key = workspaceIdentityKey(repoPath, branch);
   const removed =
     previous.pr.associations.has(key) &&
@@ -207,15 +209,32 @@ export function trackPrMenuAssociation(
   const next = removed
     ? { ...model, prMenu: { ...menu, unlinked: true } }
     : model;
+  // Another session saved a link. Show it instead of offering to replace it.
+  const link = linkId(model, key);
+  const relinked = link !== undefined && link !== linkId(previous, key);
+  const target = refreshedTarget(next, state.target, {
+    removed: removed || menu.unlinked,
+    relinked,
+  });
   // The row can change before the refresh ends, so its actions change too.
-  return menu.state.screen === "actions" && menu.state.refreshing
-    ? withMenu(
-        next,
-        refreshingScreen(
-          refreshedTarget(next, menu.state.target, removed || menu.unlinked),
-        ),
-      )
-    : next;
+  if (state.screen === "actions" && state.refreshing)
+    return to(withMenu(next, refreshingScreen(target)));
+  if (state.screen === "choose" && !relinked)
+    return to(withMenu(next, { screen: "choose", target }));
+  // `isPrMenuObsolete` closes the screens that act on a replaced PR.
+  if (
+    state.screen !== "choose" &&
+    (state.screen !== "actions" || state.target.kind === "pr")
+  )
+    return to(next);
+  const token = nextToken(next);
+  const screen = actionsScreen(target, token);
+  return to(withMenu(next, screen.state, { token }), ...screen.commands);
+}
+
+function linkId(model: AppModel, key: WorkspaceIdentityKey) {
+  const link = model.pr.associations.get(key)?.link;
+  return link && `${link.baseRepository.toLowerCase()}#${link.number}`;
 }
 
 /** Whether the menu's checkout is gone or no longer has the menu's PR. */
@@ -260,13 +279,14 @@ function associationTarget(model: AppModel, repo: RepoInfo, branch: string) {
 }
 
 /**
- * What the menu acts on after a refresh. Missing PR data keeps the previous
- * target unless the association was removed.
+ * What the menu acts on after PR data changes. Missing data keeps the previous
+ * target unless the association was removed. A candidate stays the target until
+ * another PR is linked.
  */
 function refreshedTarget(
   model: AppModel,
   previous: PrActionTarget,
-  removed: boolean,
+  { removed, relinked = false }: { removed: boolean; relinked?: boolean },
 ): PrActionTarget {
   const { repoPath, branch } = previous;
   const repo = model.repos.find((item) => item.repoPath === repoPath);
@@ -278,13 +298,14 @@ function refreshedTarget(
   const linked = association?.pr;
   const isPrevious = (pr: PrFacts) =>
     previous.kind !== "group" && prIdentity(pr) === prIdentity(previous.pr);
-  if (linked && (previous.kind !== "candidate" || isPrevious(linked)))
+  const keepCandidate = previous.kind === "candidate" && !relinked;
+  if (linked && (!keepCandidate || isPrevious(linked)))
     return {
       ...target,
       kind: "pr",
       pr: { ...linked, lastError: association.lastError ?? linked.lastError },
     };
-  return previous.kind === "candidate"
+  return keepCandidate
     ? {
         ...target,
         kind: "candidate",
@@ -651,7 +672,7 @@ export const prMenuHandlers = {
         !model.repos.find((repo) => repo.repoPath === repoPath)?.error);
     const checkToken = nextToken(next);
     const screen = actionsScreen(
-      refreshedTarget(next, menu.state.target, removed),
+      refreshedTarget(next, menu.state.target, { removed }),
       checkToken,
     );
     // The repository error can come from another Workspace.
@@ -699,8 +720,8 @@ export const prMenuHandlers = {
       const head = pr.headOid;
       const notice =
         old && head && old !== head
-          ? `Head changed: ${old.slice(0, 7)} → ${head.slice(0, 7)}. Nothing submitted.`
-          : "PR status or merge settings changed. Nothing submitted. Review again.";
+          ? `Nothing submitted. Head changed: ${old.slice(0, 7)} → ${head.slice(0, 7)}.`
+          : "Nothing submitted. PR status or merge settings changed. Review again.";
       return to(
         isPrMenuObsolete(next)
           ? withError(dismissPrMenu(next), notice)

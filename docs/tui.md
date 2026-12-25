@@ -77,10 +77,11 @@ position. If a refresh replaces that row, the menu moves to the Workspace's
 current PR row or branch. It closes if the checkout disappears or the
 Workspace's PR is replaced or unlinked, unless a merge or queue submission is
 in flight. It also stays open for PR changes during a refresh or while you
-choose a PR. A failed repository scan leaves it open. Short terminals shorten
-or hide the explanatory text first and keep the confirmation actions and merge
-blockers visible. Hovering underlines an available action without changing the
-keyboard selection.
+choose a PR. If another session links a PR while the menu offers candidates,
+the menu switches to that PR's actions. A failed repository scan leaves it
+open. Short terminals shorten or hide the explanatory text first and keep the
+confirmation actions and merge blockers visible. Hovering underlines an
+available action without changing the keyboard selection.
 
 **Ready** describes the available PR facts.
 The menu checks branch rules before offering **Merge…** or **Add to merge

@@ -97,11 +97,20 @@ function pinnedRows(rows: PrMenuRow[], room: number, available: number) {
     ...rows.filter((row) => row.id === "notice"),
     ...rows.filter((row) => isPinned(row) && row.id !== "notice"),
   ];
-  const kept = status.slice(0, room);
-  const last = kept.at(-1);
-  return last && status[kept.length]?.id === last.id
-    ? [...kept.slice(0, -1), withEllipsis(last, available)]
-    : kept;
+  const groups = [...Map.groupBy(status, (row) => row.id).values()].slice(
+    0,
+    room,
+  );
+  // Every message keeps a row before one takes its continuation rows.
+  let spare = room - groups.length;
+  return groups.flatMap((group) => {
+    const kept = group.slice(0, 1 + spare);
+    spare -= kept.length - 1;
+    const last = kept.at(-1);
+    return last && kept.length < group.length
+      ? [...kept.slice(0, -1), withEllipsis(last, available)]
+      : kept;
+  });
 }
 
 /**
@@ -221,8 +230,9 @@ export function prMenuLayout(
     labels?.confirm?.find((label) => fits(label, 1)) ??
     labels?.confirm?.find((label) => label.length <= inner) ??
     labels?.confirm?.at(-1);
-  // A status row needs an option above it. Escape works without its hint.
-  const showActions = labels && !(rows.some(isStatus) && maxRows < 5);
+  // Each status needs a row beside an option. Escape works without its hint.
+  const statuses = new Set(rows.filter(isStatus).map((row) => row.id)).size;
+  const showActions = labels && !(statuses > 0 && maxRows < 4 + statuses);
   const split = confirm !== undefined && !fits(confirm, 1);
   const stacked = split && rows.length + 4 <= maxRows;
   const chrome = showActions ? (stacked ? 4 : 3) : 2;

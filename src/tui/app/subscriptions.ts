@@ -66,7 +66,7 @@ const agentSessionsKey = memo(
 
 export function subscriptions({ model }: { readonly model: AppModel }) {
   const sessionsKey = agentSessionsKey(model.repos, model.sessions);
-  const pause = model.prMenu?.pause;
+  const pauses = model.prMenu?.pauses;
   const agentExpiry = nextAgentExpiry(model.agents, model.agentsObservedAt);
   return [
     OpenTuiSubscription.onKeyPress(({ key, ctrl }) =>
@@ -119,15 +119,20 @@ export function subscriptions({ model }: { readonly model: AppModel }) {
       ),
     ),
     showSpinner(model) && agentSpinner,
-    pause != null &&
-      Subscription.make("pr-menu-pause", pause.id, (id) =>
-        Stream.fromEffect(
-          Effect.as(
-            Effect.sleep(MENU_PAUSE[pause.input]),
-            AppMessage.ResumedPrMenuInput({ id }),
+    ...(["enter", "click"] as const).map((input) => {
+      const pause = pauses?.[input] ?? null;
+      return (
+        pause !== null &&
+        Subscription.make(`pr-menu-${input}`, pause, (id) =>
+          Stream.fromEffect(
+            Effect.as(
+              Effect.sleep(MENU_PAUSE[input]),
+              AppMessage.ResumedPrMenuInput({ id }),
+            ),
           ),
-        ),
-      ),
+        )
+      );
+    }),
     agentExpiry !== undefined &&
       Subscription.make("agent-expiry", agentExpiry, (deadline) =>
         Stream.fromEffect(

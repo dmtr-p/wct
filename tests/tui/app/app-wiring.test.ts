@@ -90,10 +90,10 @@ describe("subscriptions", () => {
     );
   });
 
-  test("ignored input restarts the PR menu's pause", () => {
+  test("ignored input restarts its own PR menu pause", () => {
     const base = withAgentPr(agentModel(), prFacts());
     const actions = send(base, key("g"), key("end"), key("p")).model;
-    expect(active(actions).has("pr-menu-pause")).toBe(false);
+    expect(active(actions).has("pr-menu-enter")).toBe(false);
     const paused = send(
       actions,
       AppMessage.LoadedMergeSnapshot({
@@ -108,11 +108,15 @@ describe("subscriptions", () => {
       }),
       key("enter"),
     ).model;
-    const pause = active(paused).get("pr-menu-pause");
-    expect(pause).toBeDefined();
+    const enter = active(paused).get("pr-menu-enter");
+    const click = active(paused).get("pr-menu-click");
+    expect(enter).toBeDefined();
+    expect(click).toBeDefined();
     const repeated = send(paused, key("enter")).model;
-    expect(active(repeated).get("pr-menu-pause")).not.toBe(pause);
-    expect(active(rested(repeated)).has("pr-menu-pause")).toBe(false);
+    expect(active(repeated).get("pr-menu-enter")).not.toBe(enter);
+    expect(active(repeated).get("pr-menu-click")).toBe(click);
+    expect(active(rested(repeated)).has("pr-menu-enter")).toBe(false);
+    expect(active(rested(repeated)).has("pr-menu-click")).toBe(false);
   });
 
   test("agent observation follows the set of Workspace sessions", () => {

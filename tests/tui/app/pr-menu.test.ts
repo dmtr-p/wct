@@ -211,8 +211,9 @@ function readyMenu(loadedSnapshot = snapshot(), explicit = false) {
 
 /** A merge confirmation for `current`, as after choosing Merge or Queue. */
 function confirmMenu(current = snapshot()) {
-  return choose(readyMenu(current), current.queueRequired ? "queue" : "merge")
-    .model;
+  return rested(
+    choose(readyMenu(current), current.queueRequired ? "queue" : "merge").model,
+  );
 }
 
 describe("PR merge", () => {
@@ -269,7 +270,7 @@ describe("PR merge", () => {
           expect(commands).toEqual([]);
         }
         // Only the wait started by the last click can end the pause.
-        const stale = review.prMenu?.pause?.id ?? -1;
+        const stale = review.prMenu?.pauses.click ?? -1;
         const early = send(
           third.model,
           AppMessage.ResumedPrMenuInput({ id: stale }),
@@ -277,7 +278,11 @@ describe("PR merge", () => {
         expect(commandNames(choose(early, "confirm", burst))).toEqual([]);
         expect(commandNames(choose(third.model, "confirm"))).toEqual([SUBMIT]);
       }
-      expect(commandNames(send(review, key("enter")))).toEqual([SUBMIT]);
+      // Enter may already be held when the click lands.
+      expect(commandNames(send(review, key("enter")))).toEqual([]);
+      expect(commandNames(send(rested(review), key("enter")))).toEqual([
+        SUBMIT,
+      ]);
     },
   );
 
@@ -286,7 +291,7 @@ describe("PR merge", () => {
     expect(opened.prMenu?.state.screen).toBe("confirm");
     let held = opened;
     for (let i = 0; i < 20; i++) {
-      const stale = held.prMenu?.pause?.id ?? -1;
+      const stale = held.prMenu?.pauses.enter ?? -1;
       const repeated = send(held, key("enter"), key("y"));
       expect(repeated.commands).toEqual([]);
       // Every repeat restarts the wait, whatever its delay and interval.
@@ -294,13 +299,20 @@ describe("PR merge", () => {
         repeated.model,
         AppMessage.ResumedPrMenuInput({ id: stale }),
       ).model;
-      expect(held.prMenu?.pause).not.toBeNull();
+      expect(held.prMenu?.pauses.enter).not.toBeNull();
     }
     expect(commandNames(send(rested(held), key("enter")))).toEqual([SUBMIT]);
-    // A click or an arrow key cannot come from a held Enter.
-    expect(commandNames(choose(opened, "confirm", { burst: true }))).toEqual([
-      SUBMIT,
-    ]);
+    // A deliberate click works while Enter is ignored.
+    const click = opened.prMenu?.pauses.click ?? -1;
+    const clickable = send(
+      opened,
+      AppMessage.ResumedPrMenuInput({ id: click }),
+    ).model;
+    expect(commandNames(send(clickable, key("enter")))).toEqual([]);
+    expect(commandNames(choose(clickable, "confirm", { burst: true }))).toEqual(
+      [SUBMIT],
+    );
+    // An arrow key shows that Enter is no longer held.
     expect(commandNames(send(opened, ...keys("right", "enter")))).toEqual([
       SUBMIT,
     ]);
@@ -704,6 +716,42 @@ describe("Refresh in the PR menu", () => {
     expect(option(done, "blocked")).toBeDefined();
   });
 
+  test.each(["candidate-group", "candidate"] as const)(
+    "keeps a failed refresh visible on a %s",
+    (kind) => {
+      const association = { pr: null, candidates: [PR, other] };
+      const opened = send(
+        select(withAssociation(association), kind, ["candidate-group"]),
+        key("p"),
+      ).model;
+      const { pr } = withAssociation(association);
+      const failed = {
+        ...pr,
+        associations: new Map(
+          [...pr.associations].map(([id, entry]) => [
+            id,
+            { ...entry, lastError: "offline" },
+          ]),
+        ),
+        errors: new Map([[REPO, "offline"]]),
+      };
+      const refreshing = choose(opened, "refresh");
+      const completed = AppMessage.CompletedPrMenuRefresh({
+        token: tokenOf(refreshing, REFRESH_MENU),
+        state: failed,
+      });
+      const published = AppMessage.ChangedPrState({ state: failed });
+      const unrelated = AppMessage.ChangedPrState({
+        state: { ...failed, refreshing: new Set(["/tmp/unrelated"]) },
+      });
+      for (const messages of [[completed], [published, completed]]) {
+        const done = send(refreshing.model, ...messages, unrelated).model;
+        expect(option(done, "notice")?.label).toBe("Refresh failed: offline");
+        expect(option(done, "refresh")?.label).toBe("Refresh");
+      }
+    },
+  );
+
   test("Escape closes the menu and a late result changes nothing", () => {
     const refreshing = choose(readyMenu(), "refresh");
     const closed = send(refreshing.model, key("escape")).model;
@@ -761,6 +809,42 @@ describe("a PR linked by another session", () => {
     expect(optionIds(linked.model)).toContain("choose");
     // Enter aimed at the old candidate cannot replace the new link.
     expect(commandNames(send(linked.model, key("enter")))).toEqual([]);
+  });
+
+  test("a held Enter cannot act through a linked PR and a click", () => {
+    const held = send(open("candidate-group"), key("enter"), linkNewer).model;
+    const clicked = choose(held, "choose").model;
+    expect(clicked.prMenu?.state.screen).toBe("choose");
+    expect(send(clicked, ...keys("enter", "enter")).commands).toEqual([]);
+  });
+
+  test("a click aimed at a candidate cannot reach the linked PR's actions", () => {
+    const linked = send(
+      rested(choose(open("candidate-group"), "choose").model),
+      linkNewer,
+    ).model;
+    for (const id of ["choose", "open", "refresh", "clear"]) {
+      const clicked = choose(linked, id, { burst: true });
+      expect(clicked.commands).toEqual([]);
+      expect(clicked.model.prMenu?.state.screen).toBe("actions");
+    }
+    expect(commandNames(choose(linked, "clear"))).toEqual([WRITE]);
+  });
+
+  test("Enter cannot link the neighbor of a candidate that disappears", () => {
+    const choosing = rested(choose(open("candidate-group"), "choose").model);
+    const updated = rested(
+      send(choosing, publish({ candidates: [other, newer] })).model,
+    );
+    expect(updated.prMenu?.selected).toBe(-1);
+    expect(send(updated, key("enter")).commands).toEqual([]);
+    for (const [move, number] of [
+      ["down", 8],
+      ["up", 9],
+    ] as const)
+      expect(
+        commandArgs(send(updated, ...keys(move, "enter")), WRITE),
+      ).toMatchObject({ write: { pr: { number } } });
   });
 
   test("candidate changes update the choose screen in place", () => {
@@ -831,12 +915,8 @@ describe("PR menu during refreshes", () => {
     expect(
       send(during, linked(prFacts({ number: 8 }))).model.prMenu,
     ).toBeNull();
-    // PR data clears during the failure and reloads after recovery.
-    const recovered = send(during, unlinked(), receivedRepos([repo()])).model;
+    const recovered = send(during, receivedRepos([repo()])).model;
     expect(recovered.prMenu?.state.screen).toBe("confirm");
-    expect(send(recovered, linked(PR)).model.prMenu?.state.screen).toBe(
-      "confirm",
-    );
   });
 
   test.each([8, 10, 12, 16])(

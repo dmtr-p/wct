@@ -54,15 +54,20 @@ function firstOption(state: PrMenuState): number {
 const isSelectable = ({ disabled, progress }: PrMenuOption) =>
   !disabled || progress === true;
 
-/** Follow the selected option by name, or by position when it was renamed, as
- * when the merge check becomes the merge action. */
+/**
+ * Follow the selected option when others move. The merge check keeps its place
+ * as it becomes the merge action. A candidate that disappears leaves nothing
+ * selected, so Enter cannot link its neighbor.
+ */
 function keepSelection(
   { state, selected }: PrMenuModel,
   options: readonly PrMenuOption[],
 ): number | undefined {
-  const id = prMenuOptions(state)[selected]?.id;
-  const moved = options.findIndex((option) => option.id === id);
-  const index = moved < 0 ? selected : moved;
+  const current = prMenuOptions(state)[selected];
+  const moved = options.findIndex((option) => option.id === current?.id);
+  if (state.screen === "choose")
+    return selected < 0 || current ? moved : undefined;
+  const index = moved < 0 && current?.progress ? selected : moved;
   const option = options[index];
   return option && isSelectable(option) ? index : undefined;
 }
@@ -86,7 +91,6 @@ function withMenu(
       ...previous,
       state,
       hovered: sameScreen ? previous.hovered : null,
-      pause: sameScreen ? previous.pause : null,
       selected,
       token: token ?? previous.token,
     },
@@ -144,10 +148,9 @@ function openPrMenu(
       prMenu: {
         state,
         anchor,
-        unlinked: false,
         selected: firstOption(state),
         hovered: null,
-        pause: null,
+        pauses: { enter: null, click: null },
         token,
       },
     },
@@ -188,48 +191,62 @@ function refreshingScreen(
     : { screen: "actions", target, refreshing: true };
 }
 
-/**
- * Follow PR data published while the menu is open. A missing association alone
- * is ambiguous: PR data also reloads after a failed scan recovers. Record the
- * removal when it happens.
- */
+/** Follow PR data published while the menu is open. */
 export function trackPrMenuAssociation(
   previous: AppModel,
   model: AppModel,
 ): Transition {
-  const menu = model.prMenu;
-  if (!menu || previous.pr === model.pr) return to(model);
-  const { state } = menu;
+  if (!model.prMenu || previous.pr === model.pr) return to(model);
+  const followed = followAssociation(previous, model, model.prMenu.state);
+  return previous.prMenu &&
+    followed.model.prMenu &&
+    replacesOptions(previous.prMenu.state, followed.model.prMenu.state)
+    ? { ...followed, model: pausePrMenu(followed.model) }
+    : followed;
+}
+
+/** Whether input meant for one option would now reach a different one. */
+function replacesOptions(previous: PrMenuState, state: PrMenuState): boolean {
+  if (previous.screen !== state.screen) return true;
+  const options = prMenuOptions(state);
+  return prMenuOptions(previous).some((option, index) => {
+    const current = options[index];
+    return (
+      !option.disabled &&
+      current !== undefined &&
+      !current.disabled &&
+      current.id !== option.id
+    );
+  });
+}
+
+function followAssociation(
+  previous: AppModel,
+  model: AppModel,
+  state: PrMenuState,
+): Transition {
+  // Another session saved a link. Show it instead of offering to replace it.
   const { repoPath, branch } = state.target;
   const key = workspaceIdentityKey(repoPath, branch);
-  const removed =
-    previous.pr.associations.has(key) &&
-    !model.pr.associations.has(key) &&
-    !model.repos.find((repo) => repo.repoPath === repoPath)?.error;
-  const next = removed
-    ? { ...model, prMenu: { ...menu, unlinked: true } }
-    : model;
-  // Another session saved a link. Show it instead of offering to replace it.
   const link = linkId(model, key);
   const relinked = link !== undefined && link !== linkId(previous, key);
-  const target = refreshedTarget(next, state.target, {
-    removed: removed || menu.unlinked,
-    relinked,
-  });
+  const target = refreshedTarget(model, state.target, relinked);
   // The row can change before the refresh ends, so its actions change too.
   if (state.screen === "actions" && state.refreshing)
-    return to(withMenu(next, refreshingScreen(target)));
+    return to(withMenu(model, refreshingScreen(target)));
   if (state.screen === "choose" && !relinked)
-    return to(withMenu(next, { screen: "choose", target }));
+    return to(withMenu(model, { screen: "choose", target }));
   // `isPrMenuObsolete` closes the screens that act on a replaced PR.
   if (
     state.screen !== "choose" &&
-    (state.screen !== "actions" || state.target.kind === "pr")
+    (state.screen !== "actions" || "mergeCheck" in state)
   )
-    return to(next);
-  const token = nextToken(next);
+    return to(model);
+  if (state.screen === "actions" && target.kind !== "pr")
+    return to(withMenu(model, { ...state, target }));
+  const token = nextToken(model);
   const screen = actionsScreen(target, token);
-  return to(withMenu(next, screen.state, { token }), ...screen.commands);
+  return to(withMenu(model, screen.state, { token }), ...screen.commands);
 }
 
 function linkId(model: AppModel, key: WorkspaceIdentityKey) {
@@ -240,7 +257,7 @@ function linkId(model: AppModel, key: WorkspaceIdentityKey) {
 /** Whether the menu's checkout is gone or no longer has the menu's PR. */
 export function isPrMenuObsolete(model: AppModel): boolean {
   if (!model.prMenu) return false;
-  const { anchor, state, unlinked } = model.prMenu;
+  const { anchor, state } = model.prMenu;
   const { target } = state;
   const repo = model.repos.find((item) => item.repoPath === target.repoPath);
   // A failed scan lists no worktrees, so it says nothing about the checkout.
@@ -257,7 +274,7 @@ export function isPrMenuObsolete(model: AppModel): boolean {
   const association = model.pr.associations.get(
     workspaceIdentityKey(target.repoPath, target.branch),
   );
-  if (!association) return unlinked;
+  if (!association) return !repo?.error;
   return (
     !association.pr || prIdentity(association.pr) !== prIdentity(target.pr)
   );
@@ -279,21 +296,20 @@ function associationTarget(model: AppModel, repo: RepoInfo, branch: string) {
 }
 
 /**
- * What the menu acts on after PR data changes. Missing data keeps the previous
- * target unless the association was removed. A candidate stays the target until
- * another PR is linked.
+ * What the menu acts on after PR data changes. A candidate stays the target
+ * until another PR is linked.
  */
 function refreshedTarget(
   model: AppModel,
   previous: PrActionTarget,
-  { removed, relinked = false }: { removed: boolean; relinked?: boolean },
+  relinked = false,
 ): PrActionTarget {
   const { repoPath, branch } = previous;
   const repo = model.repos.find((item) => item.repoPath === repoPath);
   const association = model.pr.associations.get(
     workspaceIdentityKey(repoPath, branch),
   );
-  if (!repo || (!association && !removed)) return previous;
+  if (!repo || (!association && repo.error)) return previous;
   const target = associationTarget(model, repo, branch);
   const linked = association?.pr;
   const isPrevious = (pr: PrFacts) =>
@@ -544,7 +560,8 @@ export function movePrMenuSelection(
   }
   const options = prMenuOptions(menu.state);
   if (options.length === 0) return model;
-  let next = menu.selected;
+  // Without a selection, Up starts from the last option.
+  let next = menu.selected < 0 && direction < 0 ? 0 : menu.selected;
   for (let i = 0; i < options.length; i++) {
     next = (next + direction + options.length) % options.length;
     if (!options[next]?.disabled)
@@ -587,33 +604,51 @@ function confirmPrMerge(model: AppModel): Transition {
   );
 }
 
+type MenuInput = keyof PrMenuModel["pauses"];
+
 /**
- * Run an action from Enter or a click. When it changes the screen, ignore the
- * same input until it stops: a held Enter or a double-click would otherwise
- * reach the new screen's action, which can submit a merge.
+ * Run an action from Enter or a click. When it changes the screen, ignore both
+ * until they stop: a held Enter or a double-click would otherwise reach the new
+ * screen's action, which can submit a merge.
  */
 function actInPrMenu(
   model: AppModel,
-  input: "enter" | "click",
+  input: MenuInput,
   act: (model: AppModel) => Transition,
 ): Transition {
   const menu = model.prMenu;
   if (!menu) return to(model);
-  if (menu.pause?.input === input) return to(pausePrMenu(model, input));
+  if (menu.pauses[input] !== null)
+    return to({
+      ...withPause(model, input, model.nextId),
+      nextId: model.nextId + 1,
+    });
   const next = act(model);
   const screen = next.model.prMenu?.state.screen;
   return screen && screen !== menu.state.screen && screen !== "submitting"
-    ? { ...next, model: pausePrMenu(next.model, input) }
+    ? { ...next, model: pausePrMenu(next.model) }
     : next;
 }
 
-function pausePrMenu(model: AppModel, input: "enter" | "click"): AppModel {
-  return model.prMenu
+function pausePrMenu(model: AppModel): AppModel {
+  const { nextId, prMenu } = model;
+  return prMenu
     ? {
         ...model,
-        nextId: model.nextId + 1,
-        prMenu: { ...model.prMenu, pause: { id: model.nextId, input } },
+        nextId: nextId + 2,
+        prMenu: { ...prMenu, pauses: { enter: nextId, click: nextId + 1 } },
       }
+    : model;
+}
+
+function withPause(
+  model: AppModel,
+  input: MenuInput,
+  id: number | null,
+): AppModel {
+  const menu = model.prMenu;
+  return menu
+    ? { ...model, prMenu: { ...menu, pauses: { ...menu.pauses, [input]: id } } }
     : model;
 }
 
@@ -627,12 +662,8 @@ export function pressEnterInPrMenu(model: AppModel): Transition {
   );
 }
 
-export function releasePrMenuInput(model: AppModel): AppModel {
-  const menu = model.prMenu;
-  return menu?.pause?.input === "enter"
-    ? { ...model, prMenu: { ...menu, pause: null } }
-    : model;
-}
+export const releasePrMenuInput = (model: AppModel) =>
+  model.prMenu?.pauses.enter != null ? withPause(model, "enter", null) : model;
 
 export const prMenuHandlers = {
   LoadedMergeSnapshot: (model, { token, snapshot, error }) => {
@@ -666,13 +697,9 @@ export const prMenuHandlers = {
       : model;
     const { repoPath, branch } = menu.state.target;
     const key = workspaceIdentityKey(repoPath, branch);
-    const removed =
-      menu.unlinked ||
-      (model.pr.associations.has(key) &&
-        !model.repos.find((repo) => repo.repoPath === repoPath)?.error);
     const checkToken = nextToken(next);
     const screen = actionsScreen(
-      refreshedTarget(next, menu.state.target, { removed }),
+      refreshedTarget(next, menu.state.target),
       checkToken,
     );
     // The repository error can come from another Workspace.
@@ -682,7 +709,7 @@ export const prMenuHandlers = {
       : next.pr.errors.get(repoPath);
     return to(
       withMenu(
-        { ...next, prMenu: { ...menu, unlinked: false } },
+        next,
         {
           ...screen.state,
           ...(error ? { notice: `Refresh failed: ${error}` } : {}),
@@ -692,10 +719,12 @@ export const prMenuHandlers = {
       ...screen.commands,
     );
   },
-  ResumedPrMenuInput: (model, { id }) =>
-    model.prMenu?.pause?.id === id
-      ? { ...model, prMenu: { ...model.prMenu, pause: null } }
-      : model,
+  ResumedPrMenuInput: (model, { id }) => {
+    const menu = model.prMenu;
+    if (menu?.pauses.enter === id) return withPause(model, "enter", null);
+    if (menu?.pauses.click === id) return withPause(model, "click", null);
+    return model;
+  },
   VerifiedMerge: (model, { token }) => {
     const menu = model.prMenu;
     if (menu?.token !== token || menu.state.screen !== "submitting")

@@ -243,8 +243,8 @@ function handleKey(model: AppModel, message: KeyMessage): Transition {
         : to(model);
     case "PrMenu":
       if (key === "return") return pressEnterInPrMenu(model);
-      // Moving within the screen shows that Enter is no longer held.
-      if (["up", "down", "left", "right"].includes(key))
+      // These keys show that Enter is no longer held.
+      if (["up", "down", "left", "right", "escape"].includes(key))
         model = releasePrMenuInput(model);
       if (key === "escape") return to(closePrMenu(model));
       if (

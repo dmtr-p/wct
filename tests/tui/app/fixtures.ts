@@ -103,10 +103,13 @@ export function send(model: AppModel, ...messages: AppMessage[]): Transition {
 
 /** The PR menu once Enter and clicks have stopped long enough to act again. */
 export function rested(model: AppModel): AppModel {
-  const id = model.prMenu?.pause?.id;
-  return id === undefined
-    ? model
-    : send(model, AppMessage.ResumedPrMenuInput({ id })).model;
+  return [model.prMenu?.pauses.enter, model.prMenu?.pauses.click].reduce(
+    (next: AppModel, id) =>
+      id == null
+        ? next
+        : send(next, AppMessage.ResumedPrMenuInput({ id })).model,
+    model,
+  );
 }
 
 /** A key press as the OpenTUI host reports it. */

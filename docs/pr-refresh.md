@@ -271,7 +271,9 @@ The picker saves choices independently. Each write checks the registration
 in its own transaction, so obsolete refreshes cannot restore a removed
 project's cache. A failed write leaves other writes and in-memory results
 intact without delaying GitHub retries. Pruning requires successful local
-inspection and a current set of Workspaces.
+inspection and a current set of Workspaces. A failed inspection also keeps the
+displayed associations. The next successful one adopts links that another
+session saved or cleared in the meantime.
 
 Discovery stores snapshot metadata separately from PR facts and writes only
 changed records. Discovery snapshot reads stream facts in one transaction,

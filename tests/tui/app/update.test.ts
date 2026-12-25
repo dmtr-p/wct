@@ -458,7 +458,7 @@ describe("PR actions", () => {
       ready,
       AppMessage.ClickedPrMenuOption({ index: mergeIndex }),
     );
-    const submitting = send(checking.model, key("enter"));
+    const submitting = send(rested(checking.model), key("enter"));
     const changed = send(
       submitting.model,
       AppMessage.CompletedMerge({

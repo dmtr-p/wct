@@ -23,6 +23,8 @@ interface HydratedRegistration {
   base?: string;
   lastVerifiedBase?: string;
   retryRecovery?: boolean;
+  /** Displayed links predate a failed inspection and can be out of date. */
+  inspectionFailed?: boolean;
   cachedChoices?: { baseRepository: string; payload: OpenPrChoice[] };
 }
 
@@ -68,6 +70,10 @@ export function prStateForRepositories(
       }
     : state;
 }
+
+const sameLink = (a: WorkspacePrEntry, b: WorkspacePrEntry) =>
+  a.link?.number === b.link?.number &&
+  a.link?.baseRepository.toLowerCase() === b.link?.baseRepository.toLowerCase();
 
 function associationForBase(entry: WorkspacePrEntry, base: string | undefined) {
   if (!base) return entry;
@@ -270,7 +276,7 @@ export function makePrHydration(
 
         for (const read of reads) {
           const {
-            repo: { repoPath, defaultBranch },
+            repo: { repoPath, defaultBranch, error },
             registration,
             branches,
             entries,
@@ -278,7 +284,20 @@ export function makePrHydration(
           // Losing remote support resets cache reads, but a former default
           // still needs a verified Push Destination when support returns.
           if (defaultBranch) registration.defaultBranches.add(defaultBranch);
+          const recovered = registration.inspectionFailed && !error;
+          if (error || !read.failed)
+            registration.inspectionFailed = error !== undefined;
           if (registration.supported === false) continue;
+          if (recovered && !read.failed)
+            for (const branch of branches.keys()) {
+              const key = workspaceIdentityKey(repoPath, branch);
+              const cleared =
+                (associations ?? state.associations).get(key)?.link &&
+                !entries.has(branch) &&
+                !linkWrites.has(key);
+              if (cleared)
+                (associations ??= new Map(state.associations)).delete(key);
+            }
           if (recovering || !read.failed)
             registration.retryRecovery = read.failed;
           if (registration.pending.size) {
@@ -307,8 +326,14 @@ export function makePrHydration(
             const formerDefault =
               branch !== defaultBranch &&
               registration.defaultBranches.has(branch);
+            const outdated =
+              existing &&
+              recovered &&
+              (!sameLink(existing, entry) ||
+                entry.fetchedAt > existing.fetchedAt);
             if (
               existing &&
+              !outdated &&
               (!formerDefault ||
                 existing.explicit ||
                 existing.pr ||

@@ -92,17 +92,17 @@ fails, the menu shows the error. The merge action comes first and is selected
 once its rules are checked, unless you have moved the selection. Press `r` in
 the tree to also recheck the GitHub base repository.
 
-The next screen shows the source, destination and commit. Use the arrow
-keys to change methods when several are available. Press Enter or click the
-named action to confirm, or Escape to go back. After Enter opens a menu screen,
-Enter works again once it has been idle for two seconds or you press an arrow
-key. The confirm label stays gray until then. This keeps a held Enter from
-submitting a merge. Clicks have their own pause of 400 ms after a click opens a
-screen, so a double-click cannot submit one either.
-The TUI verifies the PR and branch rules before submitting. A changed commit,
-new failure or different merge options require another review. An optional
-check finishing successfully can proceed without a second confirmation.
-Queue submission reports a queued result until GitHub reports the merge.
+The next screen shows the source, destination and commit. Use the arrow keys
+to change methods when several are available. Press Enter or click the named
+action to confirm, or Escape to go back. When a menu screen opens or its
+options are replaced, clicks work again once they stop for 400 ms. Enter works
+again once it stops for two seconds, or after you press an arrow key. The
+confirm label stays gray until then. This keeps a held Enter or a double-click
+from submitting a merge. The TUI verifies the PR and branch rules before
+submitting. A changed commit, new failure or different merge options require
+another review. An optional check finishing successfully can proceed without a
+second confirmation. Queue submission reports a queued result until GitHub
+reports the merge.
 
 ## Agents view
 

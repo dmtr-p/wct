@@ -267,7 +267,7 @@ const modalBox = (h: H, title: string, width: number) =>
 
 function prMenuBox(
   h: H,
-  { state, hovered, pause }: PrMenuModel,
+  { state, hovered, pauses }: PrMenuModel,
   spinnerFrame: number,
   layout: PrMenuLayout,
 ) {
@@ -281,7 +281,7 @@ function prMenuBox(
     fg:
       target === "cancel"
         ? undefined
-        : pause?.input === "enter"
+        : pauses.enter !== null
           ? colors.muted
           : colors.accent,
     hovered: hovered === target,

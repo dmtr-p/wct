@@ -785,6 +785,43 @@ describe("PrHub hydration", () => {
     },
   );
 
+  test.each(["saves", "clears"])(
+    "adopts a link another session %s during a failed inspection while offline",
+    async (action) => {
+      const path = "/tmp/repo";
+      const id = key(path, "feature");
+      const link = (number: number) => ({ baseRepository: base, number });
+      const explicit = (number: number) => ({
+        ...cachedWorkspace(number),
+        explicit: true,
+        link: link(number),
+      });
+      history = [rawPr(1)];
+      explicitCache.set(id, link(1));
+      workspaceCache.set(id, explicit(1));
+      const hub = mount([repo(path, ["feature"])]);
+      await hub.waitForIdle();
+      expect((await hub.state()).associations.get(id)?.link?.number).toBe(1);
+      void hub.update([{ ...repo(path), error: "Failed to inspect" }]);
+      await hub.waitForIdle();
+      expect((await hub.state()).associations.get(id)?.link?.number).toBe(1);
+      if (action === "saves") {
+        explicitCache.set(id, link(2));
+        workspaceCache.set(id, explicit(2));
+      } else {
+        explicitCache.delete(id);
+        workspaceCache.delete(id);
+      }
+      vi.advanceTimersByTime(31_000);
+      listError = "offline";
+      void hub.update([repo(path, ["feature"])]);
+      await hub.waitForIdle();
+      const recovered = (await hub.state()).associations.get(id);
+      expect(recovered?.link?.number).toBe(action === "saves" ? 2 : undefined);
+      if (action === "saves") expect(recovered?.pr?.number).toBe(2);
+    },
+  );
+
   test.each([true, false])(
     "resets hydration on re-registration (observed removal: %s)",
     async (observeRemoval) => {

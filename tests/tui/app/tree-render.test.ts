@@ -747,7 +747,7 @@ describe("PR menu on screen", () => {
         yield* send(
           app,
           AppMessage.ResumedPrMenuInput({
-            id: model(app).prMenu?.pause?.id ?? -1,
+            id: model(app).prMenu?.pauses.enter ?? -1,
           }),
         );
         expect(color()).not.toBe(waiting);

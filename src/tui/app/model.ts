@@ -47,17 +47,16 @@ interface ReturnModes {
 export interface PrMenuModel {
   readonly state: PrMenuState;
   readonly anchor: PrMenuAnchor;
-  /** The Workspace's PR association was removed while the menu was open. */
-  readonly unlinked: boolean;
   /** The option index or action under the pointer. Hovering leaves
    * `selected` alone. */
   readonly hovered: number | "confirm" | "cancel" | null;
-  /** Ignores one kind of input that may still be repeating from the previous
-   * screen. Each ignored input takes a new id, which restarts the wait. */
-  readonly pause: {
-    readonly id: number;
-    readonly input: "enter" | "click";
-  } | null;
+  /** Inputs to ignore because they may have been meant for what the menu showed
+   * before. Each ignored input takes a new id, which restarts its wait. */
+  readonly pauses: {
+    readonly enter: number | null;
+    readonly click: number | null;
+  };
+  /** Negative when the selected candidate disappeared. */
   readonly selected: number;
   /** Results for an older request are dropped. */
   readonly token: number;

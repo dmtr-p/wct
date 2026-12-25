@@ -31,7 +31,7 @@ type MergeCheck =
   | { status: "ready"; snapshot: MergeSnapshot }
   | { status: "error"; reason: string };
 
-interface PrMenuOption {
+export interface PrMenuOption {
   id: string;
   label: string;
   compactLabel?: string;

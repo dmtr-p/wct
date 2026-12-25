@@ -1,0 +1,205 @@
+import type { AgentWorkspace } from "./agent-view";
+import {
+  type PrMenuOption,
+  prMenuOptions,
+  type PrMenuState,
+} from "./pr-actions";
+import { displayWidth } from "./utils/display-width";
+import { terminalSingleLine, truncateBranch } from "./utils/truncate";
+import { wrapText } from "./utils/wrap-text";
+
+/** The row a PR menu opens below. Captured when the menu opens. */
+export interface PrMenuAnchor {
+  readonly workspace: AgentWorkspace;
+  /** The tree item the menu was opened from. Absent in the Agents view. */
+  readonly itemId?: string;
+}
+
+interface PrMenuCell {
+  /** Position in `prMenuOptions`. */
+  readonly index: number;
+  readonly key: string;
+  /** Selection marker or indent. */
+  readonly prefix: string;
+  readonly text: string;
+  readonly tone?: "accent" | "yellow" | "muted";
+  readonly bold: boolean;
+  readonly disabled: boolean;
+}
+
+/** One terminal row. Merge methods share a row when they fit. */
+interface PrMenuRow {
+  readonly id: string;
+  readonly cells: readonly PrMenuCell[];
+}
+
+export interface PrMenuLayout {
+  readonly width: number;
+  readonly rows: readonly PrMenuRow[];
+  readonly closeHint: boolean;
+  /** Terminal rows the menu occupies, borders included. */
+  readonly count: number;
+}
+
+const MAX_WIDTH = 70;
+const WARNINGS = new Set(["notice", "blocked", "requests", "unavailable"]);
+const MUTED = new Set(["head", "description", "refreshing", "hint"]);
+
+const isStatus = ({ id }: PrMenuRow) =>
+  id === "notice" || id === "blocked" || id === "unavailable";
+const isMethod = (option: PrMenuOption) => option.id.startsWith("method:");
+
+function optionTexts(option: PrMenuOption, available: number): string[] {
+  const label = terminalSingleLine(
+    option.compactLabel && displayWidth(option.label) > available
+      ? option.compactLabel
+      : option.label,
+  );
+  if (option.stackedLabels && displayWidth(label) > available)
+    return option.stackedLabels.map((text) =>
+      truncateBranch(terminalSingleLine(text), available),
+    );
+  return WARNINGS.has(option.id) ||
+    option.id === "description" ||
+    option.id === "submitting"
+    ? wrapText(label, available)
+    : [truncateBranch(label, available)];
+}
+
+const withEllipsis = (row: PrMenuRow, available: number): PrMenuRow => ({
+  ...row,
+  cells: row.cells.map((cell) => ({
+    ...cell,
+    text: truncateBranch(`${cell.text} …`, available),
+  })),
+});
+
+/** The rows that explain why a merge cannot proceed, most important first. */
+function statusRows(rows: PrMenuRow[], room: number, available: number) {
+  const status = [
+    ...rows.filter((row) => row.id === "notice"),
+    ...rows.filter((row) => isStatus(row) && row.id !== "notice"),
+  ];
+  const kept = status.slice(0, room);
+  const last = kept.at(-1);
+  return last && status[kept.length]?.id === last.id
+    ? [...kept.slice(0, -1), withEllipsis(last, available)]
+    : kept;
+}
+
+/**
+ * Shorten the explanatory text first, then window the options around `focus`.
+ * Status rows cannot be selected, so scrolling would never reveal them.
+ */
+function fitRows(
+  rows: PrMenuRow[],
+  room: number,
+  focus: string,
+  available: number,
+): PrMenuRow[] {
+  const fitted = [...rows];
+  for (const id of ["hint", "description"])
+    while (fitted.length > room) {
+      const last = fitted.findLastIndex((row) => row.id === id);
+      if (last < 0) break;
+      fitted.splice(last, 1);
+      const previous = fitted[last - 1];
+      if (previous?.id === id)
+        fitted[last - 1] = withEllipsis(previous, available);
+    }
+  if (fitted.length <= room) return fitted;
+  const status = statusRows(fitted, room - 1, available);
+  const options = fitted.filter((row) => !isStatus(row));
+  const optionRoom = room - status.length;
+  const end = Math.max(
+    optionRoom,
+    options.findLastIndex((row) => row.id === focus) + 1,
+  );
+  return [...options.slice(end - optionRoom, end), ...status];
+}
+
+export function prMenuLayout(
+  state: PrMenuState,
+  selected: number,
+  terminalWidth: number,
+  maxRows: number,
+): PrMenuLayout {
+  const options = prMenuOptions(state);
+  const confirming = state.screen === "confirm";
+  const width = Math.min(terminalWidth, MAX_WIDTH);
+  // Borders, padding, and the selection marker each take two cells.
+  const available = Math.max(1, width - 6);
+  const methods = options.filter(isMethod);
+  const horizontal =
+    displayWidth(methods.map((method) => method.label).join("  ")) <= available;
+  const isSelected = (option: PrMenuOption, index: number) =>
+    confirming
+      ? state.route === "direct" && option.id === `method:${state.method}`
+      : index === selected && !option.disabled;
+
+  const rows: PrMenuRow[] = [];
+  let methodCells: PrMenuCell[] | undefined;
+  for (const [index, option] of options.entries()) {
+    const { id } = option;
+    const chosen = isSelected(option, index);
+    const active = chosen || id === "confirm";
+    const cell = {
+      index,
+      tone: active
+        ? ("accent" as const)
+        : WARNINGS.has(id)
+          ? ("yellow" as const)
+          : MUTED.has(id)
+            ? ("muted" as const)
+            : undefined,
+      bold: active || id === "summary",
+      disabled: option.disabled === true,
+    };
+    if (horizontal && isMethod(option)) {
+      const method = { ...cell, key: id, text: option.label };
+      if (methodCells) methodCells.push({ ...method, prefix: "" });
+      else {
+        methodCells = [{ ...method, prefix: "  " }];
+        rows.push({ id: "methods", cells: methodCells });
+      }
+      continue;
+    }
+    const prefix = chosen && !confirming ? "▸ " : "  ";
+    for (const [i, text] of optionTexts(option, available).entries())
+      rows.push({
+        id,
+        cells: [{ ...cell, key: `${id}:${i}`, prefix, text }],
+      });
+  }
+  if (options.length === 0)
+    rows.push({
+      id: "empty",
+      cells: [
+        {
+          index: -1,
+          key: "empty",
+          prefix: "",
+          text: "No matching PRs",
+          tone: "muted",
+          bold: false,
+          disabled: true,
+        },
+      ],
+    });
+
+  // A status row needs an option above it. Escape works without its hint.
+  const hasStatus = rows.some(isStatus);
+  const closeHint =
+    state.screen !== "submitting" && !confirming && !(hasStatus && maxRows < 5);
+  const chrome = closeHint ? 3 : 2;
+  // Keep confirmation on the last row, below the opening action. The two can
+  // only overlap when a menu has a single option row.
+  const focus = confirming ? "confirm" : (options[selected]?.id ?? "");
+  const visible = fitRows(
+    rows,
+    Math.max(1, maxRows - chrome),
+    focus,
+    available,
+  );
+  return { width, rows: visible, closeHint, count: visible.length + chrome };
+}

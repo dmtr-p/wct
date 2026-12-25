@@ -1,4 +1,5 @@
 import { OpenTuiTest } from "@effect/ui-opentui/testing";
+import { TextAttributes } from "@opentui/core";
 import { Effect, Layer, Stream } from "effect";
 import { describe, expect, test } from "vitest";
 import { runBunPromise } from "../../../src/effect/runtime";
@@ -644,6 +645,82 @@ describe("PR menu on screen", () => {
     },
   );
 
+  test("opens directly below the PR row and closes back to the same rows", async () => {
+    const result = await run(
+      { repos: [features(16)], width: 60, height: 15 },
+      (app) =>
+        Effect.gen(function* () {
+          yield* send(
+            app,
+            AppMessage.ChangedPrState({
+              state: prState("feature/8", prFacts({ number: 7 })),
+            }),
+          );
+          yield* presses(
+            app,
+            ...Array.from({ length: 10 }, () => "down"),
+            "right",
+            "down",
+          );
+          const before = lines(app);
+          yield* presses(app, "p");
+          const menu = lines(app);
+          yield* app.pressEscape;
+          return { before, menu, after: lines(app) };
+        }),
+    );
+    const { before, menu, after } = result;
+    const pr = menu.findIndex((line) => line.includes("#7"));
+    expect(pr).toBeGreaterThan(0);
+    expect(menu[pr + 1]).toContain("PR actions");
+    expect(menu.join("\n")).toContain("esc:close");
+    expect(after).toEqual(before);
+  });
+
+  test("hover underlines an available action and keeps the keyboard selection", async () => {
+    await run({ repos: [repo()], height: 24 }, (app) =>
+      Effect.gen(function* () {
+        yield* send(
+          app,
+          AppMessage.ChangedPrState({
+            state: prState("feature", prFacts({ number: 7 })),
+          }),
+        );
+        yield* presses(app, "down", "down", "right", "down", "p");
+        yield* app.settle;
+        const underlined = () =>
+          app.setup
+            .captureSpans()
+            .lines.flatMap((row) => row.spans)
+            .filter((span) => span.attributes & TextAttributes.UNDERLINE)
+            .map((span) => span.text);
+        const hover = (label: string) =>
+          Effect.gen(function* () {
+            const frame = lines(app);
+            const y = frame.findIndex((row) => row.includes(label));
+            if (y < 0) throw new Error(`Missing ${label}`);
+            const x = frame[y]?.indexOf(label) ?? 0;
+            yield* Effect.promise(() => app.setup.mockMouse.moveTo(x, y));
+            yield* app.settle;
+            return underlined();
+          });
+        expect(yield* hover("Refresh")).toEqual(["Refresh"]);
+        expect(model(app).prMenu?.selected).toBe(0);
+        expect(yield* hover("Open in GitHub")).toEqual(["Open in GitHub"]);
+        expect(yield* hover("esc:close")).toEqual([]);
+        yield* presses(app, "up");
+        yield* app.pressEnter;
+        yield* app.settle;
+        expect(model(app).prMenu?.state.screen).toBe("confirm");
+        expect(yield* hover("Rebase")).toEqual(["○ Rebase"]);
+        expect(yield* hover("y: Squash and merge")).toEqual([
+          "y: Squash and merge",
+        ]);
+        expect(yield* hover("Commit abc123")).toEqual([]);
+      }),
+    );
+  });
+
   test("p on a PR row opens the menu and clicking an option runs it", async () => {
     const refreshes: unknown[][] = [];
     const result = await run(
@@ -659,7 +736,8 @@ describe("PR menu on screen", () => {
           yield* presses(app, "down", "down", "right", "down", "p");
           const menu = lines(app);
           const y = menu.findIndex((line) => line.includes("Refresh"));
-          yield* app.click(6, y);
+          // The blank end of the row belongs to its option.
+          yield* app.click(50, y);
           return { menu, after: lines(app), mode: model(app).mode.type };
         }),
     );

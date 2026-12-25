@@ -71,7 +71,16 @@ to start or exits unsuccessfully within one second, the TUI opens the PR
 through `gh`. A browser that stays open runs independently of the TUI.
 Left collapses the details.
 
-Press `p` to see PR actions. **Ready** describes the available PR facts.
+Press `p` to see PR actions. The menu opens directly below the selected PR or
+candidate row and scrolls into view. Closing it restores the previous list
+position. If a refresh replaces that row, the menu moves to the Workspace's
+current PR row or branch. It closes if the checkout disappears or the Workspace's
+PR is replaced or unlinked, except while a merge or queue submission is in flight. A failed
+repository scan leaves it open. Short terminals shorten or hide the explanatory
+text first and keep the confirmation actions and merge blockers visible. Hovering
+underlines an available action without changing the keyboard selection.
+
+**Ready** describes the available PR facts.
 The menu checks branch rules before offering **Review merge…** or **Review
 queue submission…**. If the PR is blocked, the menu shows why. **Refresh**
 updates PRs for the selected project. Press `r` in the tree to also recheck
@@ -106,8 +115,11 @@ The spinner beside **Working** moves while the observation is fresh. A stale
 working agent shows a stationary dot.
 
 Click the PR icon or number to open it in the browser without changing the
-selected agent. Press `p` to open the selected agent's PR, even when the
-terminal is too narrow to show the PR number.
+selected agent. Press `p` for the selected agent's
+[PR actions](#pull-requests), even when the terminal is too narrow to show the
+PR number. The menu opens below the Workspace header and stays there if the
+Workspace's agents exit. Closing it restores the previous list position. When no PR is linked, `p` offers the Workspace's
+candidate PRs or its saved link. Detached checkouts have no PR actions.
 
 Branch and PR icons use a Nerd Font by default. If your terminal shows
 missing glyphs, run `WCT_NERD_FONT= wct tui` to use plain Unicode for

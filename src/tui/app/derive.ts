@@ -6,6 +6,7 @@ import {
   type AgentListRow,
   buildAgentList,
   insertClosingWorkspace,
+  retainWorkspaceHeader,
 } from "../agent-view";
 import {
   presentAgentSnapshot,
@@ -28,6 +29,11 @@ import {
   WAIT_CANCEL_HINT,
   worktreeWaitCancellationTarget,
 } from "../lifecycle";
+import {
+  type PrMenuAnchor,
+  type PrMenuLayout,
+  prMenuLayout,
+} from "../pr-menu-layout";
 import { workspacePaneMap } from "../session-utils";
 import { statusBarRowCount } from "../status-bar";
 import {
@@ -37,8 +43,10 @@ import {
   detachedPathsWithSharedNames,
   insertConfirmationRows,
   resolveConfirmationAnchorItemIndex,
+  resolvePrMenuAnchorItemIndex,
   resolveSelectedWorktreeTarget,
   type TreeRow,
+  worktreeExpansionKey,
   worktreeLabel,
 } from "../tree-helpers";
 import {
@@ -121,6 +129,14 @@ const baseRowsFor = memo(
 );
 const agentListFor = memo(buildAgentList);
 
+interface InlineDialog {
+  /** First row of the dialog. */
+  readonly start: number;
+  readonly count: number;
+  /** Rows above the dialog that should stay visible with it. */
+  readonly contextRows: number;
+}
+
 interface AgentViewDerived {
   readonly items: AgentListItem[];
   readonly rows: AgentListRow[];
@@ -130,6 +146,8 @@ interface AgentViewDerived {
   readonly shownProgress: LifecycleEntry[];
   readonly cancellationTarget: LifecycleEntry | undefined;
   readonly confirmation: ReturnType<typeof agentConfirmationLayout> | null;
+  /** The confirmation or PR menu in the list. */
+  readonly dialog: InlineDialog | null;
 }
 
 export function visibleAgentRows(
@@ -147,6 +165,7 @@ export interface Derived {
   readonly rows: TreeRow[];
   readonly confirmationMode: ConfirmMode | null;
   readonly confirmationAnchorItemIndex: number | null;
+  readonly prMenu: PrMenuLayout | null;
   readonly removalStatus: string | null;
   readonly repoError: string | undefined;
   readonly viewportRows: number;
@@ -180,6 +199,9 @@ function bottomChromeRows(model: AppModel, hasRepoError: boolean): number {
     (model.prOutcome ? 1 : 0)
   );
 }
+
+/** Two borders with the confirm actions, or with one option and its hint. */
+const MIN_PR_MENU_ROWS = 4;
 
 const deriveMemo = new WeakMap<AppModel, Derived>();
 
@@ -267,15 +289,6 @@ function compute(model: AppModel): Derived {
     pendingRemoval && confirmationAnchorItemIndex === null
       ? `${cancellationTarget ? "Esc cancels wait · " : ""}Removing project ${mode.project}…`
       : null;
-  const rows =
-    !confirmationMode || confirmationAnchorItemIndex === null
-      ? baseRows
-      : insertConfirmationRows(
-          baseRows,
-          confirmationAnchorItemIndex,
-          confirmModalRowCount(confirmationMode, width),
-        );
-
   const viewportFor = (hasRepoError: boolean) =>
     Math.max(
       0,
@@ -285,6 +298,40 @@ function compute(model: AppModel): Derived {
         (removalStatus ? 1 : 0),
     );
   const viewportRows = viewportFor(Boolean(repoError));
+
+  const openMenu = mode.type === "PrMenu" ? model.prMenu : null;
+  // Leave room for the row that names the menu's PR or Workspace.
+  const menuContextRows = viewportRows > MIN_PR_MENU_ROWS ? 1 : 0;
+  const prMenu =
+    openMenu &&
+    prMenuLayout(
+      openMenu.state,
+      openMenu.selected,
+      width,
+      viewportRows - menuContextRows,
+    );
+  const treeMenu = model.agentsView ? null : prMenu;
+
+  let rows = baseRows;
+  if (confirmationMode && confirmationAnchorItemIndex !== null)
+    rows = insertConfirmationRows(
+      baseRows,
+      confirmationAnchorItemIndex,
+      confirmModalRowCount(confirmationMode, width),
+    );
+  else if (openMenu && treeMenu) {
+    const anchor = resolvePrMenuAnchorItemIndex(
+      openMenu.anchor,
+      treeItems,
+      filteredRepos,
+    );
+    // A submission can outlive its Workspace. Keep its status at the end.
+    rows =
+      anchor === null
+        ? [...baseRows, ...confirmationRows(treeMenu.count)]
+        : insertConfirmationRows(baseRows, anchor, treeMenu.count);
+  }
+
   const navigation: TreeNavigationSnapshot = {
     items: treeItems,
     repos: filteredRepos,
@@ -294,10 +341,13 @@ function compute(model: AppModel): Derived {
       viewportFor(Boolean(repoErrorFor(itemIndex))),
     searchQuery: model.searchQuery,
     lifecycle: model.lifecycle,
-    confirming: confirmationMode !== null,
+    confirming: confirmationMode !== null || treeMenu !== null,
     confirmationSlot: confirmationMode
       ? confirmationSlot(confirmationMode)
-      : null,
+      : treeMenu
+        ? "pr-menu"
+        : null,
+    confirmationContextRows: treeMenu ? menuContextRows : 0,
   };
 
   return {
@@ -309,6 +359,7 @@ function compute(model: AppModel): Derived {
     rows,
     confirmationMode,
     confirmationAnchorItemIndex,
+    prMenu,
     removalStatus,
     repoError,
     viewportRows,
@@ -324,6 +375,13 @@ function compute(model: AppModel): Derived {
       prData,
       viewportRows,
       agentConfirmation,
+      openMenu && prMenu
+        ? {
+            anchor: openMenu.anchor,
+            count: prMenu.count,
+            contextRows: menuContextRows,
+          }
+        : null,
     ),
   };
 }
@@ -335,6 +393,11 @@ function deriveAgentView(
   prData: ReadonlyMap<WorkspaceIdentityKey, PrFacts>,
   viewportRows: number,
   mode: AgentConfirmMode | null,
+  menu: {
+    anchor: PrMenuAnchor;
+    count: number;
+    contextRows: number;
+  } | null,
 ): AgentViewDerived {
   const { items, rows: baseRows } = agentListFor(
     model.repos,
@@ -365,9 +428,24 @@ function deriveAgentView(
   const confirmation = mode
     ? agentConfirmationLayout(rows, items, mode, model.width, viewportRows)
     : null;
+  let dialog: InlineDialog | null = confirmation;
+  if (menu && model.agentsView) {
+    const { workspace } = menu.anchor;
+    const pr = prData.get(worktreeExpansionKey(workspace)) ?? workspace.pr;
+    const retained = retainWorkspaceHeader(rows, model.repos, {
+      ...workspace,
+      ...(pr ? { pr } : {}),
+    });
+    rows = retained.rows;
+    dialog = {
+      start: retained.header + 1,
+      count: menu.count,
+      contextRows: menu.contextRows,
+    };
+  }
   let progressRoom = viewportRows;
-  if (confirmation) {
-    const { start, count, contextRows } = confirmation;
+  if (dialog) {
+    const { start, count, contextRows } = dialog;
     rows = rows.toSpliced(start, 0, ...confirmationRows(count));
     progressRoom -= count + contextRows;
   }
@@ -396,7 +474,7 @@ function deriveAgentView(
   let cancellationTarget: LifecycleEntry | undefined;
   if (
     model.lifecycle.size &&
-    !confirmation &&
+    !dialog &&
     model.width > WAIT_CANCEL_HINT.length
   ) {
     const visibleWaits = visibleAgentRows(viewport).flatMap((row) =>
@@ -420,5 +498,6 @@ function deriveAgentView(
     shownProgress,
     cancellationTarget,
     confirmation,
+    dialog,
   };
 }

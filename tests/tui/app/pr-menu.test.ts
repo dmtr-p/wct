@@ -4,6 +4,7 @@ import { Query, Renderer } from "effect/ui";
 import { describe, expect, test, vi } from "vitest";
 import { runBunPromise } from "../../../src/effect/runtime";
 import { liveGitHubService } from "../../../src/services/github-service";
+import { RegistrationId } from "../../../src/services/identities";
 import type { MergeSnapshot } from "../../../src/services/pr-merge-service";
 import type { PrFacts } from "../../../src/services/pr-model";
 import {
@@ -17,9 +18,10 @@ import type { AppModel } from "../../../src/tui/app/model";
 import type { Transition } from "../../../src/tui/app/update/transition";
 import { workspaceIdentityKey } from "../../../src/tui/lifecycle";
 import { prMenuOptions, prMenuTitle } from "../../../src/tui/pr-actions";
-import type { TreeItem } from "../../../src/tui/types";
+import type { RepoInfo, TreeItem } from "../../../src/tui/types";
 import { wctTestLayer } from "../../helpers/effect-vitest";
 import { prFacts } from "../../helpers/pr";
+import { receivedRepos } from "./agents-fixtures";
 import {
   commandArgs,
   commandNames,
@@ -272,6 +274,22 @@ describe("PR merge", () => {
     },
   );
 
+  test("double-clicking Choose PR cannot link a candidate", () => {
+    const other = prFacts({ number: 8, headRefName: "feature" });
+    const opened = send(
+      select(
+        withAssociation({ pr: null, candidates: [PR, other] }),
+        "candidate-group",
+      ),
+      key("p"),
+    ).model;
+    const choosing = choose(opened, "choose", 1000).model;
+    const second = choose(choosing, "use:7", 1100);
+    expect(commandNames(second)).toEqual([]);
+    expect(second.model.prMenu?.state.screen).toBe("choose");
+    expect(commandNames(choose(second.model, "use:7", 1600))).toEqual([WRITE]);
+  });
+
   test("known blockers show a reason without reading settings", () => {
     const pr = { ...PR, reviewDecision: "CHANGES_REQUESTED" as const };
     const opened = send(select(withAssociation({ pr }), "pr"), key("p"));
@@ -486,6 +504,218 @@ describe("stale PR menu results", () => {
       }),
     );
     expect(late.model.prMenu?.state.screen).toBe("choose");
+  });
+});
+
+describe("PR menu during refreshes", () => {
+  const NOTHING = "Nothing submitted";
+  const gone = () => receivedRepos([repo(["main"])]);
+  const failed = (...others: RepoInfo[]) =>
+    receivedRepos([
+      { ...repo([]), error: "Failed to inspect repository" },
+      ...others,
+    ]);
+  const unlinked = () =>
+    AppMessage.ChangedPrState({
+      state: { ...withAssociation({ pr: PR }).pr, associations: new Map() },
+    });
+  /** Whether the whole dialog is inside the viewport. */
+  const dialogVisible = (model: AppModel) => {
+    const { rows, scrollOffset, viewportRows } = derive(model);
+    const dialog = rows.flatMap((row, index) =>
+      row.kind === "confirmation" ? [index] : [],
+    );
+    return (
+      dialog.length > 0 &&
+      (dialog[0] ?? 0) >= scrollOffset &&
+      (dialog.at(-1) ?? 0) < scrollOffset + viewportRows
+    );
+  };
+  const linked = (pr: PrFacts | null, candidates: PrFacts[] = []) =>
+    AppMessage.ChangedPrState({
+      state: withAssociation({ pr, candidates }).pr,
+    });
+
+  test("closes when the Workspace's PR is replaced or unlinked", () => {
+    const other = prFacts({ number: 8, headRefName: "feature" });
+    for (const menu of [readyMenu(), confirmMenu()]) {
+      expect(send(menu, linked({ ...PR, title: "Renamed" })).model.prMenu).toBe(
+        menu.prMenu,
+      );
+      for (const change of [linked(other), linked(null, [other]), unlinked()]) {
+        const closed = send(menu, change).model;
+        expect(closed.prMenu).toBeNull();
+        expect(closed.mode.type).toBe("Expanded");
+      }
+    }
+  });
+
+  test("a failed repository scan leaves a merge review open", () => {
+    const menu = confirmMenu();
+    const during = send(menu, failed()).model;
+    expect(during.prMenu?.state.screen).toBe("confirm");
+    expect(dialogVisible(during)).toBe(true);
+    // The scan failure says nothing about a replaced PR.
+    expect(
+      send(during, linked(prFacts({ number: 8 }))).model.prMenu,
+    ).toBeNull();
+    // PR data clears during the failure and reloads after recovery.
+    const recovered = send(during, unlinked(), receivedRepos([repo()])).model;
+    expect(recovered.prMenu?.state.screen).toBe("confirm");
+    expect(send(recovered, linked(PR)).model.prMenu?.state.screen).toBe(
+      "confirm",
+    );
+  });
+
+  test.each([8, 10, 12, 16])(
+    "recovering from a failed scan at height %i keeps the menu visible and its selection",
+    (height) => {
+      // The menu waits at the end of the list during the failure. With another
+      // project below, that can be the same row it returns to.
+      const other = {
+        ...repo(["main"]),
+        id: RegistrationId("registration-2"),
+        repoPath: `${REPO}-other`,
+        project: "other",
+      };
+      for (const extra of [0, 3, 4, 5, 12]) {
+        const repos = [
+          repo([
+            "main",
+            "feature",
+            ...Array.from({ length: extra }, (_, i) => `z${i}`),
+          ]),
+          other,
+        ];
+        const model = send(
+          loaded(repos, { pr: withAssociation({ pr: PR }).pr }),
+          AppMessage.ResizedTerminal({ width: 60, height }),
+        ).model;
+        const selected = select(model, "pr");
+        const opened = send(selected, key("p")).model;
+        const recovered = send(
+          opened,
+          failed(other),
+          receivedRepos(repos),
+        ).model;
+        expect(dialogVisible(recovered)).toBe(true);
+        const closed = send(recovered, key("escape")).model;
+        expect(closed.nav.selectedIndex).toBe(selected.nav.selectedIndex);
+        expect(closed.nav.scrollOffset).toBe(selected.nav.scrollOffset);
+      }
+    },
+  );
+
+  test.each([
+    { change: "disappears", message: gone },
+    { change: "changes PR", message: () => linked(prFacts({ number: 8 })) },
+    { change: "loses its PR", message: unlinked },
+  ])(
+    "reports an unsubmitted merge when the Workspace $change first",
+    ({ message }) => {
+      const submitting = choose(confirmMenu(), "confirm");
+      const waiting = send(submitting.model, message()).model;
+      expect(waiting.prMenu?.state.screen).toBe("submitting");
+      const done = send(
+        waiting,
+        AppMessage.CompletedMerge({
+          token: tokenOf(submitting, SUBMIT),
+          repoPath: REPO,
+          outcome: null,
+          error: "routing changed",
+          changed: snapshot({ methods: ["MERGE"] }),
+        }),
+      ).model;
+      expect(done.prMenu).toBeNull();
+      expect(done.actionError?.message).toContain(NOTHING);
+    },
+  );
+
+  test("the menu opened right after an automatic close scrolls into view", () => {
+    const branches = Array.from({ length: 12 }, (_, i) => `z${i}`);
+    const base = withAssociation({ pr: PR });
+    const [entry] = base.pr.associations.values();
+    if (!entry) throw new Error("no association");
+    const all = loaded([repo(["main", "feature", ...branches])], {
+      pr: {
+        ...base.pr,
+        associations: new Map(
+          ["feature", "z0"].map((branch) => [
+            workspaceIdentityKey(REPO, branch),
+            entry,
+          ]),
+        ),
+      },
+      expandedWorkspaceKeys: new Set([workspaceIdentityKey(REPO, "z0")]),
+    });
+    const small = send(
+      all,
+      AppMessage.ResizedTerminal({ width: 60, height: 10 }),
+    ).model;
+    const opened = send(select(small, "pr"), key("p")).model;
+    const closed = send(
+      opened,
+      receivedRepos([repo(["main", ...branches])]),
+    ).model;
+    expect(closed.prMenu).toBeNull();
+    const target = derive(closed).treeItems.findIndex(
+      (item) => item.type === "detail" && item.detailKind === "pr",
+    );
+    expect(target).toBeGreaterThan(0);
+    const reopened = send(
+      { ...closed, nav: { ...closed.nav, selectedIndex: target } },
+      key("p"),
+    ).model;
+    expect(reopened.mode.type).toBe("PrMenu");
+    expect(dialogVisible(reopened)).toBe(true);
+    if (closed.mode.type === "Expanded")
+      expect(closed.expandedWorkspaceKeys).toContain(closed.mode.workspaceKey);
+  });
+
+  test("a finished client move leaves an open menu in place", () => {
+    const base = withAssociation({ pr: PR });
+    const model = loaded([repo(["main", "feature", "other"])], { pr: base.pr });
+    const closing = send(model, ...keys("down", "down", "down", "c", "enter"));
+    const [id] = closing.model.lifecycle.keys();
+    if (!id) throw new Error("no lifecycle entry");
+    const vanished = send(
+      closing.model,
+      receivedRepos([repo(["main", "feature"])]),
+      ...keys("up", "up", "up", "up"),
+    ).model;
+    const opened = send(select(vanished, "pr"), key("p")).model;
+    expect(opened.mode.type).toBe("PrMenu");
+    const moved = send(opened, AppMessage.MovedClientAway({ key: id })).model;
+    expect(moved.mode.type).toBe("PrMenu");
+    const again = send(moved, key("escape"), key("p"));
+    expect(again.model.mode.type).toBe("PrMenu");
+    expect(commandNames(again)).toEqual([FETCH]);
+  });
+
+  test("shows the PR row when it was scrolled above the viewport", () => {
+    const base = withAssociation({ pr: PR });
+    const model = loaded(
+      [
+        repo([
+          "main",
+          "feature",
+          ...Array.from({ length: 30 }, (_, i) => `z${i}`),
+        ]),
+      ],
+      { pr: base.pr },
+    );
+    const selected = select(model, "pr");
+    const row = derive(selected).rows.findIndex(
+      ({ itemIndex }) => itemIndex === selected.nav.selectedIndex,
+    );
+    const scrolled = send(
+      selected,
+      AppMessage.ScrolledTree({ delta: row + 1 }),
+    ).model;
+    expect(scrolled.nav.scrollOffset).toBe(row + 1);
+    const opened = send(scrolled, key("p")).model;
+    expect(opened.nav.scrollOffset).toBe(row);
+    expect(send(opened, key("escape")).model.nav.scrollOffset).toBe(row + 1);
   });
 });
 

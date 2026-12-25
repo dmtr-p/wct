@@ -31,8 +31,9 @@ import {
   workspaceIdentityKey,
   worktreeLifecycleTarget,
 } from "../lifecycle";
-import { prMenuOptions, prMenuTitle } from "../pr-actions";
+import { prMenuTitle } from "../pr-actions";
 import { PR_SUBROW_INDENT } from "../pr-layout";
+import type { PrMenuLayout } from "../pr-menu-layout";
 import { compactPrSegments, prColumns, type PrTone } from "../pr-status";
 import {
   isInertTreeItem,
@@ -48,10 +49,9 @@ import {
   truncateBranch,
   truncateWithPrefix,
 } from "../utils/truncate";
-import { wrapText } from "../utils/wrap-text";
 import { derive, type Derived, visibleAgentRows } from "./derive";
 import { AppMessage } from "./messages";
-import type { AppModel } from "./model";
+import type { AppModel, PrMenuModel } from "./model";
 
 type H = OpenTui.H<AppMessage>;
 
@@ -214,6 +214,79 @@ function confirmBox(
           height: 1,
         })
         .children(action("confirm"), action("cancel")),
+    );
+}
+
+// --- PR menu ----------------------------------------------------------------
+
+const modalBox = (h: H, title: string, width: number) =>
+  h.box
+    .style({
+      border: true,
+      borderStyle: "rounded",
+      borderColor: colors.accent,
+      flexDirection: "column",
+      width,
+      flexShrink: 0,
+      paddingLeft: 1,
+      paddingRight: 1,
+    })
+    .title(title);
+
+function prMenuBox(
+  h: H,
+  { state, hovered }: PrMenuModel,
+  layout: PrMenuLayout,
+) {
+  return modalBox(h, prMenuTitle(state), layout.width)
+    .key("pr-menu")
+    .children(
+      ...layout.rows.map(({ cells }) =>
+        h.box
+          .key(cells[0]?.key ?? "")
+          .style({ flexDirection: "row", gap: 2, height: 1, flexShrink: 0 })
+          .children(
+            ...cells.map(
+              ({ index, key, prefix, text, tone, bold, disabled }) => {
+                const isHovered = !disabled && index === hovered;
+                const fg = tone && colors[tone];
+                const cell = line(
+                  h,
+                  span(h, prefix, { fg, bold }),
+                  span(h, text, {
+                    fg,
+                    bold: bold || isHovered,
+                    underline: isHovered,
+                  }),
+                )
+                  .key(key)
+                  // A lone option takes clicks across the whole row.
+                  .style({ flexGrow: cells.length === 1 ? 1 : 0 });
+                return disabled
+                  ? cell
+                  : cell
+                      .style({ selectable: false })
+                      .on(
+                        "mouseover",
+                        AppMessage.HoveredPrMenuOption({ index }),
+                      )
+                      .on(
+                        "mouseout",
+                        AppMessage.HoveredPrMenuOption({ index: null }),
+                      )
+                      .on("mousedown", (event) =>
+                        event.button === 0
+                          ? AppMessage.ClickedPrMenuOption({
+                              index,
+                              at: Date.now(),
+                            })
+                          : undefined,
+                      );
+              },
+            ),
+          ),
+      ),
+      layout.closeHint && line(h, span(h, "esc:close", { fg: colors.muted })),
     );
 }
 
@@ -591,18 +664,21 @@ function treeView(h: H, model: AppModel, derived: Derived) {
   const offset = derived.scrollOffset;
   const visible = derived.rows.slice(offset, offset + derived.viewportRows);
   const elements = [];
-  let confirmationShown = false;
+  let dialogShown = false;
   for (const [index, row] of visible.entries()) {
     const rowIndex = offset + index;
     if (row.kind === "confirmation") {
-      if (confirmationShown || !derived.confirmationMode) continue;
-      confirmationShown = true;
-      elements.push(
-        h.box
-          .key("confirmation")
-          .style({ flexShrink: 0 })
-          .children(confirmBox(h, model, derived.confirmationMode)),
-      );
+      if (dialogShown) continue;
+      dialogShown = true;
+      if (derived.confirmationMode)
+        elements.push(
+          h.box
+            .key("confirmation")
+            .style({ flexShrink: 0 })
+            .children(confirmBox(h, model, derived.confirmationMode)),
+        );
+      else if (model.prMenu && derived.prMenu)
+        elements.push(prMenuBox(h, model.prMenu, derived.prMenu));
       continue;
     }
     const content = treeRowContent(h, row, ctx) ?? line(h);
@@ -857,7 +933,7 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
       );
   const rows = visibleAgentRows(view);
   const elements = [];
-  let confirmationShown = false;
+  let dialogShown = false;
   for (const row of rows) {
     if (row.kind === "closeProgress") {
       const selected = row.itemIndex === view.selectedIndex;
@@ -883,14 +959,17 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
       continue;
     }
     if (row.kind === "confirmation") {
-      if (confirmationShown || !view.confirmation) continue;
-      confirmationShown = true;
-      const { mode, maxQuestionRows, compact } = view.confirmation;
-      elements.push(
-        confirmBox(h, model, mode, maxQuestionRows, compact).key(
-          "agent-confirmation",
-        ),
-      );
+      if (dialogShown) continue;
+      dialogShown = true;
+      if (view.confirmation) {
+        const { mode, maxQuestionRows, compact } = view.confirmation;
+        elements.push(
+          confirmBox(h, model, mode, maxQuestionRows, compact).key(
+            "agent-confirmation",
+          ),
+        );
+      } else if (model.prMenu && derived.prMenu)
+        elements.push(prMenuBox(h, model.prMenu, derived.prMenu));
       continue;
     }
     elements.push(agentRow(h, model, derived, row, active));
@@ -907,20 +986,6 @@ function agentsView(h: H, model: AppModel, derived: Derived) {
 }
 
 // --- Footer -----------------------------------------------------------------
-
-const modalBox = (h: H, title: string, width: number) =>
-  h.box
-    .style({
-      border: true,
-      borderStyle: "rounded",
-      borderColor: colors.accent,
-      flexDirection: "column",
-      width,
-      flexShrink: 0,
-      paddingLeft: 1,
-      paddingRight: 1,
-    })
-    .title(title);
 
 const SHORTCUTS = [
   ["↑ / ↓", "navigate"],
@@ -946,7 +1011,7 @@ const AGENT_SHORTCUTS = [
   ["↑ / ↓", "select agent"],
   ["enter", "switch to agent pane"],
   ["space", "switch to agent pane"],
-  ["p", "open agent PR in browser"],
+  ["p", "PR actions"],
   ["x", "kill agent pane (confirm)"],
   ["c", "close agent workspace (confirm)"],
   ["home / end", "first / last agent"],
@@ -969,119 +1034,6 @@ function shortcutsModal(h: H, model: AppModel) {
           selectable: false,
         }),
       ),
-  );
-}
-
-function prMenuModal(h: H, model: AppModel) {
-  const menu = model.prMenu;
-  if (!menu) return null;
-  const state = menu.state;
-  const options = prMenuOptions(state);
-  const width = Math.min(model.width, 70);
-  const available = Math.max(1, width - 6);
-  const methods = options.filter((o) => o.id.startsWith("method:"));
-  const inline = methods.map((o) => o.label).join("  ");
-  const horizontal = displayWidth(inline) <= available;
-  const optionLine = (
-    index: number,
-    text: string,
-    key: string,
-    style: SpanStyle,
-  ) => {
-    const row = line(h, span(h, text, style)).key(key);
-    if (options[index]?.disabled) return row;
-    return row
-      .style({ selectable: false })
-      .on("mousedown", (event) =>
-        event.button === 0
-          ? AppMessage.ClickedPrMenuOption({ index, at: Date.now() })
-          : undefined,
-      );
-  };
-
-  const rows = [];
-  for (const [index, option] of options.entries()) {
-    const { id } = option;
-    const selected =
-      state.screen === "confirm"
-        ? state.route === "direct" && id === `method:${state.method}`
-        : index === menu.selected && !option.disabled;
-    if (
-      horizontal &&
-      id.startsWith("method:") &&
-      state.screen === "confirm" &&
-      state.route === "direct"
-    ) {
-      if (option !== methods[0]) continue;
-      rows.push(
-        h.box
-          .key("methods")
-          .style({ flexDirection: "row", paddingLeft: 2, gap: 2, height: 1 })
-          .children(
-            ...methods.map((method) => {
-              const chosen = method.id === `method:${state.method}`;
-              return optionLine(
-                options.indexOf(method),
-                method.label,
-                method.id,
-                {
-                  fg: chosen ? colors.accent : undefined,
-                  bold: chosen,
-                },
-              );
-            }),
-          ),
-      );
-      continue;
-    }
-    const warning =
-      id === "notice" ||
-      id === "blocked" ||
-      id === "requests" ||
-      id === "unavailable";
-    const muted =
-      id === "head" ||
-      id === "description" ||
-      id === "refreshing" ||
-      id === "hint";
-    const active = selected || id === "confirm";
-    // Keep confirmation on the last row, below the opening action at every width.
-    const label = terminalSingleLine(
-      option.compactLabel && displayWidth(option.label) > available
-        ? option.compactLabel
-        : option.label,
-    );
-    const wrap = warning || id === "description" || id === "submitting";
-    const lines =
-      option.stackedLabels && displayWidth(label) > available
-        ? option.stackedLabels.map((line) =>
-            truncateBranch(terminalSingleLine(line), available),
-          )
-        : wrap
-          ? wrapText(label, available)
-          : [truncateBranch(label, available)];
-    const prefix = selected && state.screen !== "confirm" ? "▸ " : "  ";
-    for (const [i, text] of lines.entries())
-      rows.push(
-        optionLine(index, prefix + text, `${id}:${i}`, {
-          fg: active
-            ? colors.accent
-            : warning
-              ? colors.yellow
-              : muted
-                ? colors.muted
-                : undefined,
-          bold: active || id === "summary",
-        }),
-      );
-  }
-  return modalBox(h, prMenuTitle(state), width).children(
-    ...rows,
-    options.length === 0 &&
-      line(h, span(h, "No matching PRs", { fg: colors.muted })),
-    state.screen !== "submitting" &&
-      state.screen !== "confirm" &&
-      line(h, span(h, "esc:close", { fg: colors.muted })),
   );
 }
 
@@ -1127,11 +1079,6 @@ function footer(h: H, model: AppModel, derived: Derived) {
   // removed `border` when it reuses a box.
   if (mode.type === "Shortcuts")
     return h.box.key("shortcuts").children(shortcutsModal(h, model));
-  if (mode.type === "PrMenu")
-    return h.box
-      .key("pr-menu")
-      .style({ flexShrink: 0 })
-      .children(prMenuModal(h, model));
   return h.box
     .key("status")
     .style({ flexDirection: "column", flexShrink: 0 })

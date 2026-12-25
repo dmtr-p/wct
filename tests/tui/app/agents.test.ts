@@ -19,6 +19,7 @@ import { AppMessage } from "../../../src/tui/app/messages";
 import type { AppModel } from "../../../src/tui/app/model";
 import type { OperationRequest } from "../../../src/tui/app/operations";
 import { workspaceIdentityKey } from "../../../src/tui/lifecycle";
+import { prMenuOptions } from "../../../src/tui/pr-actions";
 import { buildTreeItems, buildTreeRows } from "../../../src/tui/tree-helpers";
 import { prFacts } from "../../helpers/pr";
 import {
@@ -221,7 +222,7 @@ describe("agents view navigation", () => {
     expect(confirmationRows(refreshed)).toEqual(confirmationRows(confirming));
   });
 
-  test("p and PR clicks open only the associated PR and leave the pane selection alone", () => {
+  test("PR clicks open only the associated PR and leave the pane selection alone", () => {
     const pr = prFacts({ number: 128 });
     const view = withAgentPr(agents(), pr);
     const click = AppMessage.ClickedAgentPr({
@@ -230,15 +231,12 @@ describe("agents view navigation", () => {
     });
     const opened = send(view, click);
     expect(selectedPane(opened.model)).toBe("%1");
-    expect(send(view, key("p")).commands).toEqual([]);
-    for (const result of [opened, send(view, key("end"), key("p"))]) {
-      expect(commandNames(result)).toEqual(["wct/tui/OpenPrInBrowser"]);
-      expect(commandArgs(result, "wct/tui/OpenPrInBrowser")).toEqual({
-        repoPath: BETA,
-        number: 128,
-        url: pr.url,
-      });
-    }
+    expect(commandNames(opened)).toEqual(["wct/tui/OpenPrInBrowser"]);
+    expect(commandArgs(opened, "wct/tui/OpenPrInBrowser")).toEqual({
+      repoPath: BETA,
+      number: 128,
+      url: pr.url,
+    });
     expect(send(view, key("x"), click).commands).toEqual([]);
     expect(
       send(withAgentPr(view, prFacts({ number: 129 })), click).commands,
@@ -348,6 +346,196 @@ describe("agents view navigation", () => {
     expect(derive(returned).agentView.selectedIndex).toBe(-1);
     for (const name of ["enter", "space", "x", "c"])
       expect(send(returned, key(name)).commands).toEqual([]);
+  });
+});
+
+describe("agent PR menu", () => {
+  const pr = prFacts({ number: 128, headRefName: "beta-branch" });
+  const FETCH = "wct/tui/FetchMergeSnapshot";
+
+  function menuFor(model: AppModel) {
+    return send(model, key("end"), key("p"));
+  }
+
+  function review(opened: ReturnType<typeof menuFor>) {
+    return send(
+      opened.model,
+      AppMessage.LoadedMergeSnapshot({
+        token: commandArgs<{ token: number }>(opened, FETCH).token,
+        snapshot: {
+          pr,
+          queueRequired: false,
+          methods: ["SQUASH"],
+          configurationError: null,
+        },
+        error: null,
+      }),
+      key("up"),
+      key("enter"),
+    ).model;
+  }
+
+  /** Rows directly above and below the dialog. */
+  function around(model: AppModel) {
+    const { rows } = derive(model).agentView;
+    const dialog = confirmationRows(model);
+    return [rows[(dialog[0] ?? 0) - 1], rows[(dialog.at(-1) ?? 0) + 1]];
+  }
+
+  test("p opens the selected agent's PR actions under its Workspace header", () => {
+    const view = withAgentPr(agents(), pr);
+    const opened = menuFor(view);
+    expect(commandNames(opened)).toEqual([FETCH]);
+    expect(opened.model.mode.type).toBe("PrMenu");
+    expect(opened.model.prMenu?.state.target).toMatchObject({
+      kind: "pr",
+      repoPath: BETA,
+      branch: "beta-branch",
+      pr: { number: 128 },
+    });
+    expect(around(opened.model)).toMatchObject([
+      { kind: "workspace", workspace: { branch: "beta-branch" } },
+      { kind: "agent", part: "title" },
+    ]);
+    const closed = send(opened.model, key("escape")).model;
+    expect(closed.mode.type).toBe("Navigate");
+    expect(closed.prMenu).toBeNull();
+    expect(selectedPane(closed)).toBe("%3");
+    expect(confirmationRows(closed)).toEqual([]);
+  });
+
+  test("scrolling cannot bypass the merge double-click guard", () => {
+    const confirming = review(menuFor(withAgentPr(agents(), pr)));
+    const options = (model: AppModel) =>
+      prMenuOptions(model.prMenu?.state ?? null).map((option) => option.id);
+    const click = (model: AppModel, id: string, at: number) =>
+      send(
+        model,
+        AppMessage.ClickedPrMenuOption({
+          index: options(model).indexOf(id),
+          at,
+        }),
+      );
+    const actions = send(confirming, key("escape")).model;
+    const opened = click(actions, "merge", 1000).model;
+    const scrolled = send(
+      opened,
+      AppMessage.ScrolledAgents({ delta: 1 }),
+    ).model;
+    expect(click(scrolled, "confirm", 1200).commands).toEqual([]);
+    expect(commandNames(click(scrolled, "confirm", 1500))).toEqual([
+      "wct/tui/SubmitMerge",
+    ]);
+  });
+
+  test("merges from the menu and reports the outcome", () => {
+    const confirming = review(menuFor(withAgentPr(agents(), pr)));
+    expect(confirming.prMenu?.state.screen).toBe("confirm");
+    const submitted = send(confirming, key("y"));
+    const { token } = commandArgs<{ token: number }>(
+      submitted,
+      "wct/tui/SubmitMerge",
+    );
+    const done = send(
+      submitted.model,
+      AppMessage.CompletedMerge({
+        token,
+        repoPath: BETA,
+        outcome: "PR #128 merged",
+        error: null,
+      }),
+    ).model;
+    expect(done.agentsView).toBe(true);
+    expect(done.prMenu).toBeNull();
+    expect(done.prOutcome).toBe("PR #128 merged");
+  });
+
+  test("unlinked candidates can be chosen from the Agents view", () => {
+    const linked = withAgentPr(agents(), pr);
+    const associations = new Map(
+      [...linked.pr.associations].map(([id, entry]) => [
+        id,
+        { ...entry, pr: null, candidates: [pr] },
+      ]),
+    );
+    const opened = menuFor({ ...linked, pr: { ...linked.pr, associations } });
+    expect(opened.commands).toEqual([]);
+    expect(opened.model.prMenu?.state.target.kind).toBe("group");
+    expect(
+      commandArgs(
+        send(opened.model, key("enter"), key("enter")),
+        "wct/tui/WritePrAssociation",
+      ),
+    ).toMatchObject({
+      write: { type: "set", repoPath: BETA, branch: "beta-branch", pr },
+    });
+  });
+
+  test("the menu keeps its header after the agent exits", () => {
+    const opened = menuFor(withAgentPr(agents(), pr)).model;
+    const exited = send(
+      opened,
+      observed(changed(defaultFixture(), "%3", "exits")),
+    ).model;
+    expect(exited.mode.type).toBe("PrMenu");
+    expect(around(exited)[0]).toMatchObject({
+      kind: "workspace",
+      workspace: { branch: "beta-branch", pr: { number: 128 } },
+    });
+    const closed = send(exited, key("escape")).model;
+    expect(
+      derive(closed).agentView.rows.some(
+        (row) =>
+          row.kind === "workspace" && row.workspace.branch === "beta-branch",
+      ),
+    ).toBe(false);
+  });
+
+  test("a retained header shows current PR facts", () => {
+    const opened = menuFor(withAgentPr(agents(), pr)).model;
+    const exited = send(
+      opened,
+      observed(changed(defaultFixture(), "%3", "exits")),
+    ).model;
+    const merged = withAgentPr(exited, { ...pr, state: "MERGED" });
+    expect(around(merged)[0]).toMatchObject({
+      workspace: { pr: { state: "MERGED" } },
+    });
+  });
+
+  test("closing returns to an independently scrolled list", () => {
+    const base = agentModel(manyAgents(), { height: 12 });
+    const associations = new Map([
+      [
+        workspaceIdentityKey(ALPHA, "alpha-branch"),
+        {
+          pr,
+          candidates: [],
+          newerOpenPr: null,
+          fetchedAt: 1,
+          lastError: null,
+        },
+      ],
+    ]);
+    const scrolled = send(
+      agents({ ...base, pr: { ...base.pr, associations } }),
+      AppMessage.ScrolledAgents({ delta: 8 }),
+    ).model;
+    expect(scrolled.agentNav.scrollOffset).toBe(8);
+    const opened = send(scrolled, key("p")).model;
+    expect(opened.agentNav.scrollOffset).toBe(0);
+    const closed = send(opened, key("escape")).model;
+    expect(closed.agentNav.scrollOffset).toBe(8);
+    expect(selectedPane(closed)).toBe("%0");
+  });
+
+  test("a removed checkout closes the menu unless a merge is in flight", () => {
+    const confirming = review(menuFor(withAgentPr(agents(), pr)));
+    const remaining = receivedRepos([project("alpha")]);
+    expect(send(confirming, remaining).model.prMenu).toBeNull();
+    const submitting = send(confirming, key("y"), remaining).model;
+    expect(submitting.prMenu?.state.screen).toBe("submitting");
+    expect(confirmationRows(submitting).length).toBeGreaterThan(0);
   });
 });
 

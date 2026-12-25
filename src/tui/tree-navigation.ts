@@ -27,11 +27,18 @@ export interface TreeNavigationSnapshot {
   lifecycle: LifecycleState;
   confirming: boolean;
   confirmationSlot?: ReturnSlot | null;
+  /** Rows above the dialog that should stay visible with it. */
+  confirmationContextRows?: number;
 }
 
-export type ReturnSlot = "down" | "close" | "remove-project" | "kill" | "up";
+export type ReturnSlot =
+  "down" | "close" | "remove-project" | "kill" | "up" | "pr-menu";
 
-export type ReturnDestination = "saved" | "owning-worktree";
+/**
+ * `current` restores the saved item, or keeps the recovered selection if it
+ * stayed in the same Workspace after that item disappeared.
+ */
+export type ReturnDestination = "saved" | "owning-worktree" | "current";
 
 interface SavedPosition {
   selectedIndex: number;
@@ -255,18 +262,28 @@ export function transitionTreeNavigation(
       const saved = state.savedPositions[intent.slot];
       if (!saved) return state;
       const destination = intent.destination ?? "saved";
+      const indexOf = (id: string | null) =>
+        id === null
+          ? -1
+          : snapshot.items.findIndex(
+              (item) => treeItemId(item, snapshot.repos) === id,
+            );
       let identity = saved.selectedId;
       let selectedIndex = saved.selectedIndex;
       if (destination === "owning-worktree") {
         identity = saved.owningWorktreeId;
         selectedIndex = saved.owningWorktreeIndex ?? saved.selectedIndex;
+      } else if (destination === "current") {
+        selectedIndex = state.selectedIndex;
+        const owner = findOwningWorktreeIndex(snapshot.items, selectedIndex);
+        const inWorkspace =
+          owner !== null &&
+          selectionIdentity(snapshot, owner).id === saved.owningWorktreeId;
+        if (!inWorkspace && indexOf(saved.selectedId) < 0)
+          identity = saved.owningWorktreeId;
       }
-      if (identity !== null) {
-        const found = snapshot.items.findIndex(
-          (item) => treeItemId(item, snapshot.repos) === identity,
-        );
-        if (found >= 0) selectedIndex = found;
-      }
+      const found = indexOf(identity);
+      if (found >= 0) selectedIndex = found;
       const selectedIdentity = selectionIdentity(snapshot, selectedIndex);
       // Up's form modal keeps the live viewport as refreshes and resizes
       // reshape the tree. Confirmations restore their captured viewport.
@@ -392,9 +409,20 @@ function reconcile(
     confirmationRange?.start !== state.confirmationRange?.start ||
     confirmationRange?.end !== state.confirmationRange?.end ||
     viewportRows !== state.previousLayout.viewportRows;
-  if (confirmationRange && confirmationMoved && !state.restorePending) {
+  // Recovering the selection can scroll the list without moving the dialog.
+  if (confirmationRange && !state.restorePending) {
     scrollOffset = clampScrollOffset(
-      scrollRangeToKeepVisible(confirmationRange, scrollOffset, viewportRows),
+      scrollRangeToKeepVisible(
+        {
+          start: Math.max(
+            0,
+            confirmationRange.start - (snapshot.confirmationContextRows ?? 0),
+          ),
+          end: confirmationRange.end,
+        },
+        scrollOffset,
+        viewportRows,
+      ),
       snapshot.rows.length,
       viewportRows,
     );

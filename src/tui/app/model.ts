@@ -6,6 +6,7 @@ import type { TmuxClient, TmuxPaneInfo } from "../../services/tmux";
 import type { MouseClickHistory } from "../input/mouse";
 import type { LifecycleState } from "../lifecycle";
 import type { PrMenuState } from "../pr-actions";
+import type { PrMenuAnchor } from "../pr-menu-layout";
 import {
   initialTreeNavigationState,
   type TreeNavigationState,
@@ -45,6 +46,11 @@ interface ReturnModes {
 
 export interface PrMenuModel {
   readonly state: PrMenuState;
+  readonly anchor: PrMenuAnchor;
+  /** The Workspace's PR association was removed while the menu was open. */
+  readonly unlinked: boolean;
+  /** The option under the pointer. Hovering leaves `selected` alone. */
+  readonly hovered: number | null;
   readonly selected: number;
   /** Results for an older request are dropped. */
   readonly token: number;

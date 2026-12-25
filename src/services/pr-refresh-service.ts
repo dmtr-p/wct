@@ -649,6 +649,7 @@ export const makePrRefreshService = Effect.gen(function* () {
       };
       const inFlight = new Map<string, RefreshFlight>();
       const pickerFlights = new Map<string, RefreshFlight>();
+      const latestSupport = new Map<string, boolean>();
       const setErrors = observer.errors;
       const setRefreshingProjects = observer.refreshing;
       const pages = new Map<
@@ -796,6 +797,7 @@ export const makePrRefreshService = Effect.gen(function* () {
               resolvingBase: false,
               cacheError: null,
             };
+            let recoveryJobs: Effect.Effect<void>[] = [];
             const task = Effect.gen(function* () {
               if (!active()) return;
               // Fresh snapshots and picker pages can bypass base resolution.
@@ -805,29 +807,30 @@ export const makePrRefreshService = Effect.gen(function* () {
                 requested === "manual" || requested === "pickerRefresh",
               );
               if (!active()) return;
+              latestSupport.set(repoPath, supported);
+              const currentSupport = () =>
+                active() && latestSupport.get(repoPath) === supported;
               const transition = observer.supportResolved?.(
                 repoPath,
                 registrationId,
                 supported,
               );
               if (transition) {
-                const jobs = yield* transitions.withPermit(
+                recoveryJobs = yield* transitions.withPermit(
                   Effect.gen(function* () {
                     const repo = currentRepo(repoPath);
-                    if (!repo || !active()) return [];
+                    if (!repo || !currentSupport()) return [];
                     linkWrites.clear();
                     const commit = yield* transition(repos);
-                    if (!commit || !active()) return [];
+                    if (!commit || !currentSupport()) return [];
                     const restores = commit(linkWrites);
                     return restores.size ? queueRestores(repo, restores) : [];
                   }),
                 );
-                if (jobs.length)
-                  yield* Effect.all(jobs, {
-                    concurrency: GIT_READ_LIMIT,
-                    discard: true,
-                  });
-                if (!active()) return;
+                if (!currentSupport()) {
+                  if (picker && active()) pickerStatus(repoPath, false);
+                  return;
+                }
               }
               if (!supported) {
                 const pending = (picker ? inFlight : pickerFlights).get(
@@ -902,6 +905,15 @@ export const makePrRefreshService = Effect.gen(function* () {
                   cause,
                 );
               }),
+              // Base verification and successful discovery can retire stale restores.
+              Effect.andThen(() =>
+                active() && recoveryJobs.length
+                  ? Effect.all(recoveryJobs, {
+                      concurrency: GIT_READ_LIMIT,
+                      discard: true,
+                    })
+                  : Effect.void,
+              ),
               Effect.provideContext(context),
             );
             // Completion observers also run when cancellation precedes task startup.
@@ -958,6 +970,7 @@ export const makePrRefreshService = Effect.gen(function* () {
             return next;
           });
           observed.delete(path);
+          latestSupport.delete(path);
           discovery.delete(path);
           persisted.delete(path);
           loaded.delete(path);

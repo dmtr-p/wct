@@ -567,6 +567,43 @@ describe("PrHub hydration", () => {
     expect((await hub.state()).errors.get(path)).toContain("offline");
   });
 
+  test("offline recovery respects the last base verified by the picker", async () => {
+    const path = "/tmp/repo";
+    const identity = key(path, "feature");
+    workspaceCache.set(identity, cachedWorkspace(7));
+    baseError = "offline";
+    const hub = mount([repo(path, ["feature"])]);
+    await hub.waitForIdle();
+    expect((await hub.prData()).get(identity)?.number).toBe(7);
+    baseError = null;
+    base = "different/repo";
+    await hub.refresh("pickerRefresh", path);
+    expect((await hub.prData()).has(identity)).toBe(false);
+    supportsRepository.mockReturnValueOnce(Effect.succeed(false));
+    await hub.refresh("manual");
+    baseError = "offline again";
+    await hub.refresh("manual");
+    expect((await hub.prData()).has(identity)).toBe(false);
+    expect(workspaceCache.get(identity)?.pr?.number).toBe(7);
+  });
+
+  test("a poll retries a failed recovery read for a former default", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const identity = key(project.repoPath, "second");
+    workspaceCache.set(identity, cachedWorkspace(7, "second"));
+    baseError = "offline";
+    supportsRepository.mockReturnValueOnce(Effect.succeed(false));
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    hydrationRead.mockReturnValueOnce(
+      Effect.fail(commandError("pr_cache_error", "busy")),
+    );
+    await hub.update([{ ...project, defaultBranch: "feature" }]);
+    expect((await hub.prData()).has(identity)).toBe(false);
+    await poll(hub);
+    expect((await hub.prData()).get(identity)?.number).toBe(7);
+  });
+
   test("verifies a former default when remote inspection recovers offline", async () => {
     const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
     const identity = key(project.repoPath, "second");

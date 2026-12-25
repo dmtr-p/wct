@@ -243,9 +243,10 @@ remains available.
 The TUI holds saved associations until the registration's first successful
 GitHub support check. A confirmed nonmatch suppresses hydration retries
 until a check finds a GitHub remote. When support returns, the TUI reloads
-that repository's saved associations before contacting GitHub. A former
-default branch still needs a matching Push Destination. Saved links remain
-in SQLite.
+that repository's saved associations and filters them against the last
+verified base. A failed recovery read retries on the next refresh. Former
+default branches wait for the base lookup attempt and still need a matching
+Push Destination. Saved links remain in SQLite.
 
 Hydration reads picker choices and Workspace caches in one transaction per
 repository. Refresh also batches Workspace inputs by repository. Successful

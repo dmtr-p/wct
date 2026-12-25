@@ -21,6 +21,8 @@ interface HydratedRegistration {
   branches: Map<string, "hydrated" | "suppressed" | "unreadDefault">;
   openPrs: boolean;
   base?: string;
+  lastVerifiedBase?: string;
+  retryRecovery?: boolean;
   cachedChoices?: { baseRepository: string; payload: OpenPrChoice[] };
 }
 
@@ -120,6 +122,7 @@ function readRepository(
       registration,
       branches,
       entries,
+      failed: false,
       choices: undefined,
     };
     if (
@@ -130,7 +133,7 @@ function readRepository(
     const cached = yield* cache
       .getHydration(repo.repoPath, [...requested], includeOpenPrs)
       .pipe(Effect.orElseSucceed(() => null));
-    if (!cached) return result;
+    if (!cached) return { ...result, failed: true };
 
     for (const { branch, cached: saved } of cached.workspaces) {
       if (!saved) continue;
@@ -177,6 +180,7 @@ export function makePrHydration(
       registration.openPrs = false;
       registration.cachedChoices = undefined;
       registration.base = undefined;
+      registration.retryRecovery = false;
       return;
     }
     if (!registration.pending.size) return;
@@ -197,6 +201,7 @@ export function makePrHydration(
     if (!registration || registration.id !== id || registration.base === base)
       return;
     registration.base = base;
+    registration.lastVerifiedBase = base;
     const choices = registration.cachedChoices;
     registration.cachedChoices = undefined;
     const state = current();
@@ -274,6 +279,8 @@ export function makePrHydration(
           // still needs a verified Push Destination when support returns.
           if (defaultBranch) registration.defaultBranches.add(defaultBranch);
           if (registration.supported === false) continue;
+          if (recovering || !read.failed)
+            registration.retryRecovery = read.failed;
           if (registration.pending.size) {
             const present = new Set(
               read.repo.worktrees.map(({ branch }) =>
@@ -309,7 +316,10 @@ export function makePrHydration(
                 entry.fetchedAt < existing.fetchedAt)
             )
               continue;
-            const scoped = associationForBase(entry, registration.base);
+            const scoped = associationForBase(
+              entry,
+              registration.lastVerifiedBase,
+            );
             if (!scoped) continue;
             if (formerDefault && !scoped.explicit && scoped.pr) {
               if (registration.supported) restores.set(key, scoped);
@@ -351,7 +361,9 @@ export function makePrHydration(
     id: RegistrationId,
     supported: boolean,
   ) {
-    if (registrations.get(path)?.supported === supported) return undefined;
+    const known = registrations.get(path);
+    if (known?.supported === supported && !known.retryRecovery)
+      return undefined;
     // Recheck after any concurrent registration change has committed or been interrupted.
     return (repos: readonly PrRefreshRepository[]) =>
       Effect.gen(function* () {
@@ -360,7 +372,7 @@ export function makePrHydration(
         if (
           !repo ||
           registration?.id !== id ||
-          registration.supported === supported
+          (registration.supported === supported && !registration.retryRecovery)
         )
           return undefined;
         const needsRestore = repo.worktrees.some(
@@ -369,7 +381,10 @@ export function makePrHydration(
             registration.branches.get(branch) === "suppressed",
         );
         const commit =
-          supported && (registration.supported === false || needsRestore)
+          supported &&
+          (registration.supported === false ||
+            needsRestore ||
+            registration.retryRecovery)
             ? yield* prepareHydration(repos, path)
             : undefined;
         return (writes: ReadonlySet<WorkspaceIdentityKey>) => {

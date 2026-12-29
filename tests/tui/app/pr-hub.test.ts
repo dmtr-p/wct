@@ -21,6 +21,7 @@ import {
   sqlGetWorkspace,
   sqlSetOpenPrs,
   type WorkspacePrEntry,
+  workspaceWithLink,
 } from "../../../src/services/pr-cache-service";
 import { normalizeGhPr } from "../../../src/services/pr-discovery";
 import type { OpenPrChoice, PrFacts } from "../../../src/services/pr-model";
@@ -236,7 +237,10 @@ const hydrationRead = vi.fn<PrCacheServiceApi["getHydration"]>(
       return {
         workspaces: branches.map((branch) => ({
           branch,
-          cached: workspaceCache.get(key(path, branch)) ?? null,
+          cached: workspaceWithLink(
+            workspaceCache.get(key(path, branch)) ?? null,
+            explicitCache.get(key(path, branch)) ?? null,
+          ),
         })),
         openPrs: choices
           ? {
@@ -541,8 +545,9 @@ describe("PrHub hydration", () => {
     const path = "/tmp/repo";
     const project = repo(path, ["feature"]);
     const identity = key(path, "feature");
-    const saved = { ...cachedWorkspace(7), explicit: true };
+    const saved = cachedWorkspace(7);
     workspaceCache.set(identity, saved);
+    explicitCache.set(identity, { baseRepository: base, number: 7 });
     hydrationRead.mockReturnValueOnce(
       Effect.fail(commandError("pr_cache_error", "unavailable")),
     );
@@ -1017,7 +1022,6 @@ describe("PrHub discovery", () => {
     expect((await hub.state()).associations.has(branch)).toBe(false);
     await hub.close();
 
-    workspaceCache.set(branch, { ...cached, explicit: true });
     explicitCache.set(branch, { baseRepository: base, number: 1 });
     const linked = mount([project]);
     await linked.waitForIdle();

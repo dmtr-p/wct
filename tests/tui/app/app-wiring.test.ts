@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OpenTuiTest } from "@effect/ui-opentui/testing";
 import { Deferred, Effect, Fiber, Layer, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { runBunPromise } from "../../../src/effect/runtime";
 import { commandError } from "../../../src/errors";
@@ -118,6 +119,41 @@ describe("subscriptions", () => {
     expect(active(rested(repeated)).has("pr-menu-enter")).toBe(false);
     expect(active(rested(repeated)).has("pr-menu-click")).toBe(false);
   });
+
+  test.each([
+    { input: "enter", early: "1999 millis" },
+    { input: "click", early: "399 millis" },
+  ] as const)(
+    "a PR menu $input pause lasts its own time",
+    ({ input, early }) => {
+      const menu = send(
+        withAgentPr(agentModel(), prFacts()),
+        key("g"),
+        key("end"),
+        key("p"),
+      ).model;
+      if (!menu.prMenu) throw new Error("menu did not open");
+      const pauses = { enter: null, click: null, [input]: 5 };
+      const model = { ...menu, prMenu: { ...menu.prMenu, pauses } };
+      // The pause needs no services, unlike other Subscriptions in the list.
+      const pause = subscriptions({ model }).find(
+        (subscription) =>
+          subscription && subscription.name === `pr-menu-${input}`,
+      ) as unknown as { stream: Stream.Stream<AppMessage> } | undefined;
+      if (!pause) throw new Error("pause is not running");
+      return Effect.gen(function* () {
+        const resumed = yield* Effect.forkChild(
+          Stream.runCollect(pause.stream),
+        );
+        yield* TestClock.adjust(early);
+        expect(resumed.pollUnsafe()).toBeUndefined();
+        yield* TestClock.adjust("1 millis");
+        expect([...(yield* Fiber.join(resumed))]).toEqual([
+          AppMessage.ResumedPrMenuInput({ id: 5 }),
+        ]);
+      }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
+    },
+  );
 
   test("agent observation follows the set of Workspace sessions", () => {
     const withAgents = agentModel();

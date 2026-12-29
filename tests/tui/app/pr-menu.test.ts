@@ -11,10 +11,12 @@ import {
   FetchMergeSnapshot,
   OpenPrInBrowser,
   SubmitMerge,
+  WritePrAssociation,
 } from "../../../src/tui/app/commands";
 import { derive } from "../../../src/tui/app/derive";
 import { AppMessage } from "../../../src/tui/app/messages";
 import type { AppModel } from "../../../src/tui/app/model";
+import { PrHub, type PrHubApi } from "../../../src/tui/app/services";
 import type { Transition } from "../../../src/tui/app/update/transition";
 import { workspaceIdentityKey } from "../../../src/tui/lifecycle";
 import { prMenuOptions, prMenuTitle } from "../../../src/tui/pr-actions";
@@ -62,6 +64,13 @@ function snapshot(overrides: Partial<MergeSnapshot> = {}): MergeSnapshot {
   };
 }
 
+/** What the app provides to every Command. */
+const commandContext = Layer.mergeAll(
+  TestOpenTuiEvents.layer,
+  Query.layer(),
+  Layer.succeed(Renderer.Refs, { lookup: () => Effect.succeedNone }),
+);
+
 test("unsupported repositories block merge and number lookups but allow known PR URLs", async () => {
   const openPrInBrowser = vi.fn(() => Effect.void);
   const commands = Layer.mergeAll(
@@ -102,17 +111,41 @@ test("unsupported repositories block merge and number lookups but allow known PR
       expect(openPrInBrowser).toHaveBeenCalledExactlyOnceWith(REPO, 7, url);
     }).pipe(
       Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          commands,
-          TestOpenTuiEvents.layer,
-          Query.layer(),
-          Layer.succeed(Renderer.Refs, {
-            lookup: () => Effect.succeedNone,
-          }),
-        ),
+      Effect.provide(Layer.mergeAll(commands, commandContext)),
+    ),
+  );
+});
+
+test("saving a link passes on the registration it was chosen under", async () => {
+  const setExplicit = vi.fn<PrHubApi["setExplicit"]>(() => Effect.void);
+  const write = {
+    type: "set",
+    registrationId: repo().id,
+    repoPath: REPO,
+    branch: "feature",
+    pr: PR,
+  } as const;
+  await runBunPromise(
+    WritePrAssociation.use((run) => run({ write, outcome: "linked" })).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(WritePrAssociation.layer, commandContext)),
+      Effect.provideService(
+        PrHub,
+        PrHub.of({
+          state: Stream.never,
+          updateRepositories: () => Effect.void,
+          refresh: () => Effect.void,
+          setExplicit,
+          clearExplicit: () => Effect.void,
+        }),
       ),
     ),
+  );
+  expect(setExplicit).toHaveBeenCalledExactlyOnceWith(
+    REPO,
+    "feature",
+    PR,
+    write.registrationId,
   );
 });
 
@@ -421,6 +454,19 @@ describe("PR merge", () => {
     );
   });
 
+  test("double-clicking Merge cannot change the method", () => {
+    const current = snapshot({ methods: ["SQUASH", "REBASE"] });
+    const review = choose(readyMenu(current), "merge").model;
+    const burst = { burst: true };
+    const second = choose(review, "method:REBASE", burst).model;
+    const third = choose(second, "method:REBASE", burst).model;
+    expect(third.prMenu?.state).toMatchObject({ method: "SQUASH" });
+    const chosen = choose(third, "method:REBASE").model;
+    expect(chosen.prMenu?.state).toMatchObject({ method: "REBASE" });
+    // Choosing a method does not delay the confirmation.
+    expect(commandNames(choose(chosen, "confirm", burst))).toEqual([SUBMIT]);
+  });
+
   test("a merge queue route confirms and submits without a method", () => {
     const current = snapshot({ queueRequired: true, methods: null });
     const confirming = confirmMenu(current);
@@ -658,11 +704,17 @@ describe("Refresh in the PR menu", () => {
 
   test("a click aimed at an option cannot reach one the refresh moved there", () => {
     const opened = openMenu({ pr: PR, explicit: true, candidates: [PR] }).model;
-    const done = finish(choose(opened, "refresh"), {
-      pr: null,
-      explicit: true,
-      candidates: [PR],
-    }).model;
+    const refreshing = choose(opened, "refresh");
+    // The click that started a slow refresh no longer pauses anything.
+    const model = rested(refreshing.model);
+    const done = finish(
+      { ...refreshing, model },
+      {
+        pr: null,
+        explicit: true,
+        candidates: [PR],
+      },
+    ).model;
     expect(optionIds(done)).toEqual(["choose", "refresh", "clear"]);
     expect(commandNames(choose(done, "clear", { burst: true }))).toEqual([]);
     expect(commandNames(choose(done, "clear"))).toEqual([WRITE]);
@@ -676,6 +728,24 @@ describe("Refresh in the PR menu", () => {
     const done = finish(choose(group, "refresh"), { pr: PR });
     expect(done.model.prMenu?.state.target.kind).toBe("pr");
     expect(commandNames(done)).toEqual([FETCH]);
+  });
+
+  test("a candidate that no longer matches is not offered", () => {
+    const opened = openMenu(
+      { pr: null, candidates: [PR, other] },
+      "candidate",
+    ).model;
+    const refreshing = choose(opened, "refresh");
+    const kept = finish(refreshing, { pr: other, candidates: [other, PR] });
+    expect(kept.model.prMenu?.state.target).toMatchObject({
+      kind: "candidate",
+      pr: { number: 7 },
+    });
+    const dropped = finish(refreshing, { pr: other, candidates: [other] });
+    expect(dropped.model.prMenu?.state.target).toMatchObject({
+      kind: "pr",
+      pr: { number: 8 },
+    });
   });
 
   test("reports a failed refresh in the menu", () => {

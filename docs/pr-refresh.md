@@ -109,8 +109,8 @@ invalidates its entry. Failed lookups are uncached and subject to
 [automatic retry delays](#refresh-coordination-and-failures).
 
 The picker publishes saved choices only after verifying the registration and
-base. A base change drops automatic matches, candidates and pending restores
-from the old base. A later failed lookup cannot bring them back.
+base. A base change drops automatic matches and candidates from the old base.
+A later failed lookup cannot bring them back.
 Explicit links retain their own PR Identity. A tree refresh that detects a
 change restarts a pending picker request on the new base's first page. A
 picker that detects a change cancels the old tree scan and requests fresh

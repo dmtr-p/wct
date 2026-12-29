@@ -53,17 +53,13 @@ const firstOption = (options: readonly PrMenuOption[]) =>
 const isSelectable = ({ disabled, progress }: PrMenuOption) =>
   !disabled || progress === true;
 
-/**
- * Follow the selected option when others move. The merge check keeps its place
- * as it becomes the merge action.
- */
+/** Follow the selected option when others move. */
 function keepSelection(
   { state, selected }: PrMenuModel,
   options: readonly PrMenuOption[],
 ): number | undefined {
   const current = prMenuOptions(state)[selected];
-  const moved = options.findIndex((option) => option.id === current?.id);
-  const index = moved < 0 && current?.progress ? selected : moved;
+  const index = options.findIndex((option) => option.id === current?.id);
   const option = options[index];
   return option && isSelectable(option) ? index : undefined;
 }
@@ -129,7 +125,6 @@ function openPrMenu(
   target: PrActionTarget,
   anchor: PrMenuAnchor,
 ): Transition {
-  if (model.prMenu?.state.screen === "submitting") return to(model);
   const token = model.nextId;
   const { state, commands } = actionsScreen(target, token);
   const captured = model.agentsView ? model : capturePosition(model, "pr-menu");
@@ -194,11 +189,8 @@ export function isPrMenuObsolete(model: AppModel): boolean {
     (state.screen === "actions" && state.refreshing)
   )
     return false;
-  const association = associationFor(model, target);
-  if (!association) return !repo?.error;
-  return (
-    !association.pr || prIdentity(association.pr) !== prIdentity(target.pr)
-  );
+  const pr = associationFor(model, target)?.pr;
+  return !pr || prIdentity(pr) !== prIdentity(target.pr);
 }
 
 /** The Workspace's PR, or its candidates when none is linked. */
@@ -224,7 +216,7 @@ function workspaceTarget(
 
 /**
  * What the menu acts on after a refresh. A candidate stays the target until it
- * is linked.
+ * is linked or no longer matches the Workspace.
  */
 function refreshedTarget(
   model: AppModel,
@@ -232,22 +224,15 @@ function refreshedTarget(
 ): PrActionTarget {
   const { repoPath, branch } = previous;
   const repo = model.repos.find((item) => item.repoPath === repoPath);
-  if (
-    repo?.id !== previous.registrationId ||
-    (repo.error && !associationFor(model, previous))
-  )
-    return previous;
+  if (repo?.id !== previous.registrationId) return previous;
   const target = workspaceTarget(model, repo, branch);
   if (previous.kind !== "candidate") return target;
   const isPrevious = (pr: PrFacts) =>
     prIdentity(pr) === prIdentity(previous.pr);
-  return target.kind === "pr" && isPrevious(target.pr)
+  const pr = target.candidates.find(isPrevious);
+  return !pr || (target.kind === "pr" && isPrevious(target.pr))
     ? target
-    : {
-        ...target,
-        kind: "candidate",
-        pr: target.candidates.find(isPrevious) ?? previous.pr,
-      };
+    : { ...target, kind: "candidate", pr };
 }
 
 export function openPrActionsForAgent(
@@ -676,8 +661,8 @@ export const prMenuHandlers = {
         { ...current, prMenu: { ...menu, selected: index } },
         option.id,
       );
-    // Changing the merge method is harmless.
-    return option.id.startsWith("method:")
+    // Changing the merge method keeps the screen, so it needs no new pause.
+    return option.id.startsWith("method:") && menu.pauses.click === null
       ? act(model)
       : actInPrMenu(model, "click", act);
   },

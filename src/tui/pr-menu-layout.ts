@@ -136,22 +136,6 @@ export function prMenuLayout(
         cells: [{ ...cell, key: `${id}:${i}`, prefix, text }],
       });
   }
-  if (options.length === 0)
-    rows.push({
-      id: "empty",
-      cells: [
-        {
-          index: -1,
-          key: "empty",
-          progress: false,
-          prefix: "",
-          text: "No matching PRs",
-          tone: "muted",
-          bold: false,
-          disabled: true,
-        },
-      ],
-    });
 
   const labels = prMenuActions(state);
   const fits = (label: string, gap: number) =>

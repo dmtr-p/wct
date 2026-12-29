@@ -51,7 +51,7 @@ describe("prMenuLayout", () => {
           cancel: "esc:back",
           spaced: true,
         });
-        for (let max = full.count; max >= 4; max--) {
+        for (let max = full.count; max >= 5; max--) {
           const layout = prMenuLayout(state, 0, width, max);
           const { actions, rows } = layout;
           expect(layout.count).toBeLessThanOrEqual(max);
@@ -64,7 +64,7 @@ describe("prMenuLayout", () => {
             (label) => label?.length ?? 0,
           );
           expect(
-            actions?.stacked || !actions?.cancel
+            actions?.stacked
               ? Math.max(...lengths)
               : lengths.reduce((a, b) => a + b, actions?.gap ?? 0),
           ).toBeLessThanOrEqual(width - 4);
@@ -79,50 +79,15 @@ describe("prMenuLayout", () => {
     },
   );
 
-  test("short menus drop spacing and explanations before the PR details", () => {
+  test("a short menu drops its spacing, then scrolls to the selection", () => {
     const full = prMenuLayout(confirm, 0, 70, 100);
     const at = (max: number) => prMenuLayout(confirm, 0, 70, max);
     expect(at(full.count - 1).actions?.spaced).toBe(false);
     expect(at(full.count - 1).rows).toEqual(full.rows);
-    expect(full.rows.map((row) => row.id)).not.toContain("description");
-    const ids = at(full.count - 2).rows.map((row) => row.id);
-    expect(ids).toEqual(["summary", "target", "target", "head", "methods"]);
+    const short = at(6);
+    expect(short.count).toBe(6);
+    expect(short.rows.map((row) => row.id)).toContain("methods");
   });
-
-  test.each([24, 40, 70])(
-    "blockers and notices stay visible in a short menu at width %i",
-    (width) => {
-      const state: PrMenuState = {
-        screen: "actions",
-        target: { ...target, explicit: true, candidates: [pr] },
-        mergeCheck: { status: "blocked", reason: "changes requested" },
-        notice:
-          "Nothing submitted. PR status or merge settings changed. Review again.",
-      };
-      const { count } = prMenuLayout(state, 0, width, 100);
-      for (let max = count - 1; max >= 4; max--)
-        for (const selected of [1, 4]) {
-          const layout = prMenuLayout(state, selected, width, max);
-          expect(layout.count).toBe(max);
-          const ids = layout.rows.map((row) => row.id);
-          expect(ids).toContain("notice");
-          if (max >= 5) expect(ids).toContain("blocked");
-          expect(texts(state, selected, width, max).join("\n")).toContain(
-            "Nothing submitted",
-          );
-          expect(ids).toContain(
-            ["blocked", "choose", "open", "refresh", "clear"][selected],
-          );
-        }
-      const blocked = { ...state, notice: undefined };
-      for (const max of [5, 4])
-        expect(texts(blocked, 1, 70, max)).toEqual([
-          "  Merge: changes requested",
-          "▸ Change PR…",
-        ]);
-      expect(prMenuLayout(blocked, 0, 70, 4).actions).toBeNull();
-    },
-  );
 
   test("a long candidate list scrolls to its selection", () => {
     const group: PrActionTarget = {

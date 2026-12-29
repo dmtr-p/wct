@@ -355,7 +355,7 @@ function prMenuBox(
           h,
           [
             ...(actions.confirm ? [action("confirm", actions.confirm)] : []),
-            ...(actions.cancel ? [action("cancel", actions.cancel)] : []),
+            action("cancel", actions.cancel),
           ],
           actions,
         ),

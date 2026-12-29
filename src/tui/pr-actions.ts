@@ -7,7 +7,7 @@ import {
   type MergeMethod,
   type MergeSnapshot,
 } from "../services/pr-merge-service";
-import { type PrFacts, prIdentity } from "../services/pr-model";
+import type { PrFacts } from "../services/pr-model";
 import { candidatePrLabel } from "./pr-status";
 
 interface WorkspaceTarget {
@@ -109,9 +109,6 @@ export function prMenuActions(
   }
 }
 
-/** The option id for linking `pr`. PR numbers repeat across repositories. */
-export const usePrOptionId = (pr: PrFacts) => `use:${prIdentity(pr)}`;
-
 /** The merge action, or why it is not available. */
 function mergeOption(
   menu: Extract<PrMenuState, { screen: "actions" }>,
@@ -169,7 +166,7 @@ export function prMenuOptions(menu: PrMenuState): PrMenuOption[] {
   switch (menu.screen) {
     case "choose":
       return target.candidates.map((candidate) => ({
-        id: usePrOptionId(candidate),
+        id: `use:${candidate.number}`,
         label: candidatePrLabel(candidate),
       }));
     case "submitting": {

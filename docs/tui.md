@@ -77,11 +77,10 @@ position. If a refresh replaces that row, the menu moves to the Workspace's
 current PR row or branch. It closes if the checkout disappears or the
 Workspace's PR is replaced or unlinked, unless a merge or queue submission is
 in flight. It also stays open for PR changes during a refresh or while you
-choose a PR. If another session links a PR while the menu offers candidates,
-the menu switches to that PR's actions. A failed repository scan leaves it
-open. Short terminals shorten or hide the explanatory text first and keep the
-confirmation actions and merge blockers visible. Hovering underlines an
-available action without changing the keyboard selection.
+choose a PR, and its options change only when you act or refresh. A failed
+repository scan leaves it open. A menu taller than the terminal scrolls with
+the selection. Hovering underlines an available action without changing the
+keyboard selection.
 
 **Ready** describes the available PR facts.
 The menu checks branch rules before offering **Merge…** or **Add to merge
@@ -94,12 +93,12 @@ the tree to also recheck the GitHub base repository.
 
 The next screen shows the source, destination and commit. Use the arrow keys
 to change methods when several are available. Press Enter or click the named
-action to confirm, or Escape to go back. When a menu screen opens or its
-options are replaced, clicks work again once they stop for 400 ms. Enter works
-again once it stops for two seconds, or after you press an arrow key. The
-confirm label stays gray until then. **Refresh** also pauses clicks, because
-it can move other actions under the pointer. This keeps a held Enter or a double-click
-from submitting a merge. The TUI verifies the PR and branch rules before
+action to confirm, or Escape to go back. When you move to another menu screen,
+clicks work again once they stop for 400 ms. Enter works again once it stops
+for two seconds, or after you press an arrow key. The confirm label stays gray
+until then. This keeps a held Enter or a double-click from submitting a merge.
+**Refresh** also pauses clicks when it starts and ends, because it can move
+other actions under the pointer. The TUI verifies the PR and branch rules before
 submitting. A changed commit, new failure or different merge options require
 another review. An optional check finishing successfully can proceed without a
 second confirmation. Queue submission reports a queued result until GitHub

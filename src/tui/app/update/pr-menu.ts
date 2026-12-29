@@ -15,7 +15,6 @@ import {
   type PrMenuOption,
   prMenuOptions,
   type PrMenuState,
-  usePrOptionId,
 } from "../../pr-actions";
 import type { PrMenuAnchor } from "../../pr-menu-layout";
 import { resolveWorktreeTarget, treeItemId } from "../../tree-helpers";
@@ -56,8 +55,7 @@ const isSelectable = ({ disabled, progress }: PrMenuOption) =>
 
 /**
  * Follow the selected option when others move. The merge check keeps its place
- * as it becomes the merge action. A candidate that disappears leaves nothing
- * selected, so Enter cannot link its neighbor.
+ * as it becomes the merge action.
  */
 function keepSelection(
   { state, selected }: PrMenuModel,
@@ -65,8 +63,6 @@ function keepSelection(
 ): number | undefined {
   const current = prMenuOptions(state)[selected];
   const moved = options.findIndex((option) => option.id === current?.id);
-  if (state.screen === "choose")
-    return selected < 0 || current ? moved : undefined;
   const index = moved < 0 && current?.progress ? selected : moved;
   const option = options[index];
   return option && isSelectable(option) ? index : undefined;
@@ -175,76 +171,10 @@ export function dismissPrMenu(model: AppModel): AppModel {
   return withMode({ ...restored, prMenu: null }, model.returnModes.prMenu);
 }
 
-/** Follow PR data published while the menu is open. */
-export function trackPrMenuAssociation(
-  previous: AppModel,
-  model: AppModel,
-): Transition {
-  if (!model.prMenu || previous.pr === model.pr) return to(model);
-  const followed = followAssociation(previous, model, model.prMenu.state);
-  return previous.prMenu &&
-    followed.model.prMenu &&
-    replacesOptions(previous.prMenu.state, followed.model.prMenu.state)
-    ? { ...followed, model: pausePrMenu(followed.model) }
-    : followed;
-}
-
-/** Whether input meant for one option would now reach a different one. */
-function replacesOptions(previous: PrMenuState, state: PrMenuState): boolean {
-  if (previous.screen !== state.screen) return true;
-  const options = prMenuOptions(state);
-  return prMenuOptions(previous).some((option, index) => {
-    const current = options[index];
-    return (
-      !option.disabled &&
-      current !== undefined &&
-      !current.disabled &&
-      current.id !== option.id
-    );
-  });
-}
-
-function followAssociation(
-  previous: AppModel,
-  model: AppModel,
-  state: PrMenuState,
-): Transition {
-  // Another session saved a link. Show it instead of offering to replace it.
-  const link = linkIdentity(model, state.target);
-  const relinked =
-    link !== undefined && link !== linkIdentity(previous, state.target);
-  const target = refreshedTarget(model, state.target, relinked);
-  switch (state.screen) {
-    // `isPrMenuObsolete` closes the screens that act on a replaced PR.
-    case "confirm":
-    case "submitting":
-      return to(model);
-    case "choose":
-      if (!relinked) return to(withMenu(model, { screen: "choose", target }));
-      break;
-    case "actions":
-      // The row can change before the refresh ends, so its actions change too.
-      if (state.refreshing) return to(withMenu(model, { ...state, target }));
-      if (state.mergeCheck) return to(model);
-      if (target.kind !== "pr")
-        return to(withMenu(model, { ...state, target }));
-  }
-  const token = model.nextId;
-  const screen = actionsScreen(target, token);
-  return to(withMenu(model, screen.state, { token }), ...screen.commands);
-}
-
-type WorkspaceBranch = Pick<PrActionTarget, "repoPath" | "branch">;
-
 const associationFor = (
   model: AppModel,
-  { repoPath, branch }: WorkspaceBranch,
+  { repoPath, branch }: Pick<PrActionTarget, "repoPath" | "branch">,
 ) => model.pr.associations.get(workspaceIdentityKey(repoPath, branch));
-
-function linkIdentity(model: AppModel, workspace: WorkspaceBranch) {
-  const link = associationFor(model, workspace)?.link;
-  return link && prIdentity(link);
-}
 
 /** Whether the menu's checkout is gone or no longer has the menu's PR. */
 export function isPrMenuObsolete(model: AppModel): boolean {
@@ -293,13 +223,12 @@ function workspaceTarget(
 }
 
 /**
- * What the menu acts on after PR data changes. A candidate stays the target
- * until another PR is linked.
+ * What the menu acts on after a refresh. A candidate stays the target until it
+ * is linked.
  */
 function refreshedTarget(
   model: AppModel,
   previous: PrActionTarget,
-  relinked = false,
 ): PrActionTarget {
   const { repoPath, branch } = previous;
   const repo = model.repos.find((item) => item.repoPath === repoPath);
@@ -309,7 +238,7 @@ function refreshedTarget(
   )
     return previous;
   const target = workspaceTarget(model, repo, branch);
-  if (previous.kind !== "candidate" || relinked) return target;
+  if (previous.kind !== "candidate") return target;
   const isPrevious = (pr: PrFacts) =>
     prIdentity(pr) === prIdentity(previous.pr);
   return target.kind === "pr" && isPrevious(target.pr)
@@ -466,7 +395,7 @@ function choosePrMenuOption(model: AppModel, id: string): Transition {
   const pr =
     id === "use" && target.kind === "candidate"
       ? target.pr
-      : target.candidates.find((candidate) => usePrOptionId(candidate) === id);
+      : target.candidates.find((candidate) => `use:${candidate.number}` === id);
   if (!pr) return to(model);
   return writeAssociation(
     model,
@@ -527,8 +456,7 @@ export function movePrMenuSelection(
   }
   const options = prMenuOptions(menu.state);
   if (options.length === 0) return model;
-  // Without a selection, Up starts from the last option.
-  let next = menu.selected < 0 && direction < 0 ? 0 : menu.selected;
+  let next = menu.selected;
   for (let i = 0; i < options.length; i++) {
     next = (next + direction + options.length) % options.length;
     if (!options[next]?.disabled)
@@ -669,17 +597,16 @@ export const prMenuHandlers = {
     const error = association
       ? (association.lastError ?? association.pr?.lastError)
       : next.pr.errors.get(target.repoPath);
-    return to(
-      withMenu(
-        next,
-        {
-          ...screen.state,
-          ...(error ? { notice: `Refresh failed: ${error}` } : {}),
-        },
-        { token: checkToken },
-      ),
-      ...screen.commands,
+    const refreshed = withMenu(
+      next,
+      {
+        ...screen.state,
+        ...(error ? { notice: `Refresh failed: ${error}` } : {}),
+      },
+      { token: checkToken },
     );
+    // The options can move under the pointer.
+    return to(startPause(refreshed, "click"), ...screen.commands);
   },
   ResumedPrMenuInput: (model, { id }) => {
     const menu = model.prMenu;

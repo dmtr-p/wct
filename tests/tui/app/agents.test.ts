@@ -508,7 +508,8 @@ describe("agent PR menu", () => {
     expect(around(exited)[0]).toMatchObject({ workspace: { pr } });
     const unlinked = send(
       exited,
-      AppMessage.ChangedPrState({
+      AppMessage.CompletedPrMenuRefresh({
+        token: exited.prMenu?.token ?? -1,
         state: { ...linked.pr, associations: new Map() },
       }),
     ).model;

@@ -199,8 +199,8 @@ function bottomChromeRows(model: AppModel, hasRepoError: boolean): number {
   );
 }
 
-/** Two borders with the confirm actions, or with one option and its hint. */
-const MIN_PR_MENU_ROWS = 4;
+/** The row above the menu, which names its PR or Workspace. */
+const PR_MENU_CONTEXT_ROWS = 1;
 
 const deriveMemo = new WeakMap<AppModel, Derived>();
 
@@ -299,15 +299,13 @@ function compute(model: AppModel): Derived {
   const viewportRows = viewportFor(Boolean(repoError));
 
   const openMenu = mode.type === "PrMenu" ? model.prMenu : null;
-  // Leave room for the row that names the menu's PR or Workspace.
-  const menuContextRows = viewportRows > MIN_PR_MENU_ROWS ? 1 : 0;
   const prMenu =
     openMenu &&
     prMenuLayout(
       openMenu.state,
       openMenu.selected,
       width,
-      viewportRows - menuContextRows,
+      viewportRows - PR_MENU_CONTEXT_ROWS,
     );
   const treeMenu = model.agentsView ? null : prMenu;
 
@@ -346,7 +344,7 @@ function compute(model: AppModel): Derived {
       : treeMenu
         ? "pr-menu"
         : null,
-    confirmationContextRows: treeMenu ? menuContextRows : 0,
+    confirmationContextRows: treeMenu ? PR_MENU_CONTEXT_ROWS : 0,
   };
 
   return {
@@ -382,7 +380,7 @@ function compute(model: AppModel): Derived {
                 ? openMenu.state.target.pr
                 : undefined,
             count: prMenu.count,
-            contextRows: menuContextRows,
+            contextRows: PR_MENU_CONTEXT_ROWS,
           }
         : null,
     ),

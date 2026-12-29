@@ -56,7 +56,6 @@ export interface PrMenuModel {
     readonly enter: number | null;
     readonly click: number | null;
   };
-  /** Negative when the selected candidate disappeared. */
   readonly selected: number;
   /** Results for an older request are dropped. */
   readonly token: number;

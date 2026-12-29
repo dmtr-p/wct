@@ -65,18 +65,12 @@ or merged PR.
 default branch from the clone's `origin/HEAD`. The TUI ignores PRs opened from
 that branch, since they are usually mistakes. It shows no match or candidates
 there, only a link saved earlier, which you can clear. PRs targeting the
-default branch remain eligible on their source branches. If `origin/HEAD` is unavailable, all named branches remain
-eligible for automatic matching.
+default branch remain eligible on their source branches. If `origin/HEAD` is
+unavailable, all named branches remain eligible for automatic matching.
 
 If the remote default changes, fetch the new branch and run
-`git remote set-head origin -a`. The next local inspection can restore the
-previous default's cached automatic match offline if Git still reports the
-same push repository and branch. A successful refresh takes precedence.
-The refresh session checks Git without blocking new repository scans. If
-Git times out or cannot identify the destination, the next scan retries
-the check for the same checkout. A confirmed mismatch ends the restore.
-If a scan makes the checkout ineligible, the pending result cannot appear.
-If that scan is interrupted, the next eligible scan can recheck the match.
+`git remote set-head origin -a`. The previous default branch then shows its PRs
+again after the next successful refresh.
 
 Explicit PR Associations take precedence over automatic matches. Saving a link
 from the TUI verifies that the registration still matches the menu's. Clearing
@@ -242,25 +236,16 @@ remains available.
 
 The TUI holds saved associations until the registration's first successful
 GitHub support check. A confirmed nonmatch suppresses hydration retries
-until a check finds a GitHub remote. When support returns, the TUI reloads
-that repository's saved associations and filters them against the last
-verified base. A failed recovery read retries on the next refresh. Former
-default branches wait for the base lookup attempt and still need a matching
-Push Destination. Saved links remain in SQLite.
+until a check finds a GitHub remote. The next scan then reloads that
+repository's saved associations. Saved links remain in SQLite.
 
 Hydration reads picker choices and Workspace caches in one transaction per
 repository. Refresh also batches Workspace inputs by repository. Successful
 reads, including misses, are remembered per registration and Workspace
 Identity. Unchanged registry polls skip hydration. Failed reads retry on a
-later update. A failed first read still records which branch was the default,
-so a later change requires a Push Destination check. A scan records completed
-reads when the refresh session accepts the results and any pending checks.
-An interrupted scan can retry. Removal or a new registration ID resets
-hydration state, and rediscovered Workspaces can hydrate again.
-
-Link changes, including clears, supersede cache reads and pending checks for
-that Workspace. The tree checks queued PR updates against the displayed
-registration and default branch before showing a selection.
+later update, and an interrupted scan can retry. Removal or a new registration
+ID resets hydration state. The tree checks queued PR updates against the
+displayed registration and default branch before showing a selection.
 
 Malformed Workspace cache entries count as misses. The reader skips invalid
 candidates and treats missing or malformed checks as incomplete. A successful
@@ -272,8 +257,7 @@ in its own transaction, so obsolete refreshes cannot restore a removed
 project's cache. A failed write leaves other writes and in-memory results
 intact without delaying GitHub retries. Pruning requires successful local
 inspection and a current set of Workspaces. A failed inspection also keeps the
-displayed associations. The next successful one adopts links that another
-session saved or cleared in the meantime.
+displayed associations until the next successful refresh.
 
 Discovery stores snapshot metadata separately from PR facts and writes only
 changed records. Discovery snapshot reads stream facts in one transaction,

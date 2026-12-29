@@ -7,12 +7,7 @@ import { actionHandlers, returnFromConfirmation } from "./actions";
 import { dataHandlers } from "./data";
 import { navigate } from "./helpers";
 import { finishQuit, inputHandlers, reconcileAgentNavigation } from "./input";
-import {
-  dismissPrMenu,
-  isPrMenuObsolete,
-  prMenuHandlers,
-  trackPrMenuAssociation,
-} from "./pr-menu";
+import { dismissPrMenu, isPrMenuObsolete, prMenuHandlers } from "./pr-menu";
 import {
   andThen,
   type Handler,
@@ -92,8 +87,5 @@ function settle(model: AppModel): Transition {
 }
 
 export function update(model: AppModel, message: AppMessage): Transition {
-  const followed = andThen(dispatch(model, message), (next) =>
-    trackPrMenuAssociation(model, next),
-  );
-  return andThen(followed, settle);
+  return andThen(dispatch(model, message), settle);
 }

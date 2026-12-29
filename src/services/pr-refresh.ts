@@ -315,7 +315,9 @@ export function refreshWorkspacePrs(
       for (const workspace of workspaces) {
         const identity = retained.get(workspace.branch);
         const { head, previous, linked, cached, explicit } = workspace;
-        const branchError = branchErrors.get(head);
+        const branchError = workspace.linkedOnly
+          ? undefined
+          : branchErrors.get(head);
         const explicitId = explicit ? prIdentity(explicit) : null;
         const explicitError = explicitId ? failed.get(explicitId) : undefined;
         const staleExplicit = explicitError ? linked : null;

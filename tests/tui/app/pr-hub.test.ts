@@ -972,6 +972,24 @@ describe("PrHub discovery", () => {
     expect((await hub.state()).associations.has(branch)).toBe(false);
   });
 
+  test("a default branch link ignores another Workspace's failed lookup of that branch", async () => {
+    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
+    const linked = key(project.repoPath, "second");
+    destinations.set("feature", { repository: "fork/repo", branch: "second" });
+    history = [rawPr(1, "OPEN", "second")];
+    explicitCache.set(linked, { baseRepository: base, number: 1 });
+    branchHistory.mockReturnValueOnce(
+      Effect.fail(commandError("pr_error", "lookup failed")),
+    );
+    const hub = mount([project]);
+    await hub.waitForIdle();
+    expect(list.mock.calls.flatMap((call) => call[2])).toContain("second");
+    expect((await hub.state()).associations.get(linked)).toMatchObject({
+      pr: { number: 1 },
+      lastError: null,
+    });
+  });
+
   test("clearing a default branch link survives a failed action refresh", async () => {
     const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
     const branch = key(project.repoPath, "second");

@@ -19,6 +19,7 @@ import { isWorktreeEffectivelyExpanded } from "../../../src/tui/tree-helpers";
 import type { RepoInfo } from "../../../src/tui/types";
 import { prFacts } from "../../helpers/pr";
 import { verifiedSession } from "../../helpers/session-projections";
+import { tmuxClient } from "../../helpers/tmux-client";
 import {
   commandArgs,
   commandNames,
@@ -33,7 +34,7 @@ import {
 const RUN = "wct/tui/RunWorkspaceOperation";
 const FEATURE = `${REPO}-feature`;
 const featureKey = workspaceIdentityKey(REPO, "feature");
-const client = { tty: "/dev/pts/1", session: "outside" };
+const client = tmuxClient("outside");
 
 function repoAt(
   repoPath: string,

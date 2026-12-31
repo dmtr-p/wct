@@ -7,8 +7,6 @@ status: accepted
 Workspace Operations require host-local mutual exclusion across processes,
 including a detached shutdown worker. The identity is the canonical Main
 Repository path and exact branch, encoded by `workspaceIdentityKey`.
-This is groundwork for shared CLI/TUI lifecycle ownership; it does not authorize
-a daemon or clear the RFC's later rollout gates.
 
 ## Mechanism
 
@@ -150,10 +148,6 @@ a request ID and an inspection reason. The operator is responsible for inspectin
 and stopping or accepting uncertain side effects before requesting release.
 Store the last reconciliation alongside the now-empty reservation. Release
 does not signal children, declare them dead, resume work, or replay scripts.
-
-The host-local target is implicitly this host plus canonical repository/branch;
-a future protocol can wrap it in the host-qualified fence without changing
-these semantics. Runtime and host validation belong at that protocol boundary.
 
 ## Lifecycle and shutdown adapters
 

@@ -144,11 +144,8 @@ physical line boundaries and does not request scrollback, joined lines, the
 saved alternate grid, or the user's copy-mode screen. There is no terminal
 emulator or control-mode client.
 
-The implementation targets tmux 3.2 core metadata/capture on macOS and Linux.
-Optional `pane_pb_state` values are capability-checked against the connected
-server: missing fields leave title/screen rules operational. Progress is not
-used alone to classify state. Live compatibility on Linux and with tmux 3.2
-and 3.7 is unverified.
+Progress from `pane_pb_state` is not used alone to classify state. Live agent
+observation on Linux is unverified.
 
 Each observation renews the raw snapshot used to schedule expiry. The tree and
 Agents view reuse rows when only timestamps or diagnostic evidence change.
@@ -172,9 +169,9 @@ GitHub issue without saving user transcripts. Cover:
   historical transcript text that resembles current controls.
 - macOS and Linux: official runtime wrappers, denied inspection, exit/relaunch,
   process replacement, Ctrl-Z/fg, shell return, and unrelated background jobs.
-- tmux 3.2 and 3.7: alternate screens, copy-mode scrolling, detached sessions,
-  linked windows, removed panes, server restart, and absent progress fields.
+- tmux 3.8 and later: alternate screens, copy-mode scrolling, detached sessions,
+  linked windows, removed panes, and server restart.
 - One, fifteen, and larger numbers of real agent panes: cycle cost, semantic
   update latency, UI responsiveness, cancellation, and timeout behavior.
-- Attachment/client discovery, pane jump/zoom/kill, keyboard selection, viewport
+- Client discovery, pane jump/zoom/kill, keyboard selection, viewport
   scrolling, and mouse hit-testing in the live TUI.

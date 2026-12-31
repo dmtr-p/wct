@@ -39,7 +39,11 @@ produce repository-local errors; status failures use zero changed files and
 unknown sync status without printing CLI warnings. Failed session discovery
 clears the session and pane snapshot.
 
-Native client selection excludes verified [terminal attachments and observers](terminal-attachments.md#native-discovery).
+A client snapshot records the tmux server, client name, tty, PID and creation
+time. Before switching or detaching, wct checks that the client name resolves to
+this connection. tmux then confirms that the connection is still attached and
+runs the action in one step. A client that exited, was replaced, or shares its
+tty with an older suspended client is rejected, and wct discovers clients again.
 
 ## Branch inspection
 

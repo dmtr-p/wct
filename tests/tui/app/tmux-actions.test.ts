@@ -24,10 +24,11 @@ import {
   TuiObservationLayer,
 } from "../../../src/tui/app/services";
 import { noopTmuxService } from "../../helpers/services";
+import { tmuxClient } from "../../helpers/tmux-client";
 import { agentModel } from "./agents-fixtures";
 import { commandNames, key, loaded, send } from "./fixtures";
 
-const client: TmuxClient = { tty: "/dev/ttys001", session: "main" };
+const client = tmuxClient("main");
 const target = workspaceSessionTarget("/repo", {
   path: "/repo/feature-a",
   branch: "feature-a",

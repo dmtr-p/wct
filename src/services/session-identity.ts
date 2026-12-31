@@ -24,7 +24,6 @@ export const sameSessionTarget = Equivalence.Struct({
 export const SessionOwnership = Schema.Struct({
   identity: Schema.optional(Schema.String),
   mainRepoPath: Schema.optional(Schema.String),
-  branch: Schema.optional(Schema.String),
   worktreePath: Schema.optional(Schema.String),
 });
 export type SessionOwnership = typeof SessionOwnership.Type;

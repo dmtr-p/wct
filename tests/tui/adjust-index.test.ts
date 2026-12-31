@@ -15,6 +15,7 @@ import {
 import type { RepoInfo } from "../../src/tui/types";
 import { Mode, type TreeItem } from "../../src/tui/types";
 import { prRowMeta } from "../helpers/pr";
+import { tmuxClient } from "../helpers/tmux-client";
 
 function repo(repoIndex: number): TreeItem {
   return { type: "repo", repoIndex };
@@ -517,7 +518,7 @@ describe("resolveSessionsHandoff", () => {
       resolveSessionsHandoff({
         client: {
           type: "single",
-          client: { tty: "/dev/ttys001", session: "feature-a" },
+          client: tmuxClient("feature-a"),
         },
         targetSessions: ["feature-a"],
         sessions: [{ name: "feature-a" }, { name: "main" }],
@@ -533,7 +534,7 @@ describe("resolveSessionsHandoff", () => {
       resolveSessionsHandoff({
         client: {
           type: "single",
-          client: { tty: "/dev/ttys001", session: "main" },
+          client: tmuxClient("main"),
         },
         targetSessions: ["feature-a"],
         sessions: [{ name: "feature-a" }, { name: "main" }],
@@ -556,7 +557,7 @@ describe("resolveSessionsHandoff", () => {
       resolveSessionsHandoff({
         client: {
           type: "single",
-          client: { tty: "/dev/ttys001", session: "feature-a" },
+          client: tmuxClient("feature-a"),
         },
         targetSessions: ["feature-a"],
         sessions: [{ name: "feature-a" }],

@@ -34,7 +34,6 @@ export function verifiedSession(target: WorkspaceSessionTarget) {
     ownership: {
       identity: sessionIdentity(target),
       mainRepoPath: target.mainRepoPath,
-      branch: target.branch,
       worktreePath: target.worktreePath,
     },
     attached: false,

@@ -4,6 +4,7 @@ import {
   resolveSessionsHandoff,
   resolveStartActionMessage,
 } from "../../src/tui/session-utils";
+import { tmuxClient } from "../helpers/tmux-client";
 
 function workspaceUpResult(
   overrides: Partial<WorkspaceUpResult> = {},
@@ -55,7 +56,7 @@ describe("resolveSessionsHandoff", () => {
       resolveSessionsHandoff({
         client: {
           type: "single",
-          client: { tty: "/dev/pts/1", session: "project-main" },
+          client: tmuxClient("project-main"),
         },
         targetSessions: ["project-main", "project-feature"],
         sessions: [
@@ -72,7 +73,7 @@ describe("resolveSessionsHandoff", () => {
       resolveSessionsHandoff({
         client: {
           type: "single",
-          client: { tty: "/dev/pts/1", session: "project-main" },
+          client: tmuxClient("project-main"),
         },
         targetSessions: ["project-main", "project-feature"],
         sessions: [{ name: "project-main" }, { name: "project-feature" }],

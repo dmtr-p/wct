@@ -19,6 +19,7 @@ import {
 } from "../../../src/tui/lifecycle";
 import type { RepoInfo } from "../../../src/tui/types";
 import { verifiedSession } from "../../helpers/session-projections";
+import { tmuxClient } from "../../helpers/tmux-client";
 import { loaded, send } from "./fixtures";
 
 export const ROOT = "/tmp/wct-agents-test";
@@ -144,7 +145,7 @@ function sessionsFor(fixture: AgentFixture) {
   );
 }
 
-export const CLIENT = { tty: "/dev/tty-test", session: "sidebar" };
+export const CLIENT = tmuxClient("sidebar", "/dev/tty-test");
 
 export function agentModel(
   fixture: AgentFixture = defaultFixture(),

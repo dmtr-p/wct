@@ -4,7 +4,7 @@ import { WorkspaceIdentityKeySchema } from "../../services/identities";
 import { RepoInfo } from "../../services/local-observation-service";
 import { MergeSnapshot } from "../../services/pr-merge-service";
 import { WorkspaceSessionTarget } from "../../services/session-identity";
-import { TmuxClient } from "../../services/terminal-attachments";
+import { TmuxClient } from "../../services/tmux-client";
 import { WorkspaceCloseResult } from "../../services/workspace-service";
 import { WorkspaceConfirmation } from "../../services/workspace-target";
 import { LifecyclePhase } from "../lifecycle";

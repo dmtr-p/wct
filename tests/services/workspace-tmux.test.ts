@@ -244,7 +244,7 @@ describe("Workspace session identity", () => {
     },
   );
 
-  test.each([{}, { ...target }, { branch: "other" }])(
+  test.each([{}, { ...target }])(
     "accepts matching identity metadata without contradictions",
     (recorded) => {
       const session = {

@@ -2,7 +2,6 @@ import { describe, expect, test } from "vitest";
 import {
   buildWindowsPaneCommands,
   formatSessionName,
-  parseClientListOutput,
   parsePaneListOutput,
   parseSessionListOutput,
 } from "../src/services/tmux";
@@ -168,26 +167,6 @@ describe("parsePaneListOutput", () => {
       "",
     ]);
     expect(panes.map((pane) => pane.paneId)).toEqual(["%1", "%2", "%3"]);
-  });
-});
-
-describe("parseClientListOutput", () => {
-  test("parses client list output", () => {
-    const output = "/dev/ttys001\tmain\n/dev/ttys002\tfeature";
-    const clients = parseClientListOutput(output);
-    expect(clients).toHaveLength(2);
-    expect(clients[0]).toEqual({ tty: "/dev/ttys001", session: "main" });
-    expect(clients[1]).toEqual({ tty: "/dev/ttys002", session: "feature" });
-  });
-
-  test("handles empty output", () => {
-    expect(parseClientListOutput("")).toEqual([]);
-  });
-
-  test("skips malformed lines", () => {
-    const output = "/dev/ttys001\tmain\nbadline\n/dev/ttys002\tfeature";
-    const clients = parseClientListOutput(output);
-    expect(clients).toHaveLength(2);
   });
 });
 

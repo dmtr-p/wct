@@ -13,7 +13,7 @@ import {
   workspaceSessionName,
   workspaceSessionTarget,
 } from "../../../src/services/session-identity";
-import type { TmuxClient, TmuxSession } from "../../../src/services/tmux";
+import type { TmuxSession } from "../../../src/services/tmux";
 import type {
   WorkspaceCloseResult,
   WorkspaceDownResult,
@@ -57,8 +57,9 @@ import type {
 } from "../../../src/tui/types";
 import { noopTmuxService, withTestServices } from "../../helpers/services";
 import { verifiedSession } from "../../helpers/session-projections";
+import { tmuxClient } from "../../helpers/tmux-client";
 
-const client: TmuxClient = { tty: "/dev/pts/0", session: "target" };
+const client = tmuxClient("target", "/dev/pts/0");
 
 const optionalDownFailure: WorkspaceDownWarning = {
   _tag: "DownFailed",

@@ -4,8 +4,8 @@ import type {
   WorkspaceIdentityKey,
 } from "../services/identities";
 import type { PrFacts } from "../services/pr-model";
-import { TmuxClient } from "../services/terminal-attachments";
 import { TmuxSession } from "../services/tmux";
+import { TmuxClient } from "../services/tmux-client";
 import type { WorkspaceCloseResult } from "../services/workspace-service";
 import type { WorkspaceConfirmation } from "../services/workspace-target";
 

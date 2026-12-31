@@ -24,7 +24,7 @@ import {
   WorkspaceSession,
   WorkspaceSessionTarget,
 } from "../../services/session-identity";
-import { TmuxClient } from "../../services/terminal-attachments";
+import { TmuxClient } from "../../services/tmux-client";
 import { captureWorkspaceConfirmation } from "../../services/workspace-target";
 import { LifecycleEntry } from "../lifecycle";
 import { AppMessage, LifecycleFollowUp } from "./messages";

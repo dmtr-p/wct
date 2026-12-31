@@ -33,27 +33,18 @@ import {
   type WorkspaceSessionTarget,
 } from "./session-identity";
 import {
-  type AttachmentKind,
-  type AttachmentLaunch,
-  detachAttachment,
-  listAttachmentClients,
-  nativeClientAction,
-  prepareAttachment,
-  queryAttachment,
-  switchAttachment,
-  type TerminalAttachment,
+  listTmuxClients,
   type TmuxClient,
-} from "./terminal-attachments";
+  tmuxClientAction,
+} from "./tmux-client";
 import { CurrentWorkspaceLease } from "./workspace-coordination";
-export type { TmuxClient } from "./terminal-attachments";
+export type { TmuxClient } from "./tmux-client";
 export { formatSessionName } from "./session-identity";
 
 export const TmuxSession = Schema.Struct({
   ...WorkspaceSession.fields,
   attached: Schema.Boolean,
   windows: Schema.Finite,
-  /** Original environment snapshot for synchronous guards after canonical validation. */
-  ownershipEvidence: Schema.optional(SessionOwnership),
 });
 export type TmuxSession = typeof TmuxSession.Type;
 
@@ -207,21 +198,6 @@ export interface TmuxService {
   attachSession: (name: string) => Effect.Effect<void, WctError>;
   listPanes: (sessionName: string) => Effect.Effect<TmuxPaneInfo[], WctError>;
   listClients: Effect.Effect<TmuxClient[], WctError>;
-  prepareAttachment: (
-    target: WorkspaceSessionTarget,
-    kind: AttachmentKind,
-  ) => Effect.Effect<AttachmentLaunch, WctError>;
-  queryAttachment: (
-    attachment: TerminalAttachment,
-  ) => Effect.Effect<TmuxClient | null, WctError>;
-  switchAttachment: (
-    attachment: TerminalAttachment,
-    target: WorkspaceSessionTarget,
-    expected?: { sessionId: string; server: string; fromSessionId: string },
-  ) => Effect.Effect<TmuxClient | null, WctError>;
-  detachAttachment: (
-    attachment: TerminalAttachment,
-  ) => Effect.Effect<void, WctError>;
   detachClient: (client: TmuxClient) => Effect.Effect<void, WctError>;
   switchClientToPane: (
     client: TmuxClient,
@@ -271,17 +247,6 @@ export function parsePaneListOutput(output: string): TmuxPaneInfo[] {
             },
           ]
         : [];
-    });
-}
-
-export function parseClientListOutput(output: string): TmuxClient[] {
-  if (!output) return [];
-  return output
-    .split("\n")
-    .filter(Boolean)
-    .flatMap((line) => {
-      const [tty, session] = line.split("\t");
-      return tty && session ? [{ tty, session }] : [];
     });
 }
 
@@ -357,10 +322,7 @@ function noTmuxSessions(error: unknown): boolean {
   );
 }
 
-function listSessionsImpl({
-  tolerateOwnershipErrors = false,
-  ownershipEvidence = false,
-} = {}) {
+function listSessionsImpl({ tolerateOwnershipErrors = false } = {}) {
   return Effect.gen(function* () {
     const lease = yield* CurrentWorkspaceLease;
     const result = yield* execProcess(
@@ -401,7 +363,6 @@ function listSessionsImpl({
           );
           return {
             ...session,
-            ...(ownershipEvidence ? { ownershipEvidence: ownership } : {}),
             ownership: {
               ...ownership,
               ...paths,
@@ -420,13 +381,10 @@ function listSessionsImpl({
 function resolveSessionImpl(
   target: WorkspaceSessionTarget,
   expected?: WorkspaceSession | null,
-  options?: { ownershipEvidence?: boolean },
 ) {
   return Effect.gen(function* () {
     const canonical = yield* canonicalSessionTarget(target);
-    const sessions = yield* listSessionsImpl({
-      ownershipEvidence: options?.ownershipEvidence,
-    }).pipe(
+    const sessions = yield* listSessionsImpl().pipe(
       Effect.catchIf(noTmuxSessions, () => Effect.succeed([] as TmuxSession[])),
     );
     const selection = selectWorkspaceSession(sessions, canonical);
@@ -798,12 +756,6 @@ function listPanesImpl(sessionName: string) {
   );
 }
 
-function listClientsImpl() {
-  return listAttachmentClients.pipe(
-    Effect.orElseSucceed(() => [] as TmuxClient[]),
-  );
-}
-
 export type TmuxServiceImplementation = ServiceImplementation<
   TmuxService,
   BunServices.BunServices
@@ -849,28 +801,14 @@ export const liveTmuxService: TmuxServiceImplementation = {
       ),
     ),
   listPanes: listPanesImpl,
-  listClients: listClientsImpl(),
-  prepareAttachment: (target, kind) =>
-    prepareAttachment(target, kind, resolveSessionImpl),
-  queryAttachment,
-  switchAttachment: (attachment, target, expected) =>
-    switchAttachment(
-      attachment,
-      target,
-      (value) =>
-        resolveSessionImpl(value, undefined, {
-          ownershipEvidence: !!expected,
-        }),
-      expected,
-    ),
-  detachAttachment,
+  listClients: Effect.orElseSucceed(listTmuxClients, () => [] as TmuxClient[]),
   detachClient: (client) =>
-    Effect.mapError(nativeClientAction(client), (error) =>
+    Effect.mapError(tmuxClientAction(client), (error) =>
       commandError("tmux_error", "Failed to detach tmux client", error),
     ),
   switchClientToPane: (client, target, preflightTimeout) =>
     Effect.mapError(
-      nativeClientAction(client, target, preflightTimeout),
+      tmuxClientAction(client, target, preflightTimeout),
       (error) =>
         commandError(
           "tmux_error",

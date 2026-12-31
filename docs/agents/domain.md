@@ -17,16 +17,9 @@ files in `docs/adr/` for engineering decisions.
   View navigation, pane
   actions, and inline confirmations belong in [TUI views and controls](../tui.md);
   repository and tmux polling belong in [TUI refresh](../tui-refresh.md).
-  Attachment ownership and native-client classification belong in
-  [terminal attachments](../terminal-attachments.md).
   Dependency preparation, checks, caching, hooks, and editor setup belong in
   [development tooling](../development.md); test helpers and isolation belong
   in [testing](../testing.md).
-  Repeatable integrated validation belongs in
-  [coordination validation](../coordination-validation.md);
-  run evidence and rollout decisions remain on the tracking issue.
-  Shared host schemas, RPC boundaries, identity and connector semantics belong
-  in [host contracts](../host-contracts.md).
 - `docs/adr/` owns architectural decisions, constraints, and rationale. Routine
   behavior descriptions belong in topic documents.
 - `docs/agents/` owns agent workflow and repository instructions.

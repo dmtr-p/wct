@@ -44,10 +44,9 @@ describe("native pane jump preflight", { concurrent: false }, () => {
   };
   const identity = `${client.server}\tclient-3\t\t3\t4`;
   const steps = [
-    ["probe", `${client.server}\t`],
+    ["snapshot", `main\t${identity}`],
     ["sessions", "$0"],
     ["target", identity],
-    ["legacy snapshot", `\tmain\t${identity}\t$0\t`],
     ["switch", ""],
   ] as const;
 

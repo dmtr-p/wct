@@ -176,5 +176,5 @@ GitHub issue without saving user transcripts. Cover:
   linked windows, removed panes, server restart, and absent progress fields.
 - One, fifteen, and larger numbers of real agent panes: cycle cost, semantic
   update latency, UI responsiveness, cancellation, and timeout behavior.
-- Attachment/client discovery, pane jump/zoom/kill, keyboard selection, viewport
+- Client discovery, pane jump/zoom/kill, keyboard selection, viewport
   scrolling, and mouse hit-testing in the live TUI.

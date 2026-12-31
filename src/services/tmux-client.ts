@@ -5,25 +5,19 @@ import { execProcess } from "./process";
 export const TmuxClient = Schema.Struct({
   tty: Schema.String,
   session: Schema.String,
-  name: Schema.optional(Schema.String),
-  pid: Schema.optional(Schema.String),
-  created: Schema.optional(Schema.String),
-  server: Schema.optional(Schema.String),
+  name: Schema.String,
+  pid: Schema.String,
+  created: Schema.String,
+  server: Schema.String,
 });
 export type TmuxClient = typeof TmuxClient.Type;
 
 const IDENTITY_FORMAT =
   "#{socket_path}|#{pid}|#{start_time}\t#{client_name}\t#{client_tty}\t#{client_pid}\t#{client_created}";
-const CLIENTS_FORMAT = `#{client_session}\t${IDENTITY_FORMAT}`;
+const CLIENTS_FORMAT = `#{client_session}\t${IDENTITY_FORMAT}\t#{client_flags}`;
+const STALE = "wct-stale";
 
-function identity(client: TmuxClient): string | undefined {
-  if (
-    !client.server ||
-    !client.name ||
-    !/^\d+$/.test(client.pid ?? "") ||
-    !/^\d+$/.test(client.created ?? "")
-  )
-    return undefined;
+function identity(client: TmuxClient): string {
   return [
     client.server,
     client.name,
@@ -33,16 +27,30 @@ function identity(client: TmuxClient): string | undefined {
   ].join("\t");
 }
 
-/** Control-mode clients have an empty tty. */
+/**
+ * Control-mode clients have an empty tty. Suspended clients are not visible
+ * anywhere; some tmux versions list them and others omit them.
+ */
 export function parseTmuxClients(output: string): TmuxClient[] {
   return output
     .split("\n")
     .filter(Boolean)
     .flatMap((line) => {
-      const [session, server, name, tty, pid, created] = line.split("\t");
-      if (!session || tty === undefined) return [];
-      const client = { tty, session, server, name, pid, created };
-      return identity(client) ? [client] : [];
+      const [session, server, name, tty, pid, created, flags] =
+        line.split("\t");
+      if (
+        !session ||
+        !server ||
+        !name ||
+        tty === undefined ||
+        !pid ||
+        !/^\d+$/.test(pid) ||
+        !created ||
+        !/^\d+$/.test(created) ||
+        flags?.split(",").includes("suspended")
+      )
+        return [];
+      return [{ tty, session, server, name, pid, created }];
     });
 }
 
@@ -63,19 +71,18 @@ export const listTmuxClients = tmux([
   CLIENTS_FORMAT,
 ]).pipe(Effect.map(({ stdout }) => parseTmuxClients(stdout)));
 
+const staleClient = () =>
+  commandError(
+    "tmux_error",
+    "Tmux client disappeared; rediscover before retrying",
+  );
+
 function verifyClientTarget(client: TmuxClient) {
   return Effect.gen(function* () {
     const observed = identity(client);
-    const clients = yield* listTmuxClients;
-    if (!clients.some((current) => identity(current) === observed))
-      return yield* commandError(
-        "tmux_error",
-        "Tmux client disappeared; rediscover before retrying",
-      );
-    // An older suspended client on the same tty can shadow this name, and
-    // list-clients omits it. Inspect the actual name resolution in every
-    // session because tmux otherwise substitutes a session's best client for
-    // display-message formats.
+    // An older suspended client on the same tty can shadow this name. Inspect
+    // the actual name resolution in every session because tmux otherwise
+    // substitutes a session's best client for display-message formats.
     const sessions = yield* tmux(["list-sessions", "-F", "#{session_id}"]);
     for (const session of sessions.stdout.trim().split("\n")) {
       if (!/^\$\d+$/.test(session))
@@ -87,7 +94,7 @@ function verifyClientTarget(client: TmuxClient) {
         "display-message",
         "-p",
         "-c",
-        client.name ?? client.tty,
+        client.name,
         "-t",
         session,
         IDENTITY_FORMAT,
@@ -96,10 +103,35 @@ function verifyClientTarget(client: TmuxClient) {
       if (value.split("\t")[1] === client.name && value !== observed)
         return yield* commandError(
           "tmux_error",
-          "Tmux client target is shadowed by another connection; detach the other client before retrying",
+          "Tmux client target is shadowed or replaced by another connection; detach the other client before retrying",
         );
     }
+    // Keep this read last: without client loops it is the only liveness check.
+    const clients = yield* listTmuxClients;
+    if (!clients.some((current) => identity(current) === observed))
+      return yield* staleClient();
   });
+}
+
+/**
+ * Run `action` only while the client is still connected. tmux evaluates the
+ * condition and the action in one command queue, so a replacement connection on
+ * the same tty cannot receive it. Versions without client loops (`L:`) expand
+ * the probe to nothing and run the action unconditionally.
+ */
+function guardedAction(client: TmuxClient, action: string[]) {
+  const connected = `#{L:#{?#{==:#{client_pid} #{client_created},${client.pid} ${client.created}},1,}}`;
+  return tmux([
+    "if-shell",
+    "-F",
+    `#{?#{L:1},${connected},1}`,
+    action.map((value) => `'${value.replaceAll("'", "'\\''")}'`).join(" "),
+    `display-message -p ${STALE}`,
+  ]).pipe(
+    Effect.flatMap(({ stdout }) =>
+      stdout.trim() === STALE ? Effect.fail(staleClient()) : Effect.void,
+    ),
+  );
 }
 
 /** Switch the observed client to `target`, or detach it when omitted. */
@@ -108,11 +140,6 @@ export function tmuxClientAction(
   target?: string,
   preflightTimeout?: Duration.Input,
 ) {
-  if (!identity(client))
-    return Effect.fail(
-      commandError("tmux_error", "An identified tmux client is required"),
-    );
-  const name = client.name ?? client.tty;
   // Only the reads can be interrupted safely. A submitted action must drain.
   const preflight = verifyClientTarget(client);
   return (
@@ -121,12 +148,12 @@ export function tmuxClientAction(
       : Effect.timeout(preflight, preflightTimeout)
   ).pipe(
     Effect.andThen(
-      tmux(
+      guardedAction(
+        client,
         target === undefined
-          ? ["detach-client", "-t", name]
-          : ["switch-client", "-c", name, "-t", target],
+          ? ["detach-client", "-t", client.name]
+          : ["switch-client", "-c", client.name, "-t", target],
       ),
     ),
-    Effect.asVoid,
   );
 }

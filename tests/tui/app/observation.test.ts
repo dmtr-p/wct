@@ -37,11 +37,12 @@ import {
   TuiObservationLayer,
 } from "../../../src/tui/app/services";
 import { noopTmuxService, verifiedSession } from "../../helpers/services";
+import { tmuxClient } from "../../helpers/tmux-client";
 import { loaded, repo, send, session } from "./fixtures";
 
 const NO_CLIENT = "No tmux client found — start tmux in the other pane";
-const clientA: TmuxClient = { tty: "/dev/ttys001", session: "main" };
-const clientB: TmuxClient = { tty: "/dev/ttys002", session: "other" };
+const clientA = tmuxClient("main");
+const clientB = tmuxClient("other", "/dev/ttys002");
 
 function pane(paneId: string): TmuxPaneInfo {
   return {

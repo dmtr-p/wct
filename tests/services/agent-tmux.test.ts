@@ -44,9 +44,9 @@ describe("native pane jump preflight", { concurrent: false }, () => {
   };
   const identity = `${client.server}\tclient-3\t\t3\t4`;
   const steps = [
-    ["snapshot", `main\t${identity}`],
     ["sessions", "$0"],
     ["target", identity],
+    ["snapshot", `main\t${identity}\tattached`],
     ["switch", ""],
   ] as const;
 
@@ -73,10 +73,10 @@ describe("native pane jump preflight", { concurrent: false }, () => {
           .slice(start)
           .map(([, args]) => args?.[0]);
         if (slow === "switch") {
-          expect(commands.at(-1)).toBe("switch-client");
+          expect(commands.at(-1)).toBe("if-shell");
           expect(result._tag).toBe("Success");
         } else {
-          expect(commands).not.toContain("switch-client");
+          expect(commands).not.toContain("if-shell");
           expect(result).toMatchObject({
             _tag: "Failure",
             failure: { code: "tmux_error", cause: { _tag: "TimeoutError" } },

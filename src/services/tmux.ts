@@ -295,7 +295,6 @@ function readSessionOwnership(id: string) {
     {
       identity: readSessionVariable(id, "WCT_WORKSPACE_ID"),
       mainRepoPath: readSessionVariable(id, "WCT_MAIN_DIR"),
-      branch: readSessionVariable(id, "WCT_BRANCH"),
       worktreePath: readSessionVariable(id, "WCT_WORKTREE_DIR"),
     },
     { concurrency: 1 },

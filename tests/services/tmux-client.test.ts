@@ -9,7 +9,10 @@ import {
 } from "../../src/services/tmux-client";
 import { test } from "../helpers/temp-dir";
 
-const state = vi.hoisted(() => ({ executable: "" }));
+const state = vi.hoisted(() => ({
+  executable: "",
+  beforeAction: undefined as (() => Promise<void>) | undefined,
+}));
 vi.mock("../../src/services/process", async () => {
   const actual = await vi.importActual<
     typeof import("../../src/services/process")
@@ -28,7 +31,11 @@ vi.mock("../../src/services/process", async () => {
           return actual.execProcess(program, args, options);
         if (!state.executable)
           return Effect.die(new Error("Missing isolated tmux fixture"));
-        return actual.execProcess(state.executable, args, options);
+        const run = actual.execProcess(state.executable, args, options);
+        const beforeAction = state.beforeAction;
+        if (args[0] !== "if-shell" || !beforeAction) return run;
+        state.beforeAction = undefined;
+        return Effect.andThen(Effect.promise(beforeAction), run);
       }),
   };
 });
@@ -38,7 +45,11 @@ const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 describe("tmux client metadata", () => {
   test("preserves control clients without a tty and rejects missing identity", () => {
-    expect(parseTmuxClients("main\t/socket|1|2\tclient-3\t\t3\t4\n")).toEqual([
+    expect(
+      parseTmuxClients(
+        "main\t/socket|1|2\tclient-3\t\t3\t4\tattached,control-mode\n",
+      ),
+    ).toEqual([
       {
         tty: "",
         session: "main",
@@ -51,11 +62,20 @@ describe("tmux client metadata", () => {
     expect(parseTmuxClients("")).toEqual([]);
     expect(parseTmuxClients("main\t/dev/tty\n")).toEqual([]);
   });
+
+  test("skips suspended clients that older tmux versions still list", () => {
+    const row = "main\t/socket|1|2\t/dev/tty1\t/dev/tty1";
+    expect(
+      parseTmuxClients(
+        `${row}\t3\t4\tattached,suspended\n${row}\t5\t6\tattached,focused\n`,
+      ).map(({ pid }) => pid),
+    ).toEqual(["5"]);
+  });
 });
 
 test.skipIf(!tmuxPath)(
   "client actions reach only the observed connection",
-  async ({ tempDir }) => {
+  async ({ tempDir, skip }) => {
     const executable = join(tempDir, "tmux");
     await Bun.write(
       executable,
@@ -77,14 +97,24 @@ test.skipIf(!tmuxPath)(
         stderr: "pipe",
         env,
       });
-      const [stderr, code] = await Promise.all([
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
         new Response(child.stderr).text(),
         child.exited,
       ]);
       if (code !== 0) throw new Error(`Isolated tmux ${args[0]}: ${stderr}`);
+      return stdout.trim();
     }
     const tmux = await runBunPromise(makeTmuxService());
     const clients = () => runBunPromise(tmux.listClients);
+    const observed = (child: Bun.Subprocess) =>
+      vi.waitFor(async () => {
+        const found = (await clients()).find(
+          ({ pid }) => pid === String(child.pid),
+        );
+        if (!found) throw new Error("Client is not attached yet");
+        return found;
+      });
     async function attach(
       terminal: Bun.Terminal,
     ): Promise<[Bun.Subprocess, TmuxClient]> {
@@ -93,14 +123,7 @@ test.skipIf(!tmuxPath)(
         env,
       });
       processes.push(child);
-      const client = await vi.waitFor(async () => {
-        const found = (await clients()).find(
-          ({ pid }) => pid === String(child.pid),
-        );
-        if (!found) throw new Error("Client is not attached yet");
-        return found;
-      });
-      return [child, client];
+      return [child, await observed(child)];
     }
     try {
       await command("new-session", "-d", "-s", "first");
@@ -123,12 +146,12 @@ test.skipIf(!tmuxPath)(
       ])
         await expect(
           runBunPromise(tmuxClientAction(stale, "=first:")),
-        ).rejects.toThrow("disappeared");
+        ).rejects.toThrow("replaced");
       expect((await clients())[0]?.session).toBe("second");
 
       // tmux resolves a shared tty to the older suspended client, so an action
       // on the visible one must not be redirected to it.
-      await command("suspend-client", "-t", client.name ?? "");
+      await command("suspend-client", "-t", client.name);
       const [visible, visibleClient] = await attach(shared);
       await expect(
         runBunPromise(tmuxClientAction(visibleClient, "=second:")),
@@ -152,7 +175,41 @@ test.skipIf(!tmuxPath)(
       await expect(runBunPromise(tmuxClientAction(lastClient))).rejects.toThrow(
         "disappeared",
       );
+
+      // Control-mode clients have no tty and are addressed by name.
+      const control = Bun.spawn(
+        [executable, "-C", "attach-session", "-t", "=first"],
+        { stdin: "pipe", stdout: "ignore", stderr: "ignore", env },
+      );
+      processes.push(control);
+      const controlClient = await observed(control);
+      expect(controlClient.tty).toBe("");
+      await runBunPromise(tmux.switchClientToPane(controlClient, "=second:"));
+      expect((await clients())[0]?.session).toBe("second");
+      await runBunPromise(tmux.detachClient(controlClient));
+      await control.exited;
+
+      // The connection can be replaced after the preflight reads.
+      const reused = openTerminal();
+      const [replaced, replacedClient] = await attach(reused);
+      if (!(await command("display-message", "-p", "#{L:1}")))
+        skip("Installed tmux has no client loops to guard the action");
+      let replacement: Bun.Subprocess | undefined;
+      state.beforeAction = async () => {
+        [replacement] = await attach(reused);
+        replaced.kill("SIGKILL");
+        await replaced.exited;
+        await vi.waitFor(async () => expect(await clients()).toHaveLength(1));
+      };
+      await expect(
+        runBunPromise(tmuxClientAction(replacedClient, "=second:")),
+      ).rejects.toThrow("disappeared");
+      expect(state.beforeAction).toBeUndefined();
+      expect(
+        (await clients()).map(({ pid, session }) => [pid, session]),
+      ).toEqual([[String(replacement?.pid), "first"]]);
     } finally {
+      state.beforeAction = undefined;
       for (const child of processes) child.kill("SIGKILL");
       await Promise.all(processes.map((child) => child.exited));
       for (const terminal of terminals) terminal.close();

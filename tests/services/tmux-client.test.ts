@@ -45,11 +45,7 @@ const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 describe("tmux client metadata", () => {
   test("preserves control clients without a tty and rejects missing identity", () => {
-    expect(
-      parseTmuxClients(
-        "main\t/socket|1|2\tclient-3\t\t3\t4\tattached,control-mode\n",
-      ),
-    ).toEqual([
+    expect(parseTmuxClients("main\t/socket|1|2\tclient-3\t\t3\t4\n")).toEqual([
       {
         tty: "",
         session: "main",
@@ -62,20 +58,11 @@ describe("tmux client metadata", () => {
     expect(parseTmuxClients("")).toEqual([]);
     expect(parseTmuxClients("main\t/dev/tty\n")).toEqual([]);
   });
-
-  test("skips suspended clients that older tmux versions still list", () => {
-    const row = "main\t/socket|1|2\t/dev/tty1\t/dev/tty1";
-    expect(
-      parseTmuxClients(
-        `${row}\t3\t4\tattached,suspended\n${row}\t5\t6\tattached,focused\n`,
-      ).map(({ pid }) => pid),
-    ).toEqual(["5"]);
-  });
 });
 
 test.skipIf(!tmuxPath)(
   "client actions reach only the observed connection",
-  async ({ tempDir, skip }) => {
+  async ({ tempDir }) => {
     const executable = join(tempDir, "tmux");
     await Bun.write(
       executable,
@@ -93,17 +80,15 @@ test.skipIf(!tmuxPath)(
     }
     async function command(...args: string[]) {
       const child = Bun.spawn([executable, ...args], {
-        stdout: "pipe",
+        stdout: "ignore",
         stderr: "pipe",
         env,
       });
-      const [stdout, stderr, code] = await Promise.all([
-        new Response(child.stdout).text(),
+      const [stderr, code] = await Promise.all([
         new Response(child.stderr).text(),
         child.exited,
       ]);
       if (code !== 0) throw new Error(`Isolated tmux ${args[0]}: ${stderr}`);
-      return stdout.trim();
     }
     const tmux = await runBunPromise(makeTmuxService());
     const clients = () => runBunPromise(tmux.listClients);
@@ -192,8 +177,6 @@ test.skipIf(!tmuxPath)(
       // The connection can be replaced after the preflight reads.
       const reused = openTerminal();
       const [replaced, replacedClient] = await attach(reused);
-      if (!(await command("display-message", "-p", "#{L:1}")))
-        skip("Installed tmux has no client loops to guard the action");
       let replacement: Bun.Subprocess | undefined;
       state.beforeAction = async () => {
         [replacement] = await attach(reused);

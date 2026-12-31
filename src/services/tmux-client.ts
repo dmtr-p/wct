@@ -14,7 +14,7 @@ export type TmuxClient = typeof TmuxClient.Type;
 
 const IDENTITY_FORMAT =
   "#{socket_path}|#{pid}|#{start_time}\t#{client_name}\t#{client_tty}\t#{client_pid}\t#{client_created}";
-const CLIENTS_FORMAT = `#{client_session}\t${IDENTITY_FORMAT}\t#{client_flags}`;
+const CLIENTS_FORMAT = `#{client_session}\t${IDENTITY_FORMAT}`;
 const STALE = "wct-stale";
 
 function identity(client: TmuxClient): string {
@@ -27,17 +27,13 @@ function identity(client: TmuxClient): string {
   ].join("\t");
 }
 
-/**
- * Control-mode clients have an empty tty. Suspended clients are not visible
- * anywhere; some tmux versions list them and others omit them.
- */
+/** Control-mode clients have an empty tty. */
 export function parseTmuxClients(output: string): TmuxClient[] {
   return output
     .split("\n")
     .filter(Boolean)
     .flatMap((line) => {
-      const [session, server, name, tty, pid, created, flags] =
-        line.split("\t");
+      const [session, server, name, tty, pid, created] = line.split("\t");
       if (
         !session ||
         !server ||
@@ -46,8 +42,7 @@ export function parseTmuxClients(output: string): TmuxClient[] {
         !pid ||
         !/^\d+$/.test(pid) ||
         !created ||
-        !/^\d+$/.test(created) ||
-        flags?.split(",").includes("suspended")
+        !/^\d+$/.test(created)
       )
         return [];
       return [{ tty, session, server, name, pid, created }];
@@ -71,18 +66,13 @@ export const listTmuxClients = tmux([
   CLIENTS_FORMAT,
 ]).pipe(Effect.map(({ stdout }) => parseTmuxClients(stdout)));
 
-const staleClient = () =>
-  commandError(
-    "tmux_error",
-    "Tmux client disappeared; rediscover before retrying",
-  );
-
+// list-clients omits suspended clients, but an older one on the same tty can
+// still own the client's name. Inspect the actual name resolution in every
+// session because tmux otherwise substitutes a session's best client for
+// display-message formats.
 function verifyClientTarget(client: TmuxClient) {
   return Effect.gen(function* () {
     const observed = identity(client);
-    // An older suspended client on the same tty can shadow this name. Inspect
-    // the actual name resolution in every session because tmux otherwise
-    // substitutes a session's best client for display-message formats.
     const sessions = yield* tmux(["list-sessions", "-F", "#{session_id}"]);
     for (const session of sessions.stdout.trim().split("\n")) {
       if (!/^\$\d+$/.test(session))
@@ -106,30 +96,32 @@ function verifyClientTarget(client: TmuxClient) {
           "Tmux client target is shadowed or replaced by another connection; detach the other client before retrying",
         );
     }
-    // Keep this read last: without client loops it is the only liveness check.
-    const clients = yield* listTmuxClients;
-    if (!clients.some((current) => identity(current) === observed))
-      return yield* staleClient();
   });
 }
 
 /**
  * Run `action` only while the client is still connected. tmux evaluates the
  * condition and the action in one command queue, so a replacement connection on
- * the same tty cannot receive it. Versions without client loops (`L:`) expand
- * the probe to nothing and run the action unconditionally.
+ * the same tty cannot receive it.
  */
 function guardedAction(client: TmuxClient, action: string[]) {
   const connected = `#{L:#{?#{==:#{client_pid} #{client_created},${client.pid} ${client.created}},1,}}`;
   return tmux([
     "if-shell",
     "-F",
-    `#{?#{L:1},${connected},1}`,
+    connected,
     action.map((value) => `'${value.replaceAll("'", "'\\''")}'`).join(" "),
     `display-message -p ${STALE}`,
   ]).pipe(
     Effect.flatMap(({ stdout }) =>
-      stdout.trim() === STALE ? Effect.fail(staleClient()) : Effect.void,
+      stdout.trim() === STALE
+        ? Effect.fail(
+            commandError(
+              "tmux_error",
+              "Tmux client disappeared; rediscover before retrying",
+            ),
+          )
+        : Effect.void,
     ),
   );
 }

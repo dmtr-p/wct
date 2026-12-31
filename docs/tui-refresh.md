@@ -40,12 +40,10 @@ unknown sync status without printing CLI warnings. Failed session discovery
 clears the session and pane snapshot.
 
 A client snapshot records the tmux server, client name, tty, PID and creation
-time. Suspended clients are left out. Before switching or detaching, wct checks
-that the client name resolves to this connection and that it is still attached.
-It rejects a client that exited, was replaced, or shares its tty with an older
-suspended client, then discovers clients again. The action itself repeats the
-connection check atomically where tmux supports client loops (`L:`); older
-versions rely on the preceding reads.
+time. Before switching or detaching, wct checks that the client name resolves to
+this connection. tmux then confirms that the connection is still attached and
+runs the action in one step. A client that exited, was replaced, or shares its
+tty with an older suspended client is rejected, and wct discovers clients again.
 
 ## Branch inspection
 

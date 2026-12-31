@@ -46,7 +46,6 @@ describe("native pane jump preflight", { concurrent: false }, () => {
   const steps = [
     ["sessions", "$0"],
     ["target", identity],
-    ["snapshot", `main\t${identity}\tattached`],
     ["switch", ""],
   ] as const;
 

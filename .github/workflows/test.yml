@@ -9,6 +9,9 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-26.04
+    env:
+      # Ubuntu packages an older tmux than wct supports. mise installs this one.
+      MISE_TMUX_VERSION: "3.8a"
     steps:
       - name: Checkout code
         uses: actions/checkout@v6.1.0

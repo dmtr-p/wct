@@ -133,8 +133,6 @@ export function parseAgentPaneMetadata(output: string): AgentPaneMetadata[] {
     });
 }
 
-// Unknown format variables expand to empty on older servers. A recognized
-// progress value is the capability check; no client-version assumption.
 export const discoverAgentPanes = execProcess(
   "tmux",
   [

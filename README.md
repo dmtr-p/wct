@@ -43,6 +43,8 @@ including when `FORCE_COLOR` is set.
 
 ## Installation
 
+wct requires tmux 3.8 or later.
+
 ### Homebrew (recommended)
 
 ```bash

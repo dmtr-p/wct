@@ -2,7 +2,17 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OpenTuiTest } from "@effect/ui-opentui/testing";
-import { Deferred, Effect, Fiber, Layer, Stream } from "effect";
+import {
+  Deferred,
+  type Duration,
+  Effect,
+  Fiber,
+  FileSystem,
+  Layer,
+  Queue,
+  Stream,
+} from "effect";
+import { TestClock } from "effect/testing";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { runBunPromise } from "../../../src/effect/runtime";
 import { commandError } from "../../../src/errors";
@@ -27,6 +37,7 @@ import {
 } from "../../../src/tui/app/subscriptions";
 import { update } from "../../../src/tui/app/update";
 import type { RepoInfo } from "../../../src/tui/types";
+import { prFacts } from "../../helpers/pr";
 import { verifiedSession, withTestServices } from "../../helpers/services";
 import { CTRL_ENTER } from "../modals/keys";
 import {
@@ -34,6 +45,7 @@ import {
   defaultFixture,
   observation,
   observed,
+  withAgentPr,
 } from "./agents-fixtures";
 import {
   commandArgs,
@@ -43,6 +55,7 @@ import {
   loaded,
   REPO,
   repo,
+  rested,
   send,
 } from "./fixtures";
 
@@ -87,6 +100,70 @@ describe("subscriptions", () => {
     );
   });
 
+  test("ignored input restarts its own PR menu pause", () => {
+    const base = withAgentPr(agentModel(), prFacts());
+    const actions = send(base, key("g"), key("end"), key("p")).model;
+    expect(active(actions).has("pr-menu-enter")).toBe(false);
+    const paused = send(
+      actions,
+      AppMessage.LoadedMergeSnapshot({
+        token: actions.prMenu?.token ?? -1,
+        snapshot: {
+          pr: prFacts(),
+          queueRequired: false,
+          methods: ["SQUASH"],
+          configurationError: null,
+        },
+        error: null,
+      }),
+      key("enter"),
+    ).model;
+    const enter = active(paused).get("pr-menu-enter");
+    const click = active(paused).get("pr-menu-click");
+    expect(enter).toBeDefined();
+    expect(click).toBeDefined();
+    const repeated = send(paused, key("enter")).model;
+    expect(active(repeated).get("pr-menu-enter")).not.toBe(enter);
+    expect(active(repeated).get("pr-menu-click")).toBe(click);
+    expect(active(rested(repeated)).has("pr-menu-enter")).toBe(false);
+    expect(active(rested(repeated)).has("pr-menu-click")).toBe(false);
+  });
+
+  test.each([
+    { input: "enter", early: "1999 millis" },
+    { input: "click", early: "399 millis" },
+  ] as const)(
+    "a PR menu $input pause lasts its own time",
+    ({ input, early }) => {
+      const menu = send(
+        withAgentPr(agentModel(), prFacts()),
+        key("g"),
+        key("end"),
+        key("p"),
+      ).model;
+      if (!menu.prMenu) throw new Error("menu did not open");
+      const pauses = { enter: null, click: null, [input]: 5 };
+      const model = { ...menu, prMenu: { ...menu.prMenu, pauses } };
+      // The pause needs no services, unlike other Subscriptions in the list.
+      const pause = subscriptions({ model }).find(
+        (subscription) =>
+          subscription && subscription.name === `pr-menu-${input}`,
+      ) as unknown as { stream: Stream.Stream<AppMessage> } | undefined;
+      if (!pause) throw new Error("pause is not running");
+      return Effect.gen(function* () {
+        const resumed = yield* Effect.forkChild(
+          Stream.runCollect(pause.stream),
+        );
+        yield* TestClock.adjust(early);
+        expect(resumed.pollUnsafe()).toBeUndefined();
+        yield* TestClock.adjust("1 millis");
+        expect([...(yield* Fiber.join(resumed))]).toEqual([
+          AppMessage.ResumedPrMenuInput({ id: 5 }),
+        ]);
+      }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
+    },
+  );
+
   test("agent observation follows the set of Workspace sessions", () => {
     const withAgents = agentModel();
     expect(active(loaded()).get("agents")).not.toBe(
@@ -122,32 +199,58 @@ describe("registry changes", () => {
   });
 
   test("database and WAL writes refresh once per burst; other files do not", async () => {
-    const events = await runBunPromise(
-      Effect.gen(function* () {
-        let count = 0;
-        const fiber = yield* registryChanges(directory).pipe(
-          Stream.runForEach(() => Effect.sync(() => count++)),
-          Effect.forkChild,
+    const counts = await Effect.gen(function* () {
+      const changes = yield* Queue.unbounded<string>();
+      const watch = () =>
+        Stream.fromQueue(changes).pipe(
+          Stream.map((path) => ({ _tag: "Update" as const, path })),
         );
-        yield* Effect.sleep("50 millis");
-        yield* Effect.promise(() =>
-          writeFile(join(directory, "notes.txt"), "x"),
+      let count = 0;
+      yield* registryChanges(directory).pipe(
+        Stream.runForEach(() => Effect.sync(() => count++)),
+        Effect.provide(FileSystem.layerNoop({ watch })),
+        Effect.forkScoped,
+      );
+      const after = (elapsed: Duration.Input, ...paths: string[]) =>
+        Queue.offerAll(changes, paths).pipe(
+          Effect.andThen(TestClock.adjust(elapsed)),
+          Effect.map(() => count),
         );
-        yield* Effect.sleep("300 millis");
-        const ignored = count;
-        yield* Effect.promise(async () => {
-          await writeFile(join(directory, "wct.db"), "x");
-          await writeFile(join(directory, "wct.db-wal"), "x");
-        });
-        // Wait for the debounced event, then long enough to see a second one.
-        for (let waited = 0; count === 0 && waited < 3000; waited += 50)
-          yield* Effect.sleep("50 millis");
-        yield* Effect.sleep("400 millis");
-        yield* Fiber.interrupt(fiber);
-        return { ignored, total: count };
-      }),
+      return {
+        ignored: yield* after("1 second", "notes.txt"),
+        started: yield* after("100 millis", "wct.db"),
+        continued: yield* after("100 millis", "wct.db-wal"),
+        settled: yield* after("50 millis"),
+        next: yield* after("1 second", "wct.db", "wct.db-wal"),
+      };
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(TestClock.layer()),
+      Effect.runPromise,
     );
-    expect(events).toEqual({ ignored: 0, total: 1 });
+    expect(counts).toEqual({
+      ignored: 0,
+      started: 0,
+      continued: 0,
+      settled: 1,
+      next: 2,
+    });
+  });
+
+  test("reports a write to the real database file", async () => {
+    // Watching starts at an unknown time, so write until a change is seen. The
+    // interval leaves room for the debounce.
+    const write = Effect.promise(() =>
+      writeFile(join(directory, "wct.db"), "x"),
+    ).pipe(Effect.andThen(Effect.sleep("500 millis")), Effect.forever);
+    const seen = await runBunPromise(
+      registryChanges(directory).pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.race(write),
+      ),
+    );
+    expect(seen).toHaveLength(1);
   });
 
   test("a missing directory leaves polling to cover changes", async () => {

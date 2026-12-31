@@ -21,6 +21,7 @@ import {
   sqlGetWorkspace,
   sqlSetOpenPrs,
   type WorkspacePrEntry,
+  workspaceWithLink,
 } from "../../../src/services/pr-cache-service";
 import { normalizeGhPr } from "../../../src/services/pr-discovery";
 import type { OpenPrChoice, PrFacts } from "../../../src/services/pr-model";
@@ -236,7 +237,10 @@ const hydrationRead = vi.fn<PrCacheServiceApi["getHydration"]>(
       return {
         workspaces: branches.map((branch) => ({
           branch,
-          cached: workspaceCache.get(key(path, branch)) ?? null,
+          cached: workspaceWithLink(
+            workspaceCache.get(key(path, branch)) ?? null,
+            explicitCache.get(key(path, branch)) ?? null,
+          ),
         })),
         openPrs: choices
           ? {
@@ -378,7 +382,11 @@ function mount(repos: RepoInfo[], prCache: PrCacheServiceApi = cache) {
     forkRefresh: (kind: RefreshKind, repoPath?: string) =>
       runtime.runFork(PrHub.use((h) => h.refresh(kind, repoPath))),
     setExplicit: (repoPath: string, branch: string, pr: PrFacts) =>
-      run(PrHub.use((h) => h.setExplicit(repoPath, branch, pr))),
+      run(
+        PrHub.use((h) =>
+          h.setExplicit(repoPath, branch, pr, RegistrationId(repoPath)),
+        ),
+      ),
     clearExplicit: (repoPath: string, branch: string) =>
       run(
         PrHub.use((h) =>
@@ -537,8 +545,9 @@ describe("PrHub hydration", () => {
     const path = "/tmp/repo";
     const project = repo(path, ["feature"]);
     const identity = key(path, "feature");
-    const saved = { ...cachedWorkspace(7), explicit: true };
+    const saved = cachedWorkspace(7);
     workspaceCache.set(identity, saved);
+    explicitCache.set(identity, { baseRepository: base, number: 7 });
     hydrationRead.mockReturnValueOnce(
       Effect.fail(commandError("pr_cache_error", "unavailable")),
     );
@@ -548,23 +557,11 @@ describe("PrHub hydration", () => {
     await hub.update([project]);
     expect((await hub.state()).associations.has(identity)).toBe(false);
     expect(workspaceCache.get(identity)).toBe(saved);
+    // The next scan reads the saved link once support returns.
     baseError = "offline";
     await hub.refresh("manual");
+    await hub.update([project]);
     expect((await hub.prData()).get(identity)?.number).toBe(7);
-  });
-
-  test("recovers saved associations on a poll without a registry scan while GitHub is offline", async () => {
-    const path = "/tmp/repo";
-    const identity = key(path, "feature");
-    workspaceCache.set(identity, cachedWorkspace(7));
-    baseError = "offline";
-    supportsRepository.mockReturnValueOnce(Effect.succeed(false));
-    const hub = mount([repo(path, ["feature"])]);
-    await hub.waitForIdle();
-    expect((await hub.prData()).has(identity)).toBe(false);
-    await poll(hub);
-    expect((await hub.prData()).get(identity)?.number).toBe(7);
-    expect((await hub.state()).errors.get(path)).toContain("offline");
   });
 
   test("offline recovery respects the last base verified by the picker", async () => {
@@ -583,42 +580,12 @@ describe("PrHub hydration", () => {
     await hub.refresh("manual");
     baseError = "offline again";
     await hub.refresh("manual");
+    await hub.update([repo(path, ["feature"])]);
     expect((await hub.prData()).has(identity)).toBe(false);
     expect(workspaceCache.get(identity)?.pr?.number).toBe(7);
   });
 
-  test("a poll retries a failed recovery read for a former default", async () => {
-    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-    const identity = key(project.repoPath, "second");
-    workspaceCache.set(identity, cachedWorkspace(7, "second"));
-    baseError = "offline";
-    supportsRepository.mockReturnValueOnce(Effect.succeed(false));
-    const hub = mount([project]);
-    await hub.waitForIdle();
-    hydrationRead.mockReturnValueOnce(
-      Effect.fail(commandError("pr_cache_error", "busy")),
-    );
-    await hub.update([{ ...project, defaultBranch: "feature" }]);
-    expect((await hub.prData()).has(identity)).toBe(false);
-    await poll(hub);
-    expect((await hub.prData()).get(identity)?.number).toBe(7);
-  });
-
-  test("verifies a former default when remote inspection recovers offline", async () => {
-    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-    const identity = key(project.repoPath, "second");
-    workspaceCache.set(identity, cachedWorkspace(7, "second"));
-    baseError = "offline";
-    supportsRepository.mockReturnValueOnce(
-      Effect.fail(commandError("pr_error", "inspection failed")),
-    );
-    const hub = mount([project]);
-    await hub.waitForIdle();
-    await hub.update([{ ...project, defaultBranch: "feature" }]);
-    expect((await hub.prData()).get(identity)?.number).toBe(7);
-  });
-
-  test("an interrupted registration replacement releases the original pending associations", async () => {
+  test("an interrupted registration replacement keeps the original saved associations", async () => {
     const path = "/tmp/repo";
     const project = repo(path, ["feature"]);
     const other = repo("/tmp/other");
@@ -638,8 +605,6 @@ describe("PrHub hydration", () => {
     try {
       await held.started;
       inspection.release();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect((await hub.prData()).has(key(path, "feature"))).toBe(false);
       await Effect.runPromise(Fiber.interrupt(update));
     } finally {
       inspection.release();
@@ -741,48 +706,22 @@ describe("PrHub hydration", () => {
     await hub.waitForIdle();
   });
 
-  test.each([true, false])(
-    "rehydrates reappearing Workspaces while offline (inspection failure: %s)",
-    async (inspectionFailure) => {
-      const path = "/tmp/repo";
-      history = [rawPr(1)];
-      const hub = mount([repo(path, ["feature"])]);
-      await hub.waitForIdle();
-      expect((await hub.prData()).get(key(path, "feature"))?.number).toBe(1);
-      void hub.update([
-        {
-          ...repo(path),
-          ...(inspectionFailure
-            ? { error: "Failed to inspect repository" }
-            : {}),
-        },
-      ]);
-      await hub.waitForIdle();
-      expect((await hub.state()).associations.has(key(path, "feature"))).toBe(
-        false,
-      );
-      if (!inspectionFailure) {
-        // Another TUI can populate the cache after successful removal prunes it.
-        workspaceCache.clear();
-        workspaceCache.set(key(path, "feature"), cachedWorkspace(2));
-      }
-      vi.advanceTimersByTime(31_000);
-      listError = "offline";
-      void hub.update([repo(path, ["feature"])]);
-      await hub.waitForIdle();
-      expect(hydrationRead.mock.calls).toEqual([
-        [path, ["feature"], true],
-        [path, ["feature"], false],
-      ]);
-      expect((await hub.prData()).get(key(path, "feature"))?.number).toBe(
-        inspectionFailure ? 1 : 2,
-      );
-      expect((await hub.state()).errors.get(path)).toContain("offline");
-      void hub.update([repo(path, ["feature"])]);
-      await hub.waitForIdle();
-      expect(hydrationRead).toHaveBeenCalledTimes(2);
-    },
-  );
+  test("a failed inspection keeps associations while offline", async () => {
+    const path = "/tmp/repo";
+    history = [rawPr(1)];
+    const hub = mount([repo(path, ["feature"])]);
+    await hub.waitForIdle();
+    const shown = async () =>
+      (await hub.prData()).get(key(path, "feature"))?.number;
+    await hub.update([{ ...repo(path), error: "Failed to inspect" }]);
+    // The failure cannot tell whether the Workspace still exists.
+    expect(await shown()).toBe(1);
+    vi.advanceTimersByTime(31_000);
+    listError = "offline";
+    await hub.update([repo(path, ["feature"])]);
+    expect(await shown()).toBe(1);
+    expect((await hub.state()).errors.get(path)).toContain("offline");
+  });
 
   test.each([true, false])(
     "resets hydration on re-registration (observed removal: %s)",
@@ -987,72 +926,73 @@ describe("PrHub hydration", () => {
 });
 
 describe("PrHub discovery", () => {
-  test("skips automatic matches on the default branch across refreshes", async () => {
+  test("ignores PRs from the default branch across refreshes", async () => {
     const project = {
       ...repoWithMainWorktree("master"),
       defaultBranch: "master",
     };
     const master = key(project.repoPath, "master");
     const second = key(project.repoPath, "second");
-    history = [rawPr(1, "CLOSED", "master"), rawPr(2, "OPEN", "second")];
+    history = [rawPr(1, "OPEN", "master"), rawPr(2, "OPEN", "second")];
     const hub = mount([project]);
     await hub.waitForIdle();
     await hub.refresh("manual");
-    expect(list.mock.calls.at(-1)?.[3]?.has("master")).toBe(true);
+    expect(list.mock.calls.map((call) => call[2])).toEqual([
+      ["second"],
+      ["second"],
+    ]);
     expect((await hub.state()).associations.has(master)).toBe(false);
     expect((await hub.prData()).get(second)?.number).toBe(2);
 
     await hub.update([{ ...project, defaultBranch: "second" }]);
-    expect((await hub.state()).associations.get(second)).toMatchObject({
-      pr: null,
-      candidates: [{ number: 2 }],
-    });
+    expect((await hub.state()).associations.has(second)).toBe(false);
     expect((await hub.prData()).get(master)?.number).toBe(1);
   });
 
-  test("keeps an explicit default branch link through online refreshes until cleared", async () => {
+  test("keeps only an explicit default branch link until it is cleared", async () => {
     const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
     const branch = key(project.repoPath, "second");
     history = [rawPr(1, "CLOSED", "second"), rawPr(2, "OPEN", "second")];
     explicitCache.set(branch, { baseRepository: base, number: 1 });
+    workspaceCache.set(branch, {
+      ...cachedWorkspace(1, "second"),
+      candidates: cachedWorkspace(2, "second", "OPEN").candidates,
+      explicit: true,
+      newerOpenPr: 2,
+    });
     const hub = mount([project]);
     await hub.waitForIdle();
     await hub.refresh("manual");
     expect((await hub.state()).associations.get(branch)).toMatchObject({
       explicit: true,
       pr: { number: 1, state: "CLOSED" },
+      candidates: [],
+      newerOpenPr: null,
     });
+    expect(list.mock.calls.flatMap((call) => call[2])).not.toContain("second");
 
     await hub.clearExplicit(project.repoPath, project.defaultBranch);
-    const choices = { pr: null, explicit: false, candidates: [{ number: 2 }] };
-    expect((await hub.state()).associations.get(branch)).toMatchObject(choices);
+    expect((await hub.state()).associations.has(branch)).toBe(false);
     await poll(hub);
-    expect((await hub.state()).associations.get(branch)).toMatchObject(choices);
+    expect((await hub.state()).associations.has(branch)).toBe(false);
   });
 
-  test("keeps open default branch candidates available online and offline", async () => {
+  test("a default branch link ignores another Workspace's failed lookup of that branch", async () => {
     const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-    const branch = key(project.repoPath, "second");
-    history = [
-      rawPr(1, "CLOSED", "second"),
-      rawPr(2, "OPEN", "second"),
-      rawPr(3, "OPEN", "second"),
-    ];
+    const linked = key(project.repoPath, "second");
+    destinations.set("feature", { repository: "fork/repo", branch: "second" });
+    history = [rawPr(1, "OPEN", "second")];
+    explicitCache.set(linked, { baseRepository: base, number: 1 });
+    branchHistory.mockReturnValueOnce(
+      Effect.fail(commandError("pr_error", "lookup failed")),
+    );
     const hub = mount([project]);
     await hub.waitForIdle();
-    const choices = {
-      pr: null,
-      explicit: false,
-      candidates: [{ number: 3 }, { number: 2 }],
-    };
-    expect((await hub.state()).associations.get(branch)).toMatchObject(choices);
-    await hub.close();
-    baseError = "offline";
-    const restarted = mount([project]);
-    await restarted.waitForIdle();
-    expect((await restarted.state()).associations.get(branch)).toMatchObject(
-      choices,
-    );
+    expect(list.mock.calls.flatMap((call) => call[2])).toContain("second");
+    expect((await hub.state()).associations.get(linked)).toMatchObject({
+      pr: { number: 1 },
+      lastError: null,
+    });
   });
 
   test("clearing a default branch link survives a failed action refresh", async () => {
@@ -1068,505 +1008,6 @@ describe("PrHub discovery", () => {
     expect((await hub.state()).errors.get(project.repoPath)).toContain(
       "offline",
     );
-    const entry = (await hub.state()).associations.get(branch);
-    expect(entry).toMatchObject({
-      explicit: false,
-      pr: null,
-      candidates: [{ number: 2 }],
-    });
-    expect(entry?.link).toBeUndefined();
-  });
-
-  test("rehydrates the previous default branch when it changes offline", async () => {
-    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-    const branch = key(project.repoPath, "second");
-    workspaceCache.set(branch, cachedWorkspace(1, "second"));
-    baseError = "offline";
-    const hub = mount([project]);
-    await hub.waitForIdle();
-    await hub.update([project]);
-    expect(hydrationRead).toHaveBeenCalledTimes(1);
-    expect((await hub.state()).associations.has(branch)).toBe(false);
-
-    await hub.update([{ ...project, defaultBranch: "feature" }]);
-    expect(hydrationRead).toHaveBeenLastCalledWith(
-      project.repoPath,
-      ["second"],
-      false,
-    );
-    expect((await hub.prData()).get(branch)?.number).toBe(1);
-  });
-
-  test.each([false, true])(
-    "restores the cached open match after a default change offline (retry hydration: %s)",
-    async (retry) => {
-      const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-      const branch = key(project.repoPath, "second");
-      workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
-      baseError = "offline";
-      const hub = mount([project]);
-      await hub.waitForIdle();
-      expect((await hub.state()).associations.get(branch)).toMatchObject({
-        pr: null,
-        candidates: [{ number: 7 }],
-      });
-
-      const updated = { ...project, defaultBranch: "feature" };
-      if (retry) {
-        hydrationRead.mockReturnValueOnce(
-          Effect.fail(commandError("pr_cache_error", "busy")),
-        );
-        await hub.update([updated]);
-        expect((await hub.prData()).has(branch)).toBe(false);
-      }
-      await hub.update([updated]);
-      expect((await hub.prData()).get(branch)).toMatchObject({
-        number: 7,
-        lastError: "offline",
-      });
-      expect(list).not.toHaveBeenCalled();
-    },
-  );
-
-  test.each([false, true])(
-    "a failed first default read retries without bypassing push validation (unchanged scan: %s)",
-    async (unchanged) => {
-      const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-      const branch = key(project.repoPath, "second");
-      workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
-      baseError = "offline";
-      hydrationRead.mockReturnValueOnce(
-        Effect.fail(commandError("pr_cache_error", "busy")),
-      );
-      const hub = mount([project]);
-      await hub.waitForIdle();
-      if (unchanged) {
-        await hub.update([project]);
-        expect((await hub.state()).associations.get(branch)).toMatchObject({
-          pr: null,
-          candidates: [{ number: 7 }],
-        });
-      }
-      destinations.set("second", {
-        repository: "different/repo",
-        branch: "second",
-      });
-      await hub.update([{ ...project, defaultBranch: "feature" }]);
-      expect((await hub.prData()).has(branch)).toBe(false);
-      expect(peakDestinations).toBe(1);
-    },
-  );
-
-  test.each(["set", "clear"])(
-    "a successful link %s supersedes an earlier cache read even if the action refresh fails",
-    async (action) => {
-      const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-      const branch = key(project.repoPath, "second");
-      const saved = cachedWorkspace(7, "second", "OPEN");
-      const link = { baseRepository: base, number: 7 };
-      if (action === "clear") explicitCache.set(branch, link);
-      workspaceCache.set(
-        branch,
-        action === "clear" ? { ...saved, explicit: true, link } : saved,
-      );
-      baseError = "offline";
-      const other = repo("/tmp/other");
-      const held = holdHydration(other.repoPath);
-      const hub = mount([project], held.cache);
-      await hub.waitForIdle();
-      const pending = hub.update([
-        { ...project, defaultBranch: "feature" },
-        other,
-      ]);
-      try {
-        await held.started;
-        if (action === "clear")
-          await hub.clearExplicit(project.repoPath, "second");
-        else {
-          const pr = cachedWorkspace(9, "second").pr;
-          if (!pr) throw new Error("Invalid fixture");
-          await hub.setExplicit(project.repoPath, "second", pr);
-        }
-      } finally {
-        held.release();
-        await pending;
-      }
-      expect(explicitCache.get(branch)?.number).toBe(
-        action === "set" ? 9 : undefined,
-      );
-      const entry = (await hub.state()).associations.get(branch);
-      expect(entry?.pr).toBeNull();
-      expect(entry?.explicit).toBeFalsy();
-      expect(entry?.link).toBeUndefined();
-      expect(peakDestinations).toBe(0);
-    },
-  );
-
-  test.each(["default again", "re-registered"])(
-    "a pending restore cannot publish during a new cache read when %s",
-    async (change) => {
-      const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-      const updated = { ...project, defaultBranch: "feature" };
-      const branch = key(project.repoPath, "second");
-      workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
-      baseError = "offline";
-      const other = repo("/tmp/other");
-      const held = holdHydration(other.repoPath);
-      const hub = mount([project], held.cache);
-      await hub.waitForIdle();
-      const git = gate();
-      destinationGate = git.promise;
-      const pending = hub.update([updated]);
-      await vi.waitFor(() => expect(activeDestinations).toBe(1));
-      const next =
-        change === "default again"
-          ? project
-          : { ...updated, id: RegistrationId("new") };
-      if (change === "re-registered") workspaceCache.clear();
-      const scan = hub.update([next, other]);
-      try {
-        await held.started;
-        git.release();
-        await pending;
-        expect((await hub.prData()).has(branch)).toBe(false);
-      } finally {
-        git.release();
-        held.release();
-        await scan;
-      }
-      expect((await hub.prData()).has(branch)).toBe(false);
-    },
-  );
-
-  test("an interrupted scan revokes the old check and the next eligible scan revalidates it", async () => {
-    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-    const updated = { ...project, defaultBranch: "feature" };
-    const branch = key(project.repoPath, "second");
-    workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
-    baseError = "offline";
-    const other = repo("/tmp/other");
-    const held = holdHydration(other.repoPath);
-    const hub = mount([project], held.cache);
-    await hub.waitForIdle();
-    const git = gate();
-    destinationGate = git.promise;
-    const pending = hub.update([updated]);
-    try {
-      await vi.waitFor(() => expect(activeDestinations).toBe(1));
-      const scan = hub.forkUpdate([project, other]);
-      await held.started;
-      await Effect.runPromise(Fiber.interrupt(scan));
-    } finally {
-      held.release();
-      git.release();
-      await pending;
-    }
-    expect((await hub.prData()).has(branch)).toBe(false);
-    const retry = gate();
-    destinationGate = retry.promise;
-    const next = hub.update([updated]);
-    try {
-      await vi.waitFor(() => expect(activeDestinations).toBe(1));
-      expect((await hub.prData()).has(branch)).toBe(false);
-    } finally {
-      retry.release();
-      await next;
-    }
-    expect((await hub.prData()).get(branch)?.number).toBe(7);
-    expect(list).not.toHaveBeenCalled();
-  });
-
-  test("a failed Git check retries offline on an unchanged scan", async () => {
-    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-    const updated = { ...project, defaultBranch: "feature" };
-    const branch = key(project.repoPath, "second");
-    workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
-    baseError = "offline";
-    const hub = mount([project]);
-    await hub.waitForIdle();
-    failWorkspaceReads = true;
-    await hub.update([updated]);
-    expect((await hub.prData()).has(branch)).toBe(false);
-    failWorkspaceReads = false;
-    await hub.update([updated]);
-    expect((await hub.prData()).get(branch)?.number).toBe(7);
-    expect(hydrationRead).toHaveBeenCalledTimes(2);
-    expect(baseRead).toHaveBeenCalledTimes(1);
-  });
-
-  test("a picker base change invalidates a pending restore even if the next lookup fails", async () => {
-    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-    const updated = { ...project, defaultBranch: "feature" };
-    const branch = key(project.repoPath, "second");
-    workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
-    baseError = "offline";
-    const hub = mount([project]);
-    await hub.waitForIdle();
-    const git = gate();
-    destinationGate = git.promise;
-    const pending = hub.update([updated]);
-    try {
-      await vi.waitFor(() => expect(activeDestinations).toBe(1));
-      baseError = null;
-      base = "another/repo";
-      await hub.refresh("pickerRefresh", project.repoPath);
-      expect((await hub.state()).associations.get(branch)?.candidates).toEqual(
-        [],
-      );
-      baseError = "offline again";
-      await hub.refresh("pickerRefresh", project.repoPath);
-      expect((await hub.state()).picker?.get(project.repoPath)?.error).toBe(
-        baseError,
-      );
-    } finally {
-      git.release();
-      await pending;
-    }
-    await hub.update([updated]);
-    expect((await hub.prData()).has(branch)).toBe(false);
-    expect(list).not.toHaveBeenCalled();
-  });
-
-  test("a slow former-default check survives an interrupted scan without delaying other repositories", async () => {
-    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-    const branch = key(project.repoPath, "second");
-    workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
-    baseError = "offline";
-    const hub = mount([project]);
-    await hub.waitForIdle();
-    const held = gate();
-    destinationGate = held.promise;
-    const updated = { ...project, defaultBranch: "feature" };
-    const first = hub.forkUpdate([updated]);
-    try {
-      await vi.waitFor(() => expect(activeDestinations).toBe(1));
-      await Effect.runPromise(Fiber.interrupt(first));
-      const other = repo("/tmp/other", ["new"]);
-      workspaceCache.set(key(other.repoPath, "new"), cachedWorkspace(8, "new"));
-      void hub.update([updated, other]);
-      await vi.waitFor(() =>
-        expect(baseRead).toHaveBeenCalledWith(other.repoPath),
-      );
-      expect((await hub.prData()).get(key(other.repoPath, "new"))?.number).toBe(
-        8,
-      );
-      expect((await hub.prData()).has(branch)).toBe(false);
-      expect(activeDestinations).toBe(1);
-      expect(hydrationRead).toHaveBeenCalledTimes(3);
-    } finally {
-      held.release();
-    }
-    await vi.waitFor(async () =>
-      expect((await hub.prData()).get(branch)?.number).toBe(7),
-    );
-  });
-
-  test.each(["republished", "default again", "re-registered", "linked"])(
-    "a pending offline match respects the current Workspace when %s",
-    async (change) => {
-      const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-      const branch = key(project.repoPath, "second");
-      workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
-      baseError = "offline";
-      const hub = mount([project]);
-      await hub.waitForIdle();
-      const held = gate();
-      destinationGate = held.promise;
-      const updated = { ...project, defaultBranch: "feature" };
-      const pending = hub.update([updated]);
-      try {
-        await vi.waitFor(() => expect(activeDestinations).toBe(1));
-        if (change === "default again") await hub.update([project]);
-        else if (change === "re-registered") {
-          workspaceCache.clear();
-          await hub.update([{ ...updated, id: RegistrationId("new") }]);
-        } else if (change === "linked") {
-          const pr = cachedWorkspace(9, "second").pr;
-          if (!pr) throw new Error("Invalid fixture");
-          await hub.setExplicit(project.repoPath, "second", pr);
-        } else {
-          const before = (await hub.state()).associations.get(branch);
-          await hub.refresh("manual", project.repoPath);
-          const after = (await hub.state()).associations.get(branch);
-          expect(after).not.toBe(before);
-          expect(after).toEqual(before);
-        }
-      } finally {
-        held.release();
-        await pending;
-      }
-      expect((await hub.prData()).get(branch)?.number).toBe(
-        change === "republished" ? 7 : undefined,
-      );
-    },
-  );
-
-  test("a live refresh can rule out a match while its offline validation is pending", async () => {
-    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-    const branch = key(project.repoPath, "second");
-    workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
-    baseError = "offline";
-    const hub = mount([project]);
-    await hub.waitForIdle();
-    const held = gate();
-    destinationGate = held.promise;
-    const pending = hub.update([{ ...project, defaultBranch: "feature" }]);
-    try {
-      await vi.waitFor(() => expect(activeDestinations).toBe(1));
-      destinationGate = null;
-      baseError = null;
-      history = [rawPr(8, "OPEN", "second"), rawPr(9, "OPEN", "second")];
-      await hub.refresh("manual", project.repoPath);
-      expect((await hub.state()).associations.get(branch)?.pr).toBeNull();
-    } finally {
-      held.release();
-      await pending;
-    }
-    const entry = (await hub.state()).associations.get(branch);
-    expect(entry?.pr).toBeNull();
-    expect(entry?.candidates.map((pr) => pr.number)).toEqual([9, 8]);
-  });
-
-  test("newer candidates take precedence over an older cached automatic match", async () => {
-    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-    const branch = key(project.repoPath, "second");
-    workspaceCache.set(branch, {
-      ...cachedWorkspace(7, "second", "OPEN"),
-      fetchedAt: 10,
-    });
-    baseError = "offline";
-    const hub = mount([project]);
-    await hub.waitForIdle();
-    workspaceCache.set(branch, cachedWorkspace(4, "second", "OPEN"));
-    await hub.update([{ ...project, defaultBranch: "feature" }]);
-    expect((await hub.state()).associations.get(branch)).toMatchObject({
-      pr: null,
-      candidates: [{ number: 7 }],
-      fetchedAt: 10,
-    });
-    expect(peakDestinations).toBe(0);
-  });
-
-  test("a former default can hydrate an explicit link without cached PR facts", async () => {
-    const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-    const branch = key(project.repoPath, "second");
-    const saved = cachedWorkspace(7, "second", "OPEN");
-    workspaceCache.set(branch, saved);
-    baseError = "offline";
-    const hub = mount([project]);
-    await hub.waitForIdle();
-    const link = { baseRepository: base, number: 8 };
-    workspaceCache.set(branch, { ...saved, explicit: true, link, pr: null });
-    await hub.update([{ ...project, defaultBranch: "feature" }]);
-    expect((await hub.state()).associations.get(branch)).toMatchObject({
-      pr: null,
-      explicit: true,
-      link,
-      candidates: [{ number: 7 }],
-    });
-    expect(peakDestinations).toBe(0);
-  });
-
-  test("restores the intervening default's merged PR after a failed offline cache read", async () => {
-    const project = { ...repoWithMainWorktree(), defaultBranch: "feature" };
-    const branch = key(project.repoPath, "second");
-    workspaceCache.set(branch, cachedWorkspace(2, "second"));
-    baseError = "offline";
-    const hub = mount([project]);
-    await hub.waitForIdle();
-    expect((await hub.prData()).get(branch)?.number).toBe(2);
-
-    hydrationRead.mockReturnValueOnce(
-      Effect.fail(commandError("pr_cache_error", "busy")),
-    );
-    await hub.update([{ ...project, defaultBranch: "second" }]);
-    expect((await hub.state()).associations.has(branch)).toBe(false);
-
-    await hub.update([project]);
-    expect((await hub.prData()).get(branch)?.number).toBe(2);
-    expect(hydrationRead).toHaveBeenLastCalledWith(
-      project.repoPath,
-      ["second"],
-      false,
-    );
-    await hub.update([project]);
-    expect(hydrationRead).toHaveBeenCalledTimes(3);
-  });
-
-  test.each([
-    { repository: "other/repo", branch: "second" },
-    { repository: "fork/repo", branch: "renamed" },
-  ])(
-    "keeps the former default's PR unselected offline after a push change to $repository/$branch",
-    async (destination) => {
-      const project = { ...repoWithMainWorktree(), defaultBranch: "second" };
-      const branch = key(project.repoPath, "second");
-      workspaceCache.set(branch, cachedWorkspace(7, "second", "OPEN"));
-      baseError = "offline";
-      const hub = mount([project]);
-      await hub.waitForIdle();
-      destinations.set("second", destination);
-
-      await hub.update([{ ...project, defaultBranch: "feature" }]);
-      destinations.clear();
-      await hub.update([{ ...project, defaultBranch: "feature" }]);
-      expect((await hub.state()).associations.get(branch)).toMatchObject({
-        pr: null,
-        candidates: [{ number: 7 }],
-      });
-      expect(list).not.toHaveBeenCalled();
-    },
-  );
-
-  test.each(["before", "during"])(
-    "rechecks a branch that stopped being the default %s loss of GitHub support",
-    async (when) => {
-      const project = { ...repoWithMainWorktree(), defaultBranch: "feature" };
-      const identity = key(project.repoPath, "second");
-      workspaceCache.set(identity, cachedWorkspace(7, "second"));
-      destinations.set("second", {
-        repository: "other/repo",
-        branch: "second",
-      });
-      baseError = "offline";
-      const prior = { ...project, defaultBranch: "second" };
-      const hub = mount([when === "before" ? prior : project]);
-      await hub.waitForIdle();
-      if (when === "before") {
-        await hub.update([project]);
-        expect((await hub.prData()).has(identity)).toBe(false);
-      }
-      supportsRepository.mockReturnValueOnce(Effect.succeed(false));
-      await hub.refresh("manual");
-      if (when === "during") {
-        supportsRepository
-          .mockReturnValueOnce(Effect.succeed(false))
-          .mockReturnValueOnce(Effect.succeed(false));
-        await hub.update([prior]);
-        await hub.update([project]);
-      }
-      peakDestinations = 0;
-      await hub.refresh("manual");
-      expect(peakDestinations).toBeGreaterThan(0);
-      expect((await hub.prData()).has(identity)).toBe(false);
-      expect((await hub.state()).errors.get(project.repoPath)).toContain(
-        "offline",
-      );
-    },
-  );
-
-  test("does not restore a former default's merged PR without a known push destination", async () => {
-    const project = {
-      ...repoWithMainWorktree("unknown"),
-      defaultBranch: "unknown",
-    };
-    const branch = key(project.repoPath, "unknown");
-    workspaceCache.set(branch, cachedWorkspace(1, "unknown"));
-    baseError = "offline";
-    const hub = mount([project]);
-    await hub.waitForIdle();
-
-    await hub.update([{ ...project, defaultBranch: "second" }]);
     expect((await hub.state()).associations.has(branch)).toBe(false);
   });
 
@@ -1581,7 +1022,6 @@ describe("PrHub discovery", () => {
     expect((await hub.state()).associations.has(branch)).toBe(false);
     await hub.close();
 
-    workspaceCache.set(branch, { ...cached, explicit: true });
     explicitCache.set(branch, { baseRepository: base, number: 1 });
     const linked = mount([project]);
     await linked.waitForIdle();
@@ -1703,7 +1143,7 @@ describe("PrHub discovery", () => {
   });
 
   test.each(["main", "local"])(
-    "a shared remote head gets history with %s first while the default stays unselected",
+    "a branch sharing the default's remote head gets its PRs with %s listed first",
     async (first) => {
       const path = "/tmp/repo";
       destinations.set("main", { repository: "fork/repo", branch: "shared" });
@@ -1723,10 +1163,7 @@ describe("PrHub discovery", () => {
         new Set(),
       );
       const { associations } = await hub.state();
-      expect(associations.get(key(path, "main"))).toMatchObject({
-        pr: null,
-        candidates: [{ number: 1 }],
-      });
+      expect(associations.has(key(path, "main"))).toBe(false);
       expect(associations.get(key(path, "local"))).toMatchObject({
         pr: { number: 3 },
         candidates: [{ number: 3 }],
@@ -3038,6 +2475,24 @@ describe("PrHub Explicit PR Associations", () => {
       [99],
     );
     expect(picker).not.toHaveBeenCalled();
+  });
+
+  test("saving a link checks the registration it was chosen under", async () => {
+    const setExplicit = vi.fn(cache.setExplicit);
+    const hub = mount([repo("/tmp/repo", ["feature"])], {
+      ...cache,
+      setExplicit,
+    });
+    await hub.waitForIdle();
+    const link = { baseRepository: "base/repo", number: 1 };
+    await hub.setExplicit("/tmp/repo", "feature", link as PrFacts);
+    await hub.waitForIdle();
+    expect(setExplicit).toHaveBeenCalledExactlyOnceWith(
+      "/tmp/repo",
+      "feature",
+      link,
+      RegistrationId("/tmp/repo"),
+    );
   });
 
   test("cleared external Explicit PR Associations are pruned from discovery", async () => {

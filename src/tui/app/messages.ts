@@ -67,7 +67,17 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   ClickedConfirm: {},
   ClickedCancelConfirm: {},
-  ClickedPrMenuOption: { index: Schema.Int, at: Schema.Int },
+  /** An option index or an action. */
+  HoveredPrMenu: {
+    target: Schema.NullOr(
+      Schema.Union([Schema.Int, Schema.Literals(["confirm", "cancel"])]),
+    ),
+  },
+  ClickedPrMenuAction: {
+    target: Schema.Literals(["confirm", "cancel"]),
+  },
+  ResumedPrMenuInput: { id: Schema.Int },
+  ClickedPrMenuOption: { index: Schema.Int },
   ClickedCloseShortcuts: {},
   UpdatedSearch: { value: Schema.String },
 
@@ -82,6 +92,11 @@ export const AppMessage = UiSchema.TaggedEnum({
     client: Schema.NullOr(TmuxClient),
   },
   ChangedPrState: { state: PrState },
+  /** Carries the state it produced, which can arrive before `ChangedPrState`. */
+  CompletedPrMenuRefresh: {
+    token: Schema.Int,
+    state: Schema.NullOr(PrState),
+  },
   ObservedAgents: { observation: AgentObservation },
   AgedAgents: { now: Schema.Int },
   ExpiredActionError: { id: Schema.Int },

@@ -1,4 +1,4 @@
-import { Effect, Layer, Schema, Stream } from "effect";
+import { Effect, Layer, Option, Schema, Stream } from "effect";
 import { Command } from "effect/ui";
 import { toWctError } from "../../errors";
 import {
@@ -6,6 +6,7 @@ import {
   requireGitHubRemote,
 } from "../../services/github-service";
 import {
+  RegistrationIdSchema,
   type WorkspaceIdentityKey,
   WorkspaceIdentityKeySchema,
 } from "../../services/identities";
@@ -347,9 +348,35 @@ export class RefreshPrs extends Command.Service<RefreshPrs>()(
   );
 }
 
+/** Refresh a repository for an open PR menu, which waits for the result. */
+export class RefreshPrMenu extends Command.Service<RefreshPrMenu>()(
+  "wct/tui/RefreshPrMenu",
+  {
+    args: { token: Schema.Int, repoPath: Schema.String },
+    success: AppMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    PrHub.useSync(
+      (hub) =>
+        ({ token, repoPath }) =>
+          hub.refresh("action", repoPath).pipe(
+            Effect.andThen(Stream.runHead(hub.state)),
+            Effect.map((state) =>
+              AppMessage.CompletedPrMenuRefresh({
+                token,
+                state: Option.getOrNull(state),
+              }),
+            ),
+          ),
+    ),
+  );
+}
+
 export const AssociationWrite = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("set"),
+    registrationId: RegistrationIdSchema,
     repoPath: Schema.String,
     branch: Schema.String,
     pr: PrFacts,
@@ -378,7 +405,12 @@ export class WritePrAssociation extends Command.Service<WritePrAssociation>()(
       (hub) =>
         ({ write, outcome }) =>
           (write.type === "set"
-            ? hub.setExplicit(write.repoPath, write.branch, write.pr)
+            ? hub.setExplicit(
+                write.repoPath,
+                write.branch,
+                write.pr,
+                write.registrationId,
+              )
             : hub.clearExplicit(write.repoPath, write.branch, write.target)
           ).pipe(
             Effect.match({
@@ -592,6 +624,7 @@ export const CommandsLayer = Layer.mergeAll(
   CancelAllWaits.layer,
   UpdatePrRepositories.layer,
   RefreshPrs.layer,
+  RefreshPrMenu.layer,
   WritePrAssociation.layer,
   FetchMergeSnapshot.layer,
   SubmitMerge.layer,

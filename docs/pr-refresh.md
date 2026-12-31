@@ -47,7 +47,7 @@ one request covers the widest set of states they need.
 | Merged automatic match                                    | Reuse the merged PR and check for new open PRs.                                                                 |
 | Explicitly linked open PR                                 | Refresh by number. Recheck the head when another open candidate is known.                                       |
 | Explicitly linked closed or merged PR                     | Check for new open PRs. Recheck closed links because they can reopen. Reuse cached merged facts when available. |
-| Git default branch without an explicit link               | Request open candidates only.                                                                                   |
+| Git default branch                                        | No branch lookup. Refresh an explicit link by number.                                                           |
 
 Lookups by number share batches of up to 20 PRs per base repository. A failed
 lookup preserves the matching saved link and still allows fresh branch
@@ -62,25 +62,19 @@ Otherwise an open PR takes precedence over the most recently updated closed
 or merged PR.
 
 [Branch inspection](tui-refresh.md#branch-inspection) identifies the Git
-default branch from the clone's `origin/HEAD`. On that local branch the TUI
-offers open candidates, including cached ones, and selects a PR only through
-an explicit link. PRs targeting the default branch remain eligible on their
-source branches. If `origin/HEAD` is unavailable, all named branches remain
-eligible for automatic matching.
+default branch from the clone's `origin/HEAD`. The TUI ignores PRs opened from
+that branch, since they are usually mistakes. It shows no match or candidates
+there, only a link saved earlier, which you can clear. PRs targeting the
+default branch remain eligible on their source branches. If `origin/HEAD` is
+unavailable, all named branches remain eligible for automatic matching.
 
 If the remote default changes, fetch the new branch and run
-`git remote set-head origin -a`. The next local inspection can restore the
-previous default's cached automatic match offline if Git still reports the
-same push repository and branch. A successful refresh takes precedence.
-The refresh session checks Git without blocking new repository scans. If
-Git times out or cannot identify the destination, the next scan retries
-the check for the same checkout. A confirmed mismatch ends the restore.
-If a scan makes the checkout ineligible, the pending result cannot appear.
-If that scan is interrupted, the next eligible scan can recheck the match.
+`git remote set-head origin -a`. The previous default branch then shows its PRs
+again after the next successful refresh.
 
-Explicit PR Associations take precedence over automatic matches. Clearing a
-link verifies that the registration and linked PR still match the menu's
-selection. Changing or clearing a link preserves cached branch candidates
+Explicit PR Associations take precedence over automatic matches. Saving a link
+from the TUI verifies that the registration still matches the menu's. Clearing
+one also verifies the linked PR. Changing or clearing a link preserves cached branch candidates
 without restoring the previous explicit selection. See
 [PR controls](tui.md#pull-requests) for choosing and clearing links.
 
@@ -115,8 +109,8 @@ invalidates its entry. Failed lookups are uncached and subject to
 [automatic retry delays](#refresh-coordination-and-failures).
 
 The picker publishes saved choices only after verifying the registration and
-base. A base change drops automatic matches, candidates and pending restores
-from the old base. A later failed lookup cannot bring them back.
+base. A base change drops automatic matches and candidates from the old base.
+A later failed lookup cannot bring them back.
 Explicit links retain their own PR Identity. A tree refresh that detects a
 change restarts a pending picker request on the new base's first page. A
 picker that detects a change cancels the old tree scan and requests fresh
@@ -242,25 +236,16 @@ remains available.
 
 The TUI holds saved associations until the registration's first successful
 GitHub support check. A confirmed nonmatch suppresses hydration retries
-until a check finds a GitHub remote. When support returns, the TUI reloads
-that repository's saved associations and filters them against the last
-verified base. A failed recovery read retries on the next refresh. Former
-default branches wait for the base lookup attempt and still need a matching
-Push Destination. Saved links remain in SQLite.
+until a check finds a GitHub remote. The next scan then reloads that
+repository's saved associations. Saved links remain in SQLite.
 
 Hydration reads picker choices and Workspace caches in one transaction per
 repository. Refresh also batches Workspace inputs by repository. Successful
 reads, including misses, are remembered per registration and Workspace
 Identity. Unchanged registry polls skip hydration. Failed reads retry on a
-later update. A failed first read still records which branch was the default,
-so a later change requires a Push Destination check. A scan records completed
-reads when the refresh session accepts the results and any pending checks.
-An interrupted scan can retry. Removal or a new registration ID resets
-hydration state, and rediscovered Workspaces can hydrate again.
-
-Link changes, including clears, supersede cache reads and pending checks for
-that Workspace. The tree checks queued PR updates against the displayed
-registration and default branch before showing a selection.
+later update, and an interrupted scan can retry. Removal or a new registration
+ID resets hydration state. The tree checks queued PR updates against the
+displayed registration and default branch before showing a selection.
 
 Malformed Workspace cache entries count as misses. The reader skips invalid
 candidates and treats missing or malformed checks as incomplete. A successful
@@ -271,7 +256,8 @@ The picker saves choices independently. Each write checks the registration
 in its own transaction, so obsolete refreshes cannot restore a removed
 project's cache. A failed write leaves other writes and in-memory results
 intact without delaying GitHub retries. Pruning requires successful local
-inspection and a current set of Workspaces.
+inspection and a current set of Workspaces. A failed inspection also keeps the
+displayed associations until the next successful refresh.
 
 Discovery stores snapshot metadata separately from PR facts and writes only
 changed records. Discovery snapshot reads stream facts in one transaction,

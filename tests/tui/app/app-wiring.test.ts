@@ -2,7 +2,16 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OpenTuiTest } from "@effect/ui-opentui/testing";
-import { Deferred, Effect, Fiber, Layer, Stream } from "effect";
+import {
+  Deferred,
+  type Duration,
+  Effect,
+  Fiber,
+  FileSystem,
+  Layer,
+  Queue,
+  Stream,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { runBunPromise } from "../../../src/effect/runtime";
@@ -190,32 +199,58 @@ describe("registry changes", () => {
   });
 
   test("database and WAL writes refresh once per burst; other files do not", async () => {
-    const events = await runBunPromise(
-      Effect.gen(function* () {
-        let count = 0;
-        const fiber = yield* registryChanges(directory).pipe(
-          Stream.runForEach(() => Effect.sync(() => count++)),
-          Effect.forkChild,
+    const counts = await Effect.gen(function* () {
+      const changes = yield* Queue.unbounded<string>();
+      const watch = () =>
+        Stream.fromQueue(changes).pipe(
+          Stream.map((path) => ({ _tag: "Update" as const, path })),
         );
-        yield* Effect.sleep("50 millis");
-        yield* Effect.promise(() =>
-          writeFile(join(directory, "notes.txt"), "x"),
+      let count = 0;
+      yield* registryChanges(directory).pipe(
+        Stream.runForEach(() => Effect.sync(() => count++)),
+        Effect.provide(FileSystem.layerNoop({ watch })),
+        Effect.forkScoped,
+      );
+      const after = (elapsed: Duration.Input, ...paths: string[]) =>
+        Queue.offerAll(changes, paths).pipe(
+          Effect.andThen(TestClock.adjust(elapsed)),
+          Effect.map(() => count),
         );
-        yield* Effect.sleep("300 millis");
-        const ignored = count;
-        yield* Effect.promise(async () => {
-          await writeFile(join(directory, "wct.db"), "x");
-          await writeFile(join(directory, "wct.db-wal"), "x");
-        });
-        // Wait for the debounced event, then long enough to see a second one.
-        for (let waited = 0; count === 0 && waited < 3000; waited += 50)
-          yield* Effect.sleep("50 millis");
-        yield* Effect.sleep("400 millis");
-        yield* Fiber.interrupt(fiber);
-        return { ignored, total: count };
-      }),
+      return {
+        ignored: yield* after("1 second", "notes.txt"),
+        started: yield* after("100 millis", "wct.db"),
+        continued: yield* after("100 millis", "wct.db-wal"),
+        settled: yield* after("50 millis"),
+        next: yield* after("1 second", "wct.db", "wct.db-wal"),
+      };
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(TestClock.layer()),
+      Effect.runPromise,
     );
-    expect(events).toEqual({ ignored: 0, total: 1 });
+    expect(counts).toEqual({
+      ignored: 0,
+      started: 0,
+      continued: 0,
+      settled: 1,
+      next: 2,
+    });
+  });
+
+  test("reports a write to the real database file", async () => {
+    // Watching starts at an unknown time, so write until a change is seen. The
+    // interval leaves room for the debounce.
+    const write = Effect.promise(() =>
+      writeFile(join(directory, "wct.db"), "x"),
+    ).pipe(Effect.andThen(Effect.sleep("500 millis")), Effect.forever);
+    const seen = await runBunPromise(
+      registryChanges(directory).pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.race(write),
+      ),
+    );
+    expect(seen).toHaveLength(1);
   });
 
   test("a missing directory leaves polling to cover changes", async () => {

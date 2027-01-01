@@ -35,7 +35,7 @@
     "typescript": "7.1.2"
   },
   "dependencies": {
-    "@effect/platform-bun": "4.2.1",
+    "@effect/platform-bun": "4.2.2",
     "@effect/ui-opentui": "4.2.1",
     "@opentui/core": "0.9.19",
     "effect": "4.2.1"
